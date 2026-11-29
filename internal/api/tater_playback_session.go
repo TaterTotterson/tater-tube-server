@@ -127,29 +127,30 @@ type taterPlaybackMediaInfo struct {
 }
 
 type taterPlaybackSessionResponse struct {
-	StreamURL           string                 `json:"stream_url"`
-	Mode                string                 `json:"mode"`
-	VideoMode           string                 `json:"video_mode"`
-	AudioMode           string                 `json:"audio_mode"`
-	VideoCodec          string                 `json:"video_codec,omitempty"`
-	AudioCodec          string                 `json:"audio_codec,omitempty"`
-	QualityLabel        string                 `json:"quality_label"`
-	Reason              string                 `json:"reason,omitempty"`
-	OutputName          string                 `json:"output_name,omitempty"`
-	OutputConnection    string                 `json:"output_connection,omitempty"`
-	OutputContainer     string                 `json:"output_container,omitempty"`
-	SourceVideoRange    string                 `json:"source_video_range"`
-	OutputVideoRange    string                 `json:"output_video_range"`
-	ToneMapped          bool                   `json:"tone_mapped"`
-	HDREnhanced         bool                   `json:"hdr_enhanced"`
-	HDREnhancement      string                 `json:"hdr_enhancement,omitempty"`
-	SelectedAudioTrack  int                    `json:"selected_audio_track"`
-	OutputWidth         int                    `json:"output_width,omitempty"`
-	OutputHeight        int                    `json:"output_height,omitempty"`
-	OutputAudioChannels int                    `json:"output_audio_channels,omitempty"`
-	ResolutionLabel     string                 `json:"resolution_label,omitempty"`
-	OutputFrameRate     float64                `json:"output_frame_rate,omitempty"`
-	Source              taterPlaybackMediaInfo `json:"source"`
+	StreamURL           string                  `json:"stream_url"`
+	Mode                string                  `json:"mode"`
+	VideoMode           string                  `json:"video_mode"`
+	AudioMode           string                  `json:"audio_mode"`
+	VideoCodec          string                  `json:"video_codec,omitempty"`
+	AudioCodec          string                  `json:"audio_codec,omitempty"`
+	QualityLabel        string                  `json:"quality_label"`
+	Reason              string                  `json:"reason,omitempty"`
+	OutputName          string                  `json:"output_name,omitempty"`
+	OutputConnection    string                  `json:"output_connection,omitempty"`
+	OutputContainer     string                  `json:"output_container,omitempty"`
+	SourceVideoRange    string                  `json:"source_video_range"`
+	OutputVideoRange    string                  `json:"output_video_range"`
+	ToneMapped          bool                    `json:"tone_mapped"`
+	HDREnhanced         bool                    `json:"hdr_enhanced"`
+	HDREnhancement      string                  `json:"hdr_enhancement,omitempty"`
+	SelectedAudioTrack  int                     `json:"selected_audio_track"`
+	OutputWidth         int                     `json:"output_width,omitempty"`
+	OutputHeight        int                     `json:"output_height,omitempty"`
+	OutputAudioChannels int                     `json:"output_audio_channels,omitempty"`
+	ResolutionLabel     string                  `json:"resolution_label,omitempty"`
+	OutputFrameRate     float64                 `json:"output_frame_rate,omitempty"`
+	Source              taterPlaybackMediaInfo  `json:"source"`
+	SeekPreview         *taterPlayerSeekPreview `json:"seek_preview,omitempty"`
 }
 
 type taterFFprobePlaybackSideData struct {
@@ -289,6 +290,8 @@ func (s *Server) handleTaterPlayerPlaybackSession(c *fiber.Ctx) error {
 	)
 	if isTubeTV {
 		plan = buildTaterTVPlaybackPlan(req, source)
+	} else {
+		plan.SeekPreview = s.taterSeekPreviewForPlayback(c, cfg, req.StreamURL)
 	}
 	if player, found := findTaterPlayerByToken(cfg, playerToken); found {
 		stopTaterPlaybackForPlayer(player.ID, taterPlayerDisplayName(player), s.streamTracker)

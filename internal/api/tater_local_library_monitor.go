@@ -330,6 +330,11 @@ func configureTaterLocalLibraryWatcher(
 }
 
 func taterLocalLibraryEventCategories(eventPath string, roots []taterLocalLibraryMonitorRoot) []string {
+	// Preview generation is a result of a library scan. Publishing a thumbnail
+	// archive should not schedule another walk of the media directory.
+	if strings.HasSuffix(eventPath, taterSeekBIFFilenameSuffix) {
+		return nil
+	}
 	categorySet := map[string]struct{}{}
 	for _, root := range roots {
 		if taterLocalLibraryPathWithinRoot(eventPath, root.Path) &&

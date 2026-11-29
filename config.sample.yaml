@@ -73,6 +73,10 @@ media_markers:
   enabled: true
   pause_during_playback: true
 
+# Generate one BIF archive of seek thumbnails beside each local video.
+seek_previews:
+  enabled: false
+
 newznab:
   enabled: false
   url: ''

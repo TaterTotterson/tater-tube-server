@@ -1506,7 +1506,9 @@ func (s *Server) handleLocalMediaScan(c *fiber.Ctx) error {
 		if index, err := runTaterLocalLibraryScan(cfg, request); err == nil {
 			taterTVRefreshGuideAfterLibraryChange(cfg)
 			if !request.ScanMediaMarkers {
-				s.mediaMarkers.requestFiles(taterMediaMarkerChangedKeys(previous, index))
+				changed := taterMediaMarkerChangedKeys(previous, index)
+				s.mediaMarkers.requestFiles(changed)
+				s.seekPreviews.request(false, changed)
 			}
 		}
 	}()

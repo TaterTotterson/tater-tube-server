@@ -4,6 +4,7 @@ import {
 	Cog,
 	Cpu,
 	Download,
+	Film,
 	Folder,
 	HardDrive,
 	Link,
@@ -33,6 +34,7 @@ import { MetadataConfigSection } from "../components/config/MetadataConfigSectio
 import { NewznabConfigSection } from "../components/config/NewznabConfigSection";
 import { ProvidersConfigSection } from "../components/config/ProvidersConfigSection";
 import { SABnzbdConfigSection } from "../components/config/SABnzbdConfigSection";
+import { SeekPreviewsConfigSection } from "../components/config/SeekPreviewsConfigSection";
 import { StreamingConfigSection } from "../components/config/StreamingConfigSection";
 import { SystemConfigSection } from "../components/config/SystemConfigSection";
 import { TaterBumpersConfigSection } from "../components/config/TaterBumpersConfigSection";
@@ -68,6 +70,7 @@ import type {
 	NewznabConfig,
 	ProviderConfig,
 	SABnzbdConfig,
+	SeekPreviewsConfig,
 	SegmentCacheConfig,
 	StreamingConfig,
 	TaterBumpersConfig,
@@ -96,6 +99,7 @@ const getIconComponent = (iconName: string) => {
 		Sparkles,
 		Sun,
 		ScanSearch,
+		Film,
 	};
 	return iconMap[iconName as keyof typeof iconMap] || Settings;
 };
@@ -118,6 +122,7 @@ const SECTION_GROUPS = [
 			"hdr_enhancement",
 			"library_optimizer",
 			"media_markers",
+			"seek_previews",
 			"import",
 			"streaming",
 			"metadata",
@@ -264,6 +269,11 @@ export function ConfigurationPage() {
 				await updateConfigSection.mutateAsync({
 					section: "media_markers",
 					config: { media_markers: data as unknown as MediaMarkersConfig },
+				});
+			} else if (section === "seek_previews") {
+				await updateConfigSection.mutateAsync({
+					section: "seek_previews",
+					config: { seek_previews: data as unknown as SeekPreviewsConfig },
 				});
 			} else if (section === "segment_cache") {
 				await updateConfigSection.mutateAsync({
@@ -573,6 +583,13 @@ export function ConfigurationPage() {
 										isUpdating={updateConfigSection.isPending}
 									/>
 								)}
+								{activeSection === "seek_previews" && (
+									<SeekPreviewsConfigSection
+										config={config}
+										onUpdate={handleConfigUpdate}
+										isUpdating={updateConfigSection.isPending}
+									/>
+								)}
 								{activeSection === "providers" && (
 									<ProvidersConfigSection
 										config={config}
@@ -648,6 +665,7 @@ export function ConfigurationPage() {
 									"hdr_enhancement",
 									"library_optimizer",
 									"media_markers",
+									"seek_previews",
 									"system",
 									"providers",
 									"sabnzbd",

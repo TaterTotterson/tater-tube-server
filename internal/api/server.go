@@ -80,6 +80,7 @@ type Server struct {
 	processingCoordinator          *taterProcessingCoordinator
 	mediaMarkerCancel              context.CancelFunc
 	mediaMarkers                   *taterMediaMarkerService
+	seekPreviews                   *taterSeekPreviewService
 	localLibraryScanWake           chan struct{}
 	localLibraryMonitorWake        chan struct{}
 	localLibraryRealtimeScanWake   chan struct{}
@@ -158,6 +159,7 @@ func NewServer(
 	if configManager != nil {
 		server.libraryOptimizer = newLibraryOptimizerService(server)
 		server.mediaMarkers = newTaterMediaMarkerService(server)
+		server.seekPreviews = newTaterSeekPreviewService(server)
 		configManager.OnConfigChange(func(oldConfig, newConfig *config.Config) {
 			if taterTVGuideConfigChanged(oldConfig, newConfig) {
 				taterTVResetGuideForConfig(oldConfig)
@@ -178,6 +180,9 @@ func NewServer(
 				boolValue(oldConfig.MediaMarkers.Enabled, true) != boolValue(newConfig.MediaMarkers.Enabled, true) {
 				server.mediaMarkers.configChanged(newConfig)
 			}
+			if taterSeekPreviewsEnabled(oldConfig) != taterSeekPreviewsEnabled(newConfig) {
+				server.seekPreviews.configChanged(newConfig)
+			}
 		})
 		ctx, cancel := context.WithCancel(context.Background())
 		server.tvGuidePlannerCancel = cancel
@@ -192,6 +197,7 @@ func NewServer(
 		markerCtx, markerCancel := context.WithCancel(context.Background())
 		server.mediaMarkerCancel = markerCancel
 		go server.mediaMarkers.run(markerCtx)
+		go server.seekPreviews.run(localScanCtx)
 	}
 
 	return server
@@ -265,6 +271,7 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Get("/v1/player/library", s.handleTaterPlayerLibrary)
 	api.Post("/v1/player/capabilities", s.handleTaterPlayerCapabilities)
 	api.Post("/v1/player/playback/sessions", s.handleTaterPlayerPlaybackSession)
+	api.Get("/v1/player/seek-preview", s.handleTaterPlayerSeekPreview)
 	api.Get("/v1/player/artwork/local", s.handleTaterPlayerLocalArtwork)
 	api.Get("/v1/player/artwork/discovery", s.handleTaterDiscoveryArtwork)
 	api.Get("/v1/player/artwork/channel-logo", s.handleTaterTVChannelLogo)
@@ -479,6 +486,8 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Delete("/library-optimizer", s.handleLibraryOptimizerCancel)
 	api.Get("/media-markers/status", s.handleMediaMarkerStatus)
 	api.Post("/media-markers/scan", s.handleMediaMarkerScan)
+	api.Get("/seek-previews/status", s.handleTaterSeekPreviewStatus)
+	api.Post("/seek-previews/scan", s.handleTaterSeekPreviewScan)
 
 	// Provider management endpoints
 	api.Post("/providers/test", s.handleTestProvider)
@@ -576,7 +585,9 @@ func (s *Server) runTVGuidePlanner(ctx context.Context) {
 				slog.WarnContext(ctx, "Failed to maintain local media index", "error", err)
 				return
 			}
-			s.mediaMarkers.requestFiles(taterMediaMarkerChangedKeys(previous, index))
+			changed := taterMediaMarkerChangedKeys(previous, index)
+			s.mediaMarkers.requestFiles(changed)
+			s.seekPreviews.request(false, changed)
 			taterTVMarkGuideForLibraryRefresh(scanCfg, time.Now())
 			cfg = scanCfg
 		}

@@ -13,6 +13,7 @@ export interface ConfigResponse {
 	hdr_enhancement: HDREnhancementConfig;
 	library_optimizer: LibraryOptimizerConfig;
 	media_markers: MediaMarkersConfig;
+	seek_previews: SeekPreviewsConfig;
 	health: HealthConfig;
 	segment_cache: SegmentCacheConfig;
 	import: ImportConfig;
@@ -233,6 +234,24 @@ export interface LibraryOptimizerStatus {
 export interface MediaMarkersConfig {
 	enabled: boolean;
 	pause_during_playback: boolean;
+}
+
+export interface SeekPreviewsConfig {
+	enabled: boolean;
+}
+
+export interface SeekPreviewStatus {
+	enabled: boolean;
+	running: boolean;
+	state: string;
+	message: string;
+	current_file?: string;
+	total: number;
+	checked: number;
+	created: number;
+	reused: number;
+	failed: number;
+	last_error?: string;
 }
 
 export interface MediaMarkerStatus {
@@ -475,6 +494,7 @@ export interface ConfigUpdateRequest {
 	hdr_enhancement?: Partial<HDREnhancementConfig>;
 	library_optimizer?: Partial<LibraryOptimizerConfig>;
 	media_markers?: Partial<MediaMarkersConfig>;
+	seek_previews?: Partial<SeekPreviewsConfig>;
 	segment_cache?: Partial<SegmentCacheConfig>;
 	health?: HealthUpdateRequest;
 	import?: ImportUpdateRequest;
@@ -617,6 +637,7 @@ export type ConfigSection =
 	| "hdr_enhancement"
 	| "library_optimizer"
 	| "media_markers"
+	| "seek_previews"
 	| "segment_cache"
 	| "health"
 	| "import"
@@ -1312,6 +1333,12 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 		description:
 			"Automatically detect natural commercial transitions and ending credits in local video.",
 		icon: "ScanSearch",
+		canEdit: true,
+	},
+	seek_previews: {
+		title: "Seek Previews",
+		description: "Create timeline thumbnails for movies and episodes in your local library.",
+		icon: "Film",
 		canEdit: true,
 	},
 	segment_cache: {

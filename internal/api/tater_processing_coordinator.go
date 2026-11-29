@@ -15,6 +15,7 @@ type taterProcessingCoordinator struct {
 	mu                sync.Mutex
 	optimizerReserved bool
 	activeMarkers     int
+	previewCancel     context.CancelFunc
 }
 
 func newTaterProcessingCoordinator() *taterProcessingCoordinator {
@@ -31,6 +32,9 @@ func (coordinator *taterProcessingCoordinator) reserveOptimizer() bool {
 		return false
 	}
 	coordinator.optimizerReserved = true
+	if coordinator.previewCancel != nil {
+		coordinator.previewCancel()
+	}
 	return true
 }
 
@@ -50,6 +54,10 @@ func (coordinator *taterProcessingCoordinator) tryStartMarker() bool {
 	coordinator.mu.Lock()
 	defer coordinator.mu.Unlock()
 	if coordinator.optimizerReserved {
+		return false
+	}
+	if coordinator.previewCancel != nil {
+		coordinator.previewCancel()
 		return false
 	}
 	coordinator.activeMarkers++
@@ -78,7 +86,7 @@ func (coordinator *taterProcessingCoordinator) waitForMarkers(ctx context.Contex
 	if coordinator == nil {
 		return nil
 	}
-	for coordinator.activeMarkerCount() > 0 {
+	for coordinator.hasActiveAnalysis() {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -86,4 +94,31 @@ func (coordinator *taterProcessingCoordinator) waitForMarkers(ctx context.Contex
 		}
 	}
 	return nil
+}
+
+func (coordinator *taterProcessingCoordinator) hasActiveAnalysis() bool {
+	coordinator.mu.Lock()
+	defer coordinator.mu.Unlock()
+	return coordinator.activeMarkers > 0 || coordinator.previewCancel != nil
+}
+
+func (coordinator *taterProcessingCoordinator) tryStartSeekPreview(cancel context.CancelFunc) bool {
+	if coordinator == nil {
+		return true
+	}
+	coordinator.mu.Lock()
+	defer coordinator.mu.Unlock()
+	if coordinator.optimizerReserved || coordinator.activeMarkers > 0 || coordinator.previewCancel != nil {
+		return false
+	}
+	coordinator.previewCancel = cancel
+	return true
+}
+
+func (coordinator *taterProcessingCoordinator) finishSeekPreview() {
+	if coordinator != nil {
+		coordinator.mu.Lock()
+		coordinator.previewCancel = nil
+		coordinator.mu.Unlock()
+	}
 }

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -29,6 +28,9 @@ const (
 	taterMediaMarkerMaxErrors         = 50
 	taterMediaMarkerMaxWorkers        = 2
 	taterMediaMarkerPlaybackPollDelay = 2 * time.Second
+	taterMediaMarkerMinBreakRuntime   = 1200.0
+	taterMediaMarkerMaxBreakLength    = 4.0
+	taterMediaMarkerSilenceTolerance  = 0.4
 )
 
 type taterMediaMarker struct {
@@ -66,7 +68,9 @@ type taterMediaMarkerProbe struct {
 	} `json:"streams"`
 	Chapters []taterMediaMarkerChapter `json:"chapters"`
 	Format   struct {
-		Duration string `json:"duration"`
+		Duration  string `json:"duration"`
+		Name      string `json:"format_name"`
+		StartTime string `json:"start_time"`
 	} `json:"format"`
 }
 
@@ -407,7 +411,7 @@ func taterMediaMarkerProbeFile(ctx context.Context, cfg *config.Config, mediaPat
 	}
 	command := exec.CommandContext(ctx, ffprobePath,
 		"-v", "error",
-		"-show_entries", "format=duration:stream=codec_type:chapter=start_time,end_time:chapter_tags=title",
+		"-show_entries", "format=duration,format_name,start_time:stream=codec_type:chapter=start_time,end_time:chapter_tags=title",
 		"-of", "json",
 		mediaPath,
 	)
@@ -421,9 +425,9 @@ func taterMediaMarkerProbeFile(ctx context.Context, cfg *config.Config, mediaPat
 	return probe, nil
 }
 
-func taterMediaMarkerHasAudio(probe taterMediaMarkerProbe) bool {
+func taterMediaMarkerHasStream(probe taterMediaMarkerProbe, codecType string) bool {
 	for _, stream := range probe.Streams {
-		if strings.EqualFold(stream.CodecType, "audio") {
+		if strings.EqualFold(stream.CodecType, codecType) {
 			return true
 		}
 	}
@@ -461,7 +465,7 @@ func taterMarkerIntervalsTouch(a, b taterMediaMarkerInterval, tolerance float64)
 
 func taterMarkerHasSilence(marker taterMediaMarkerInterval, silence []taterMediaMarkerInterval) bool {
 	for _, interval := range silence {
-		if taterMarkerIntervalsTouch(marker, interval, 0.4) {
+		if taterMarkerIntervalsTouch(marker, interval, taterMediaMarkerSilenceTolerance) {
 			return true
 		}
 	}
@@ -488,6 +492,10 @@ func taterChapterCreditsMarker(chapters []taterMediaMarkerChapter, duration floa
 	return nil
 }
 
+func taterMediaMarkerCreditsWindow(duration float64) float64 {
+	return min(600.0, max(90.0, duration*0.15))
+}
+
 func detectTaterCredits(
 	chapters []taterMediaMarkerChapter,
 	black []taterMediaMarkerInterval,
@@ -500,7 +508,7 @@ func detectTaterCredits(
 	if duration <= 0 {
 		return nil
 	}
-	window := min(600.0, max(90.0, duration*0.15))
+	window := taterMediaMarkerCreditsWindow(duration)
 	windowStart := duration - window
 	for _, interval := range black {
 		blackDuration := interval.End - interval.Start
@@ -527,25 +535,30 @@ func detectTaterCredits(
 	return nil
 }
 
+func taterMediaMarkerBreakBounds(duration float64, credits *taterMediaMarker) (float64, float64) {
+	end := duration - 120
+	if credits != nil && credits.StartSeconds > 0 {
+		end = min(end, credits.StartSeconds-30)
+	}
+	return max(120, duration*0.05), end
+}
+
 func detectTaterCommercialBreaks(
 	black []taterMediaMarkerInterval,
 	silence []taterMediaMarkerInterval,
 	duration float64,
 	credits *taterMediaMarker,
 ) []taterMediaMarker {
-	if duration < 1200 {
+	if duration < taterMediaMarkerMinBreakRuntime {
 		return []taterMediaMarker{}
 	}
-	endLimit := duration - 120
-	if credits != nil && credits.StartSeconds > 0 {
-		endLimit = min(endLimit, credits.StartSeconds-30)
-	}
+	startLimit, endLimit := taterMediaMarkerBreakBounds(duration, credits)
 	markers := []taterMediaMarker{}
 	last := -600.0
 	for _, interval := range black {
 		blackDuration := interval.End - interval.Start
 		point := (interval.Start + interval.End) / 2
-		if point < max(120, duration*0.05) || point > endLimit || blackDuration < 0.15 || blackDuration > 4 ||
+		if point < startLimit || point > endLimit || blackDuration < 0.15 || blackDuration > taterMediaMarkerMaxBreakLength ||
 			point-last < 300 || !taterMarkerHasSilence(interval, silence) {
 			continue
 		}
@@ -573,27 +586,29 @@ func scanTaterMediaMarkerFile(
 		return taterMediaMarkerSidecar{}, err
 	}
 	duration, _ := strconv.ParseFloat(probe.Format.Duration, 64)
-	if duration <= 0 {
+	if !validTaterMediaMarkerDuration(duration) {
 		duration = knownDuration
 	}
-	ffmpegPath := effectiveFFmpegPath(cfg.Transcoding.FFmpegPath)
-	hardwareArgs := taterMediaMarkerHardwareDecodeArgs(cfg)
-	output, scanErr := runTaterMediaMarkerFFmpeg(ctx, ffmpegPath, mediaPath, taterMediaMarkerHasAudio(probe), hardwareArgs)
-	if scanErr != nil && len(hardwareArgs) > 0 && ctx.Err() == nil {
-		// Hardware decoding is an acceleration only. Unsupported codecs, drivers,
-		// containers, or filters must never prevent a portable marker sidecar from
-		// being created, so retry the same file with software decoding.
-		output, scanErr = runTaterMediaMarkerFFmpeg(ctx, ffmpegPath, mediaPath, taterMediaMarkerHasAudio(probe), nil)
+	if !validTaterMediaMarkerDuration(duration) {
+		duration = 0
 	}
+	breaks, credits, scanErr := analyzeTaterMediaMarkers(ctx, cfg, mediaPath, probe, duration)
 	if scanErr != nil {
 		return taterMediaMarkerSidecar{}, scanErr
 	}
-	black, silence := parseTaterMarkerIntervals(output)
-	credits := detectTaterCredits(probe.Chapters, black, silence, duration)
-	breaks := detectTaterCommercialBreaks(black, silence, duration, credits)
+	if err := ctx.Err(); err != nil {
+		return taterMediaMarkerSidecar{}, err
+	}
 	fingerprint, err := taterMediaSampleFingerprint(mediaPath, info.Size())
 	if err != nil {
 		return taterMediaMarkerSidecar{}, fmt.Errorf("fingerprint media: %w", err)
+	}
+	current, err := os.Stat(mediaPath)
+	if err != nil {
+		return taterMediaMarkerSidecar{}, fmt.Errorf("check scanned media: %w", err)
+	}
+	if !os.SameFile(info, current) || info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) {
+		return taterMediaMarkerSidecar{}, fmt.Errorf("media changed during marker analysis")
 	}
 	return taterMediaMarkerSidecar{
 		Schema: taterMediaMarkerSchema, Scanner: "Tater Tube media markers v1",
@@ -623,41 +638,6 @@ func taterMediaMarkerHardwareDecodeArgs(cfg *config.Config) []string {
 		args = append(args, "-hwaccel_device", device)
 	}
 	return args
-}
-
-func runTaterMediaMarkerFFmpeg(
-	ctx context.Context,
-	ffmpegPath string,
-	mediaPath string,
-	hasAudio bool,
-	decodeArgs []string,
-) (string, error) {
-	args := []string{"-hide_banner", "-nostdin", "-loglevel", "info", "-threads", "2"}
-	args = append(args, decodeArgs...)
-	args = append(args,
-		"-i", mediaPath,
-		"-map", "0:v:0",
-		"-vf", "scale=320:-2,blackdetect=d=0.15:pic_th=0.97:pix_th=0.10",
-	)
-	if hasAudio {
-		args = append(args, "-map", "0:a:0", "-af", "silencedetect=n=-45dB:d=0.15")
-	}
-	args = append(args, "-sn", "-dn", "-f", "null", "-")
-	var output bytes.Buffer
-	command := exec.CommandContext(ctx, ffmpegPath, args...)
-	command.Stdout = &output
-	command.Stderr = &output
-	if err := command.Run(); err != nil {
-		detail := strings.TrimSpace(output.String())
-		if detail == "" {
-			detail = err.Error()
-		}
-		return output.String(), fmt.Errorf(
-			"FFmpeg marker scan failed: %s",
-			conciseUpscalingProbeError(errors.New(detail)),
-		)
-	}
-	return output.String(), nil
 }
 
 func taterMediaMarkerAbsolutePath(cfg *config.Config, file taterLocalLibraryFileIndex) (string, error) {

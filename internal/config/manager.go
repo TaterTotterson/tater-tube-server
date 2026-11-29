@@ -47,6 +47,7 @@ type Config struct {
 	HDREnhancement   HDREnhancementConfig   `yaml:"hdr_enhancement" mapstructure:"hdr_enhancement" json:"hdr_enhancement"`
 	LibraryOptimizer LibraryOptimizerConfig `yaml:"library_optimizer" mapstructure:"library_optimizer" json:"library_optimizer"`
 	MediaMarkers     MediaMarkersConfig     `yaml:"media_markers" mapstructure:"media_markers" json:"media_markers"`
+	SeekPreviews     SeekPreviewsConfig     `yaml:"seek_previews" mapstructure:"seek_previews" json:"seek_previews"`
 	Health           HealthConfig           `yaml:"health" mapstructure:"health" json:"health"`
 	RClone           RCloneConfig           `yaml:"rclone" mapstructure:"rclone" json:"-"`
 	Import           ImportConfig           `yaml:"import" mapstructure:"import" json:"import"`
@@ -357,6 +358,10 @@ type LibraryOptimizerConfig struct {
 type MediaMarkersConfig struct {
 	Enabled             *bool `yaml:"enabled" mapstructure:"enabled" json:"enabled"`
 	PauseDuringPlayback *bool `yaml:"pause_during_playback" mapstructure:"pause_during_playback" json:"pause_during_playback"`
+}
+
+type SeekPreviewsConfig struct {
+	Enabled bool `yaml:"enabled" mapstructure:"enabled" json:"enabled"`
 }
 
 // RCloneConfig represents rclone configuration

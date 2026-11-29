@@ -47,6 +47,7 @@ import type {
 	ProviderTestRequest,
 	ProviderTestResponse,
 	ProviderUpdateRequest,
+	SeekPreviewStatus,
 	TaterAdminState,
 	TaterBumperLibrary,
 	TaterPairingCodeCreateResponse,
@@ -985,6 +986,14 @@ class APIClient {
 
 	async getMediaMarkerStatus() {
 		return this.request<MediaMarkerStatus>("/media-markers/status");
+	}
+
+	async getSeekPreviewStatus() {
+		return this.request<SeekPreviewStatus>("/seek-previews/status");
+	}
+
+	async scanSeekPreviews() {
+		return this.request<SeekPreviewStatus>("/seek-previews/scan", { method: "POST" });
 	}
 
 	async scanMediaMarkers() {

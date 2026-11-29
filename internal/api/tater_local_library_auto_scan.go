@@ -170,6 +170,7 @@ func (s *Server) runLocalLibraryScanner(ctx context.Context) {
 				changedKeys = taterMediaMarkerChangedKeys(taterLocalLibraryIndex{}, index)
 			}
 			s.mediaMarkers.requestFiles(changedKeys)
+			s.seekPreviews.request(false, changedKeys)
 			if previousErr != nil || taterLocalLibraryFilesChanged(previous, index) {
 				// Preserve anything currently on air and extend future programming
 				// from the updated index. Replacing the guide here used to make a
