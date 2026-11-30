@@ -53,6 +53,7 @@ import type {
 	TaterPairingCodeCreateResponse,
 	TaterPlayersConfig,
 	TranscodingHardwareDetection,
+	TranscodingHardwareStatus,
 	TubeTVBumperLibrary,
 	TubeTVCommercialLibrary,
 	TubeTVGuideResponse,
@@ -1059,6 +1060,10 @@ class APIClient {
 
 		const query = searchParams.toString();
 		return this.request<SystemBrowseResponse>(`/system/browse${query ? `?${query}` : ""}`);
+	}
+
+	async getTranscodingStatus() {
+		return this.request<TranscodingHardwareStatus>("/system/transcoding-status");
 	}
 
 	async detectTranscodingHardware() {

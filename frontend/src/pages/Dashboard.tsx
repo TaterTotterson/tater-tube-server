@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import {
 	Activity,
 	Cpu,
@@ -14,7 +13,6 @@ import {
 	Zap,
 } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
-import { apiClient } from "../api/client";
 import { PlaybackProcessingBadges } from "../components/playback/PlaybackProcessingBadges";
 import { LocalMediaScanProgress } from "../components/system/LocalMediaScanProgress";
 import {
@@ -25,7 +23,7 @@ import {
 	useStreamHistory,
 	useSystemStats,
 } from "../hooks/useApi";
-import { useConfig } from "../hooks/useConfig";
+import { useConfig, useTranscodingStatus } from "../hooks/useConfig";
 import type { ActiveStream, HealthStats, SystemInfo } from "../types/api";
 
 function formatBytes(value?: number) {
@@ -270,11 +268,7 @@ export function Dashboard() {
 	const { data: activeStreamData } = useActiveStreams();
 	const { data: streamHistoryData } = useStreamHistory();
 	const { data: systemStats } = useSystemStats();
-	const { data: transcodeDetection } = useQuery({
-		queryKey: ["system", "transcoding-detect"],
-		queryFn: () => apiClient.detectTranscodingHardware(),
-		refetchInterval: 30000,
-	});
+	const { data: transcoding, isPending: isTranscodingPending } = useTranscodingStatus();
 
 	const activeStreams = Array.isArray(activeStreamData) ? activeStreamData : [];
 	const streamHistory = Array.isArray(streamHistoryData) ? streamHistoryData : [];
@@ -312,7 +306,6 @@ export function Dashboard() {
 			)
 		: 0;
 	const providerCount = providerMetrics.length || configuredProviders.length;
-	const hardwareOptions = transcodeDetection?.options?.filter((option) => option.available) ?? [];
 	const uniquePlayerNames = useMemo(() => {
 		const counts = new Map<string, number>();
 		for (const player of players) {
@@ -466,50 +459,31 @@ export function Dashboard() {
 				</Panel>
 
 				<Panel title="Transcoding" icon={Cpu}>
-					<div className="space-y-4">
-						<div className="flex items-start justify-between gap-3">
-							<div>
-								<div className="text-base-content/50 text-xs uppercase tracking-widest">
-									Detected Recommendation
-								</div>
-								<div className="font-semibold">
-									{transcodeDetection?.recommended === "none"
-										? "Software"
-										: transcodeDetection?.recommended?.toUpperCase() || "checking"}
-								</div>
-								<div className="text-base-content/60 text-sm">
-									{transcodeDetection?.recommended_device ||
-										transcodeDetection?.ffmpeg_path ||
-										"ffmpeg scan pending"}
-								</div>
-								<div className="mt-2 text-base-content/50 text-xs uppercase tracking-widest">
-									Active Setting
-								</div>
-								<div className="font-semibold">
-									{hardwareSettingName(transcodeDetection?.current)}
-								</div>
+					<div className="flex items-start justify-between gap-3">
+						<div className="min-w-0">
+							<div className="text-base-content/50 text-xs uppercase tracking-widest">
+								Configured encoder
 							</div>
-							<div
-								className={`badge ${
-									transcodeDetection?.ffmpeg_available ? "badge-success" : "badge-warning"
-								}`}
-							>
-								{transcodeDetection?.ffmpeg_available ? "Ready" : "No FFmpeg"}
+							<div className="font-semibold">
+								{transcoding
+									? hardwareSettingName(transcoding.current)
+									: isTranscodingPending
+										? "Loading"
+										: "Unavailable"}
 							</div>
-						</div>
-						<div className="flex flex-wrap gap-2">
-							{hardwareOptions.length > 0 ? (
-								hardwareOptions.map((option) => (
-									<span key={option.id} className="badge badge-outline">
-										{option.label}
-									</span>
-								))
-							) : (
-								<span className="text-base-content/60 text-sm">
-									No hardware encoder detected yet.
-								</span>
+							{transcoding && (
+								<div className="break-words text-base-content/60 text-sm">
+									{transcoding.current_device || transcoding.ffmpeg_path}
+								</div>
 							)}
 						</div>
+						{transcoding && (
+							<div
+								className={`badge shrink-0 ${transcoding.ffmpeg_available ? "badge-success" : "badge-warning"}`}
+							>
+								{transcoding.ffmpeg_available ? "FFmpeg found" : "No FFmpeg"}
+							</div>
+						)}
 					</div>
 				</Panel>
 

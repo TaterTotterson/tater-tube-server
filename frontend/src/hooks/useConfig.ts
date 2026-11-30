@@ -7,6 +7,7 @@ import type { ConfigSection, ConfigUpdateRequest } from "../types/config";
 export const configKeys = {
 	all: ["config"] as const,
 	current: () => [...configKeys.all, "current"] as const,
+	transcodingStatus: () => [...configKeys.all, "transcoding-status"] as const,
 };
 
 // Hook to fetch current configuration
@@ -19,6 +20,14 @@ export function useConfig() {
 	});
 }
 
+export function useTranscodingStatus() {
+	return useQuery({
+		queryKey: configKeys.transcodingStatus(),
+		queryFn: () => apiClient.getTranscodingStatus(),
+		staleTime: Infinity,
+	});
+}
+
 // Hook to update specific configuration section
 export function useUpdateConfigSection() {
 	const queryClient = useQueryClient();
@@ -27,9 +36,12 @@ export function useUpdateConfigSection() {
 	return useMutation({
 		mutationFn: ({ section, config }: { section: ConfigSection; config: ConfigUpdateRequest }) =>
 			apiClient.updateConfigSection(section, config),
-		onSuccess: (data) => {
+		onSuccess: (data, { section }) => {
 			// Update the cache with new configuration
 			queryClient.setQueryData(configKeys.current(), data);
+			if (section === "transcoding") {
+				void queryClient.invalidateQueries({ queryKey: configKeys.transcodingStatus() });
+			}
 		},
 		onError: (error) => {
 			const err = error as APIError;
@@ -53,6 +65,7 @@ export function useReloadConfig() {
 		onSuccess: (data) => {
 			// Update the cache with reloaded configuration
 			queryClient.setQueryData(configKeys.current(), data);
+			void queryClient.invalidateQueries({ queryKey: configKeys.transcodingStatus() });
 		},
 		onError: (error) => {
 			console.error("Failed to reload configuration:", error);

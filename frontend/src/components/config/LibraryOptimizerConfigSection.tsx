@@ -270,9 +270,8 @@ export function LibraryOptimizerConfigSection({
 	}, [historyOffset, historySearch, historyStatus]);
 
 	useEffect(() => {
-		void detect();
 		void refreshStatus();
-	}, [detect, refreshStatus]);
+	}, [refreshStatus]);
 
 	useEffect(() => {
 		if (!status?.running) return;
@@ -325,7 +324,7 @@ export function LibraryOptimizerConfigSection({
 		if (!onUpdate || !hasChanges) return;
 		await onUpdate("library_optimizer", data);
 		setHasChanges(false);
-		await detect();
+		setCapabilities(null);
 	};
 
 	const applyHistorySearch = () => {
@@ -340,21 +339,22 @@ export function LibraryOptimizerConfigSection({
 	const av1Ready = capabilities?.av1.some((option) => option.available) === true;
 	const targetReady = data.target_codec === "av1" ? av1Ready : hevcReady;
 	const systemReady =
-		capabilities?.ffmpeg_available === true &&
-		capabilities?.ffprobe_available === true &&
-		capabilities?.library_writable === true &&
-		targetReady;
+		!capabilities ||
+		(capabilities.ffmpeg_available &&
+			capabilities.ffprobe_available &&
+			capabilities.library_writable &&
+			targetReady);
 	const startBlockedReason = (() => {
 		if (isReadOnly) return "Configuration is read-only.";
 		if (hasChanges) return "Save the optimization recipe before analyzing or starting.";
 		if (!data.enabled) return "Enable Library Optimization under Setup, then save the recipe.";
-		if (!capabilities) return "Waiting for the server capability check.";
-		if (!capabilities.ffmpeg_available || !capabilities.ffprobe_available) {
+		if (capabilities && (!capabilities.ffmpeg_available || !capabilities.ffprobe_available)) {
 			return "FFmpeg and FFprobe must be available.";
 		}
-		if (!capabilities.library_writable)
+		if (capabilities && !capabilities.library_writable)
 			return "Every enabled movie and series library must be writable.";
-		if (!targetReady) return `No usable ${data.target_codec.toUpperCase()} encoder was detected.`;
+		if (capabilities && !targetReady)
+			return `No usable ${data.target_codec.toUpperCase()} encoder was detected.`;
 		if (!analysis?.eligible_files)
 			return "Analyze the library and confirm that at least one file is ready.";
 		return "";
@@ -432,13 +432,13 @@ export function LibraryOptimizerConfigSection({
 									<h3 className="font-bold text-xl">What this server can do</h3>
 								</div>
 								<p className="mt-1 text-base-content/55 text-sm">
-									Detected capabilities show which encoders are ready on this server.
+									Use Auto Detect to test encoders and library access.
 								</p>
 							</div>
 							<button
 								type="button"
 								className="btn btn-outline btn-sm"
-								disabled={isDetecting}
+								disabled={isDetecting || isUpdating}
 								onClick={detect}
 							>
 								<RefreshCw className={`h-4 w-4 ${isDetecting ? "animate-spin" : ""}`} />
@@ -556,12 +556,12 @@ export function LibraryOptimizerConfigSection({
 									</div>
 								)}
 							</>
-						) : (
+						) : isDetecting ? (
 							<div className="mt-5 flex items-center gap-3 rounded-xl border border-base-300 p-4 text-base-content/55 text-sm">
 								<span className="loading loading-spinner loading-sm" /> Checking the server and
 								library mounts…
 							</div>
-						)}
+						) : null}
 					</section>
 
 					<section className="space-y-5">
@@ -602,7 +602,7 @@ export function LibraryOptimizerConfigSection({
 										<div className="flex items-center justify-between gap-3">
 											<div className="font-bold text-xl">{option.label}</div>
 											<span className="badge badge-ghost badge-sm">
-												{option.ready ? option.badge : "Unavailable"}
+												{capabilities && !option.ready ? "Unavailable" : option.badge}
 											</span>
 										</div>
 										<p className="mt-2 text-base-content/60 text-sm leading-relaxed">
@@ -758,7 +758,7 @@ export function LibraryOptimizerConfigSection({
 						<button
 							type="button"
 							className="btn btn-primary min-w-40"
-							disabled={isReadOnly || isUpdating || !hasChanges}
+							disabled={isReadOnly || isUpdating || isDetecting || !hasChanges}
 							onClick={save}
 						>
 							{isUpdating ? (
@@ -824,6 +824,7 @@ export function LibraryOptimizerConfigSection({
 									className="btn btn-primary btn-sm"
 									disabled={
 										isWorking ||
+										isDetecting ||
 										isReadOnly ||
 										hasChanges ||
 										!data.enabled ||

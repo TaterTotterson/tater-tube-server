@@ -324,13 +324,16 @@ export interface TranscodingHardwareOption {
 	details?: string;
 }
 
-export interface TranscodingHardwareDetection {
+export interface TranscodingHardwareStatus {
 	ffmpeg_path: string;
 	ffmpeg_available: boolean;
-	recommended: string;
-	recommended_device?: string;
 	current: string;
 	current_device?: string;
+}
+
+export interface TranscodingHardwareDetection extends TranscodingHardwareStatus {
+	recommended: string;
+	recommended_device?: string;
 	options: TranscodingHardwareOption[];
 	notes?: string[];
 }

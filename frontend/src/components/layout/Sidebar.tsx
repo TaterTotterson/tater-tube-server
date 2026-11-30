@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import {
 	Activity,
 	ChevronLeft,
@@ -11,9 +10,9 @@ import {
 	Tv,
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
-import { apiClient } from "../../api/client";
 import { useActiveStreams, useQueueStats } from "../../hooks/useApi";
 import { useAuth } from "../../hooks/useAuth";
+import { useTranscodingStatus } from "../../hooks/useConfig";
 import { UserMenu } from "../auth/UserMenu";
 
 const navigation = [
@@ -54,11 +53,7 @@ export function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) {
 	const { user, loginRequired } = useAuth();
 	const { data: queueStats } = useQueueStats();
 	const { data: activeStreamData } = useActiveStreams();
-	const { data: transcodeDetection, isLoading: isDetectingHardware } = useQuery({
-		queryKey: ["system", "transcoding-detect", "sidebar"],
-		queryFn: () => apiClient.detectTranscodingHardware(),
-		refetchInterval: 60000,
-	});
+	const { data: transcoding, isPending: isTranscodingPending } = useTranscodingStatus();
 	const activeStreams = Array.isArray(activeStreamData) ? activeStreamData : [];
 	const activeStreamCount = activeStreams.length;
 	const activeQueueCount = (() => {
@@ -105,9 +100,11 @@ export function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) {
 	};
 
 	const hardwareLabel = () => {
-		if (isDetectingHardware) return "Checking";
-		if (!transcodeDetection?.ffmpeg_available) return "No FFmpeg";
-		switch (transcodeDetection.recommended) {
+		if (!transcoding) return isTranscodingPending ? "Loading" : "Unknown";
+		if (!transcoding.ffmpeg_available) return "No FFmpeg";
+		switch (transcoding.current) {
+			case "auto":
+				return "Auto";
 			case "vaapi":
 				return "VAAPI";
 			case "qsv":
@@ -123,13 +120,8 @@ export function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) {
 		}
 	};
 
-	const hardwareBadgeClass = () => {
-		if (isDetectingHardware) return "badge-ghost";
-		if (!transcodeDetection?.ffmpeg_available) return "badge-warning";
-		return transcodeDetection.recommended && transcodeDetection.recommended !== "none"
-			? "badge-success"
-			: "badge-ghost";
-	};
+	const hardwareBadgeClass =
+		transcoding?.ffmpeg_available === false ? "badge-warning" : "badge-ghost";
 
 	return (
 		<aside
@@ -223,9 +215,9 @@ export function Sidebar({ collapsed, onToggleCollapsed }: SidebarProps) {
 								<div className="flex items-center justify-between">
 									<div className="flex items-center space-x-2">
 										<Cpu className="h-4 w-4 text-primary" />
-										<span className="text-xs">Hardware</span>
+										<span className="text-xs">Transcoding</span>
 									</div>
-									<div className={`badge badge-sm ${hardwareBadgeClass()}`}>{hardwareLabel()}</div>
+									<div className={`badge badge-sm ${hardwareBadgeClass}`}>{hardwareLabel()}</div>
 								</div>
 
 								<div className="flex items-center justify-between">

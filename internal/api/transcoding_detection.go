@@ -22,15 +22,30 @@ type transcodeHardwareOption struct {
 	Details   string `json:"details,omitempty"`
 }
 
+type transcodeHardwareStatus struct {
+	FFmpegPath      string `json:"ffmpeg_path"`
+	FFmpegAvailable bool   `json:"ffmpeg_available"`
+	Current         string `json:"current"`
+	CurrentDevice   string `json:"current_device,omitempty"`
+}
+
 type transcodeHardwareDetection struct {
-	FFmpegPath        string                    `json:"ffmpeg_path"`
-	FFmpegAvailable   bool                      `json:"ffmpeg_available"`
+	transcodeHardwareStatus
 	Recommended       string                    `json:"recommended"`
 	RecommendedDevice string                    `json:"recommended_device,omitempty"`
-	Current           string                    `json:"current"`
-	CurrentDevice     string                    `json:"current_device,omitempty"`
 	Options           []transcodeHardwareOption `json:"options"`
 	Notes             []string                  `json:"notes,omitempty"`
+}
+
+func (s *Server) handleGetTranscodingStatus(c *fiber.Ctx) error {
+	if s.configManager == nil {
+		return RespondServiceUnavailable(c, "Configuration management not available", "CONFIG_UNAVAILABLE")
+	}
+	cfg := s.configManager.GetConfig()
+	if cfg == nil {
+		return RespondInternalError(c, "Configuration not available", "CONFIG_NOT_FOUND")
+	}
+	return RespondSuccess(c, readTranscodingStatus(cfg.Transcoding))
 }
 
 func (s *Server) handleDetectTranscodingHardware(c *fiber.Ctx) error {
@@ -44,30 +59,37 @@ func (s *Server) handleDetectTranscodingHardware(c *fiber.Ctx) error {
 	return RespondSuccess(c, detectTranscodingHardware(cfg.Transcoding))
 }
 
-func detectTranscodingHardware(cfg config.TranscodingConfig) transcodeHardwareDetection {
+// readTranscodingStatus only reads configuration and checks the executable path.
+// Idle status requests should never run an encoder probe or initialize a GPU.
+func readTranscodingStatus(cfg config.TranscodingConfig) transcodeHardwareStatus {
 	ffmpegPath := effectiveFFmpegPath(cfg.FFmpegPath)
 	current := strings.TrimSpace(cfg.HardwareAcceleration)
 	if current == "" {
 		current = "none"
 	}
 
-	result := transcodeHardwareDetection{
+	_, err := exec.LookPath(ffmpegPath)
+	return transcodeHardwareStatus{
 		FFmpegPath:      ffmpegPath,
+		FFmpegAvailable: err == nil,
 		Current:         current,
 		CurrentDevice:   strings.TrimSpace(cfg.HardwareDevice),
-		Recommended:     "none",
-		FFmpegAvailable: false,
 	}
+}
 
-	if _, err := exec.LookPath(ffmpegPath); err != nil {
+func detectTranscodingHardware(cfg config.TranscodingConfig) transcodeHardwareDetection {
+	result := transcodeHardwareDetection{
+		transcodeHardwareStatus: readTranscodingStatus(cfg),
+		Recommended:             "none",
+	}
+	if !result.FFmpegAvailable {
 		result.Options = []transcodeHardwareOption{
 			{ID: "none", Label: "Software x264", Available: false, Status: "FFmpeg not found"},
 		}
 		result.Notes = append(result.Notes, "Install FFmpeg or set the FFmpeg path before enabling transcoding.")
 		return result
 	}
-	result.FFmpegAvailable = true
-
+	ffmpegPath := result.FFmpegPath
 	encoders := ffmpegOutput(ffmpegPath, "-hide_banner", "-encoders")
 	hwaccels := ffmpegOutput(ffmpegPath, "-hide_banner", "-hwaccels")
 	gpus := detectDRMGPUVendors()
