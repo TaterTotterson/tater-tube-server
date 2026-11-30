@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,7 +28,6 @@ const (
 	taterMediaMarkerSchema            = 1
 	taterMediaMarkerSampleSize        = int64(1024 * 1024)
 	taterMediaMarkerMaxErrors         = 50
-	taterMediaMarkerMaxWorkers        = 2
 	taterMediaMarkerPlaybackPollDelay = 2 * time.Second
 	taterMediaMarkerMinBreakRuntime   = 1200.0
 	taterMediaMarkerMaxBreakLength    = 4.0
@@ -68,9 +69,7 @@ type taterMediaMarkerProbe struct {
 	} `json:"streams"`
 	Chapters []taterMediaMarkerChapter `json:"chapters"`
 	Format   struct {
-		Duration  string `json:"duration"`
-		Name      string `json:"format_name"`
-		StartTime string `json:"start_time"`
+		Duration string `json:"duration"`
 	} `json:"format"`
 }
 
@@ -411,7 +410,7 @@ func taterMediaMarkerProbeFile(ctx context.Context, cfg *config.Config, mediaPat
 	}
 	command := exec.CommandContext(ctx, ffprobePath,
 		"-v", "error",
-		"-show_entries", "format=duration,format_name,start_time:stream=codec_type:chapter=start_time,end_time:chapter_tags=title",
+		"-show_entries", "format=duration:stream=codec_type:chapter=start_time,end_time:chapter_tags=title",
 		"-of", "json",
 		mediaPath,
 	)
@@ -492,10 +491,6 @@ func taterChapterCreditsMarker(chapters []taterMediaMarkerChapter, duration floa
 	return nil
 }
 
-func taterMediaMarkerCreditsWindow(duration float64) float64 {
-	return min(600.0, max(90.0, duration*0.15))
-}
-
 func detectTaterCredits(
 	chapters []taterMediaMarkerChapter,
 	black []taterMediaMarkerInterval,
@@ -508,7 +503,7 @@ func detectTaterCredits(
 	if duration <= 0 {
 		return nil
 	}
-	window := taterMediaMarkerCreditsWindow(duration)
+	window := min(600.0, max(90.0, duration*0.15))
 	windowStart := duration - window
 	for _, interval := range black {
 		blackDuration := interval.End - interval.Start
@@ -535,14 +530,6 @@ func detectTaterCredits(
 	return nil
 }
 
-func taterMediaMarkerBreakBounds(duration float64, credits *taterMediaMarker) (float64, float64) {
-	end := duration - 120
-	if credits != nil && credits.StartSeconds > 0 {
-		end = min(end, credits.StartSeconds-30)
-	}
-	return max(120, duration*0.05), end
-}
-
 func detectTaterCommercialBreaks(
 	black []taterMediaMarkerInterval,
 	silence []taterMediaMarkerInterval,
@@ -552,7 +539,10 @@ func detectTaterCommercialBreaks(
 	if duration < taterMediaMarkerMinBreakRuntime {
 		return []taterMediaMarker{}
 	}
-	startLimit, endLimit := taterMediaMarkerBreakBounds(duration, credits)
+	startLimit, endLimit := max(120, duration*0.05), duration-120
+	if credits != nil && credits.StartSeconds > 0 {
+		endLimit = min(endLimit, credits.StartSeconds-30)
+	}
 	markers := []taterMediaMarker{}
 	last := -600.0
 	for _, interval := range black {
@@ -574,6 +564,10 @@ func detectTaterCommercialBreaks(
 	return markers
 }
 
+func validTaterMediaMarkerDuration(duration float64) bool {
+	return duration > 0 && !math.IsInf(duration, 0)
+}
+
 func scanTaterMediaMarkerFile(
 	ctx context.Context,
 	cfg *config.Config,
@@ -592,9 +586,30 @@ func scanTaterMediaMarkerFile(
 	if !validTaterMediaMarkerDuration(duration) {
 		duration = 0
 	}
-	breaks, credits, scanErr := analyzeTaterMediaMarkers(ctx, cfg, mediaPath, probe, duration)
-	if scanErr != nil {
-		return taterMediaMarkerSidecar{}, scanErr
+
+	// Analyze the video and audio together in one sequential CPU pass per file.
+	args := []string{
+		"-hide_banner", "-nostdin", "-loglevel", "info", "-threads", "1", "-hwaccel", "none",
+		"-i", mediaPath,
+		"-map", "0:v:0", "-vf", "scale=320:-2,blackdetect=d=0.15:pic_th=0.97:pix_th=0.10",
+	}
+	if taterMediaMarkerHasStream(probe, "audio") {
+		args = append(args, "-map", "0:a:0", "-af", "silencedetect=n=-45dB:d=0.15")
+	}
+	args = append(args, "-sn", "-dn", "-f", "null", "-")
+	var output bytes.Buffer
+	command := exec.CommandContext(ctx, effectiveFFmpegPath(cfg.Transcoding.FFmpegPath), args...)
+	command.Stderr = &output
+	if err := command.Run(); err != nil {
+		if ctx.Err() != nil {
+			return taterMediaMarkerSidecar{}, ctx.Err()
+		}
+		detail := strings.TrimSpace(output.String())
+		if detail == "" {
+			detail = err.Error()
+		}
+		return taterMediaMarkerSidecar{}, fmt.Errorf("FFmpeg marker scan failed: %s",
+			conciseUpscalingProbeError(errors.New(detail)))
 	}
 	if err := ctx.Err(); err != nil {
 		return taterMediaMarkerSidecar{}, err
@@ -610,6 +625,9 @@ func scanTaterMediaMarkerFile(
 	if !os.SameFile(info, current) || info.Size() != current.Size() || !info.ModTime().Equal(current.ModTime()) {
 		return taterMediaMarkerSidecar{}, fmt.Errorf("media changed during marker analysis")
 	}
+	black, silence := parseTaterMarkerIntervals(output.String())
+	credits := detectTaterCredits(probe.Chapters, black, silence, duration)
+	breaks := detectTaterCommercialBreaks(black, silence, duration, credits)
 	return taterMediaMarkerSidecar{
 		Schema: taterMediaMarkerSchema, Scanner: "Tater Tube media markers v1",
 		ScannedAt: time.Now().UTC(), SourceSizeBytes: info.Size(),
@@ -641,7 +659,6 @@ func appendTaterMediaMarkerError(progress *taterMediaMarkerScanProgress, path st
 }
 
 type taterMediaMarkerScanOptions struct {
-	Workers            int
 	PlaybackActive     func() bool
 	PlaybackWaiting    func(bool)
 	TryStartProcessing func() bool
@@ -662,7 +679,7 @@ func scanTaterMediaMarkers(
 	index *taterLocalLibraryIndex,
 	progressFn func(taterMediaMarkerScanProgress),
 ) (taterMediaMarkerScanSummary, error) {
-	return scanTaterMediaMarkersWithOptions(ctx, cfg, index, taterMediaMarkerScanOptions{Workers: 1}, progressFn)
+	return scanTaterMediaMarkersWithOptions(ctx, cfg, index, taterMediaMarkerScanOptions{}, progressFn)
 }
 
 func scanTaterMediaMarkersWithOptions(
@@ -676,41 +693,48 @@ func scanTaterMediaMarkersWithOptions(
 	if cfg == nil || index == nil {
 		return progress, fmt.Errorf("local media index is unavailable")
 	}
-	preparationSlot := false
-	if options.TryStartProcessing != nil {
-		for !options.TryStartProcessing() {
-			if options.ProcessingWaiting != nil {
-				options.ProcessingWaiting(true)
-			}
+	waitUntil := func(ready func() bool, waiting func(bool)) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if ready == nil || ready() {
+			return nil
+		}
+		if waiting != nil {
+			waiting(true)
+			defer waiting(false)
+		}
+		ticker := time.NewTicker(taterMediaMarkerPlaybackPollDelay)
+		defer ticker.Stop()
+		for {
 			select {
 			case <-ctx.Done():
-				if options.ProcessingWaiting != nil {
-					options.ProcessingWaiting(false)
+				return ctx.Err()
+			case <-ticker.C:
+				if ready() {
+					return nil
 				}
-				return progress, ctx.Err()
-			case <-time.After(taterMediaMarkerPlaybackPollDelay):
 			}
 		}
-		preparationSlot = true
-		if options.ProcessingWaiting != nil {
-			options.ProcessingWaiting(false)
+	}
+
+	if err := waitUntil(options.TryStartProcessing, options.ProcessingWaiting); err != nil {
+		return progress, err
+	}
+	preparing := options.TryStartProcessing != nil && options.FinishProcessing != nil
+	finishPreparation := func() {
+		if preparing {
+			options.FinishProcessing()
+			preparing = false
 		}
 	}
-	defer func() {
-		if preparationSlot && options.FinishProcessing != nil {
-			options.FinishProcessing()
-		}
-	}()
-	var progressMu sync.Mutex
+	defer finishPreparation()
+
 	report := func(update func(*taterMediaMarkerScanProgress)) {
-		progressMu.Lock()
-		if update != nil {
-			update(&progress)
-		}
-		snapshot := progress
-		snapshot.Errors = append([]string(nil), progress.Errors...)
-		progressMu.Unlock()
+		update(&progress)
 		if progressFn != nil {
+			snapshot := progress
+			snapshot.Errors = append([]string(nil), progress.Errors...)
 			progressFn(snapshot)
 		}
 	}
@@ -788,141 +812,45 @@ func scanTaterMediaMarkersWithOptions(
 			File: *file, MediaPath: mediaPath, SidecarPath: sidecarPath, Info: info,
 		})
 	}
-	if preparationSlot && options.FinishProcessing != nil {
-		options.FinishProcessing()
-		preparationSlot = false
-	}
+	finishPreparation()
 
-	workers := options.Workers
-	if workers <= 0 {
-		workers = 1
-	}
-	workers = min(workers, len(jobs))
-	var jobsMu sync.Mutex
-	nextJob := 0
-	takeJob := func() (taterMediaMarkerScanJob, bool) {
-		jobsMu.Lock()
-		defer jobsMu.Unlock()
-		if nextJob >= len(jobs) {
-			return taterMediaMarkerScanJob{}, false
-		}
-		job := jobs[nextJob]
-		nextJob++
-		return job, true
-	}
-	jobsRemaining := func() bool {
-		jobsMu.Lock()
-		defer jobsMu.Unlock()
-		return nextJob < len(jobs)
-	}
-	newWaitTracker := func(callback func(bool)) func(*bool, bool) {
-		var waitingMu sync.Mutex
-		waitingWorkers := 0
-		return func(waiting *bool, next bool) {
-			if *waiting == next {
-				return
+	for _, job := range jobs {
+		// Let the current file finish before pausing for playback or optimization.
+		if options.PlaybackActive != nil {
+			if err := waitUntil(func() bool { return !options.PlaybackActive() }, options.PlaybackWaiting); err != nil {
+				return progress, err
 			}
-			waitingMu.Lock()
-			wasWaiting := waitingWorkers > 0
-			if next {
-				waitingWorkers++
+		}
+		if err := waitUntil(options.TryStartProcessing, options.ProcessingWaiting); err != nil {
+			return progress, err
+		}
+		report(func(progress *taterMediaMarkerScanProgress) {
+			progress.Message = "Analyzing " + filepath.Base(job.MediaPath)
+		})
+		sidecar, scanErr := scanTaterMediaMarkerFile(ctx, cfg, job.MediaPath, job.Info, job.File.DurationSeconds)
+		if scanErr == nil && ctx.Err() == nil {
+			scanErr = writeTaterJSON(job.SidecarPath, sidecar)
+		}
+		if options.TryStartProcessing != nil && options.FinishProcessing != nil {
+			options.FinishProcessing()
+		}
+		if err := ctx.Err(); err != nil {
+			return progress, err
+		}
+		report(func(progress *taterMediaMarkerScanProgress) {
+			if scanErr != nil {
+				appendTaterMediaMarkerError(progress, job.File.Path, scanErr)
 			} else {
-				waitingWorkers = max(0, waitingWorkers-1)
+				progress.Sidecars++
+				progress.CommercialBreaks += len(sidecar.CommercialBreaks)
+				if sidecar.Credits != nil {
+					progress.Credits++
+				}
 			}
-			isWaiting := waitingWorkers > 0
-			*waiting = next
-			waitingMu.Unlock()
-			if wasWaiting != isWaiting && callback != nil {
-				callback(isWaiting)
-			}
-		}
+			progress.Processed++
+			progress.Message = "Checked " + filepath.Base(job.MediaPath)
+		})
 	}
-	setPlaybackWaiting := newWaitTracker(options.PlaybackWaiting)
-	setProcessingWaiting := newWaitTracker(options.ProcessingWaiting)
-
-	var workersGroup sync.WaitGroup
-	for range workers {
-		workersGroup.Add(1)
-		go func() {
-			defer workersGroup.Done()
-			playbackWaiting := false
-			processingWaiting := false
-			defer setPlaybackWaiting(&playbackWaiting, false)
-			defer setProcessingWaiting(&processingWaiting, false)
-			for {
-				// Match Library Optimization: finish any file already being analyzed,
-				// then keep every worker between files until playback stops.
-				if options.PlaybackActive != nil {
-					for jobsRemaining() && options.PlaybackActive() {
-						setPlaybackWaiting(&playbackWaiting, true)
-						select {
-						case <-ctx.Done():
-							return
-						case <-time.After(taterMediaMarkerPlaybackPollDelay):
-						}
-					}
-				}
-				setPlaybackWaiting(&playbackWaiting, false)
-
-				processingStarted := options.TryStartProcessing == nil
-				for jobsRemaining() && !processingStarted {
-					processingStarted = options.TryStartProcessing()
-					if processingStarted {
-						break
-					}
-					setProcessingWaiting(&processingWaiting, true)
-					select {
-					case <-ctx.Done():
-						return
-					case <-time.After(taterMediaMarkerPlaybackPollDelay):
-					}
-				}
-				setProcessingWaiting(&processingWaiting, false)
-				job, ok := takeJob()
-				if !ok {
-					if processingStarted && options.FinishProcessing != nil {
-						options.FinishProcessing()
-					}
-					return
-				}
-				if ctx.Err() != nil {
-					if processingStarted && options.FinishProcessing != nil {
-						options.FinishProcessing()
-					}
-					return
-				}
-				report(func(progress *taterMediaMarkerScanProgress) {
-					progress.Message = "Analyzing " + filepath.Base(job.MediaPath)
-				})
-				sidecar, scanErr := scanTaterMediaMarkerFile(
-					ctx, cfg, job.MediaPath, job.Info, job.File.DurationSeconds,
-				)
-				if scanErr == nil {
-					scanErr = writeTaterJSON(job.SidecarPath, sidecar)
-				}
-				if processingStarted && options.FinishProcessing != nil {
-					options.FinishProcessing()
-				}
-				if ctx.Err() != nil {
-					return
-				}
-				report(func(progress *taterMediaMarkerScanProgress) {
-					if scanErr != nil {
-						appendTaterMediaMarkerError(progress, job.File.Path, scanErr)
-					} else {
-						progress.Sidecars++
-						progress.CommercialBreaks += len(sidecar.CommercialBreaks)
-						if sidecar.Credits != nil {
-							progress.Credits++
-						}
-					}
-					progress.Processed++
-					progress.Message = "Checked " + filepath.Base(job.MediaPath)
-				})
-			}
-		}()
-	}
-	workersGroup.Wait()
 	if err := ctx.Err(); err != nil {
 		return progress, err
 	}
@@ -1016,7 +944,6 @@ func (service *taterMediaMarkerService) scan(
 		cfg,
 		&batch,
 		taterMediaMarkerScanOptions{
-			Workers: taterMediaMarkerMaxWorkers,
 			PlaybackActive: func() bool {
 				return service.server != nil && service.server.configManager != nil &&
 					taterMediaMarkersPauseDuringPlayback(service.server.configManager.GetConfig()) &&
