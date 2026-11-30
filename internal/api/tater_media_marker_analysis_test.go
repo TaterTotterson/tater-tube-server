@@ -50,7 +50,7 @@ func TestTaterMediaMarkerWindowsMatchSequentialScan(t *testing.T) {
 			duration, err := strconv.ParseFloat(probe.Format.Duration, 64)
 			require.NoError(t, err)
 
-			full, err := runTaterMediaMarkerFFmpeg(t.Context(), ffmpeg, path, taterMediaMarkerPass{Video: true, Audio: true}, nil)
+			full, err := runTaterMediaMarkerFFmpeg(t.Context(), ffmpeg, path, taterMediaMarkerPass{Video: true, Audio: true})
 			require.NoError(t, err)
 			wantCredits := detectTaterCredits(nil, full.Black, full.Silence, duration)
 			require.NotNil(t, wantCredits)
@@ -63,7 +63,7 @@ func TestTaterMediaMarkerWindowsMatchSequentialScan(t *testing.T) {
 				if pass.Video {
 					decodedVideo += pass.End - pass.Start
 				}
-				return runTaterMediaMarkerFFmpeg(t.Context(), ffmpeg, path, pass, nil)
+				return runTaterMediaMarkerFFmpeg(t.Context(), ffmpeg, path, pass)
 			}
 			gotBreaks, gotCredits, ok := scanTaterMediaMarkerWindows(run, duration, true, nil, test.expectedBreaks > 0)
 			require.True(t, ok, "the bounded scan should complete without falling back")

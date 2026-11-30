@@ -618,28 +618,6 @@ func scanTaterMediaMarkerFile(
 	}, nil
 }
 
-func taterMediaMarkerHardwareDecodeArgs(cfg *config.Config) []string {
-	if cfg == nil {
-		return nil
-	}
-	accel := strings.ToLower(strings.TrimSpace(cfg.Transcoding.HardwareAcceleration))
-	switch accel {
-	case "nvenc":
-		accel = "cuda"
-	case "videotoolbox", "qsv", "vaapi", "auto":
-	case "none", "software", "", "v4l2m2m":
-		return nil
-	default:
-		return nil
-	}
-	args := []string{"-hwaccel", accel}
-	device := strings.TrimSpace(cfg.Transcoding.HardwareDevice)
-	if device != "" && (accel == "cuda" || accel == "qsv" || accel == "vaapi") {
-		args = append(args, "-hwaccel_device", device)
-	}
-	return args
-}
-
 func taterMediaMarkerAbsolutePath(cfg *config.Config, file taterLocalLibraryFileIndex) (string, error) {
 	categoryID := strings.TrimSpace(file.CategoryID)
 	for _, category := range cfg.LocalMedia.Categories {

@@ -103,7 +103,7 @@ func generateTaterSeekPreview(
 	}
 	ffmpeg := effectiveFFmpegPath(cfg.Transcoding.FFmpegPath)
 	attempts := [][]string{{"-skip_frame", "nokey"}}
-	if hw := taterMediaMarkerHardwareDecodeArgs(cfg); len(hw) > 0 {
+	if hw := taterSeekPreviewHardwareDecodeArgs(cfg.Transcoding); len(hw) > 0 {
 		attempts = append(attempts, hw)
 	}
 	attempts = append(attempts, nil)
@@ -145,6 +145,23 @@ func generateTaterSeekPreview(
 		return nil, err
 	}
 	return os.Lstat(destination)
+}
+
+func taterSeekPreviewHardwareDecodeArgs(cfg config.TranscodingConfig) []string {
+	accel := strings.ToLower(strings.TrimSpace(cfg.HardwareAcceleration))
+	switch accel {
+	case "nvenc":
+		accel = "cuda"
+	case "videotoolbox", "qsv", "vaapi", "auto":
+	default:
+		return nil
+	}
+	args := []string{"-hwaccel", accel}
+	device := strings.TrimSpace(cfg.HardwareDevice)
+	if device != "" && (accel == "cuda" || accel == "qsv" || accel == "vaapi") {
+		args = append(args, "-hwaccel_device", device)
+	}
+	return args
 }
 
 func extractTaterSeekPreview(

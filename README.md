@@ -357,10 +357,11 @@ videos afterward. The page shows completed and queued videos, created and reused
 sidecars, failures, commercial transitions, and credits markers. **Scan missing
 now** is available for an on-demand check.
 
-Marker analysis uses the configured hardware decoder when available and retries
-unsupported media with software decoding. While no player is active, two videos
-can be analyzed at once. Like Library Optimization, files already in progress
-finish and then all marker workers can pause between videos during playback.
+Marker analysis uses CPU decoding. It checks the end of the video for credits
+and uses silence to narrow down where it looks for commercial breaks. While no
+player is active, two videos can be analyzed at once. Like Library Optimization,
+files already in progress finish, then marker workers can pause between videos
+during playback.
 This behavior is enabled by default and can be toggled independently for both
 Breaks & Credits and Library Optimization. A paused queue resumes automatically
 after playback stops.

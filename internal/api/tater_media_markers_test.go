@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -129,58 +130,67 @@ func TestMediaMarkersEnabledByDefault(t *testing.T) {
 	assert.False(t, taterMediaMarkersPauseDuringPlayback(cfg))
 }
 
-func TestTaterMediaMarkerHardwareDecodeArgsUsesConfiguredDecoder(t *testing.T) {
+func TestTaterSeekPreviewHardwareDecodeArgsUsesConfiguredDecoder(t *testing.T) {
 	cfg := config.DefaultConfig(t.TempDir())
 	cfg.Transcoding.HardwareAcceleration = "nvenc"
 	cfg.Transcoding.HardwareDevice = "0"
-	assert.Equal(t, []string{"-hwaccel", "cuda", "-hwaccel_device", "0"}, taterMediaMarkerHardwareDecodeArgs(cfg))
+	assert.Equal(t, []string{"-hwaccel", "cuda", "-hwaccel_device", "0"}, taterSeekPreviewHardwareDecodeArgs(cfg.Transcoding))
 
 	cfg.Transcoding.HardwareAcceleration = "videotoolbox"
 	cfg.Transcoding.HardwareDevice = ""
-	assert.Equal(t, []string{"-hwaccel", "videotoolbox"}, taterMediaMarkerHardwareDecodeArgs(cfg))
+	assert.Equal(t, []string{"-hwaccel", "videotoolbox"}, taterSeekPreviewHardwareDecodeArgs(cfg.Transcoding))
 
 	cfg.Transcoding.HardwareAcceleration = "none"
-	assert.Empty(t, taterMediaMarkerHardwareDecodeArgs(cfg))
+	assert.Empty(t, taterSeekPreviewHardwareDecodeArgs(cfg.Transcoding))
 }
 
-func TestTaterMediaMarkerScanFallsBackToSoftwareDecode(t *testing.T) {
-	root := t.TempDir()
-	mediaPath := filepath.Join(root, "Movie.mkv")
-	require.NoError(t, os.WriteFile(mediaPath, []byte("video"), 0644))
-	info, err := os.Stat(mediaPath)
-	require.NoError(t, err)
+func TestTaterMediaMarkerScanDoesNotOpenHardwareDecoder(t *testing.T) {
+	for _, accel := range []string{"nvenc", "qsv"} {
+		t.Run(accel, func(t *testing.T) {
+			root := t.TempDir()
+			mediaPath := filepath.Join(root, "Movie.mkv")
+			require.NoError(t, os.WriteFile(mediaPath, []byte("video"), 0644))
+			info, err := os.Stat(mediaPath)
+			require.NoError(t, err)
 
-	ffmpegPath := filepath.Join(root, "ffmpeg")
-	ffprobePath := filepath.Join(root, "ffprobe")
-	ffmpegScript := `#!/bin/sh
-count_file="${0}.count"
-count=0
-if [ -f "$count_file" ]; then count=$(cat "$count_file"); fi
-count=$((count + 1))
-printf '%s' "$count" > "$count_file"
-for arg in "$@"; do
-  if [ "$arg" = "-hwaccel" ]; then
-    echo "hardware decoder unavailable" >&2
-    exit 1
-  fi
-done
-echo "[blackdetect] black_start:60 black_end:60.5 black_duration:0.5" >&2
-exit 0
+			ffmpegPath := filepath.Join(root, "ffmpeg")
+			ffprobePath := filepath.Join(root, "ffprobe")
+			ffmpegScript := `#!/bin/sh
+printf '%s\n' "$*" >> "${0}.args"
+printf 'out_time_us=137000000\nprogress=end\n'
 `
-	ffprobeScript := `#!/bin/sh
-printf '%s\n' '{"streams":[{"codec_type":"video"}],"chapters":[],"format":{"duration":"120"}}'
-`
-	require.NoError(t, os.WriteFile(ffmpegPath, []byte(ffmpegScript), 0755))
-	require.NoError(t, os.WriteFile(ffprobePath, []byte(ffprobeScript), 0755))
+			require.NoError(t, os.WriteFile(ffmpegPath, []byte(ffmpegScript), 0755))
+			cfg := config.DefaultConfig(root)
+			cfg.Transcoding.FFmpegPath = ffmpegPath
+			cfg.Transcoding.HardwareAcceleration = accel
+			cfg.Transcoding.HardwareDevice = "0"
 
-	cfg := config.DefaultConfig(root)
-	cfg.Transcoding.FFmpegPath = ffmpegPath
-	cfg.Transcoding.HardwareAcceleration = "auto"
-	_, err = scanTaterMediaMarkerFile(t.Context(), cfg, mediaPath, info, 120)
-	require.NoError(t, err)
-	invocations, err := os.ReadFile(ffmpegPath + ".count")
-	require.NoError(t, err)
-	assert.Equal(t, "2", string(invocations), "hardware failure should retry the file once in software")
+			for _, scan := range []struct {
+				name, format string
+				seeks        bool
+			}{
+				{name: "sequential", format: "mpegts"},
+				{name: "targeted", format: "matroska,webm", seeks: true},
+			} {
+				t.Run(scan.name, func(t *testing.T) {
+					ffprobeScript := `#!/bin/sh
+printf '%s\n' '{"streams":[{"codec_type":"video"}],"format":{"duration":"900","start_time":"0","format_name":"` + scan.format + `"}}'
+`
+					require.NoError(t, os.WriteFile(ffprobePath, []byte(ffprobeScript), 0755))
+					require.NoError(t, os.WriteFile(ffmpegPath+".args", nil, 0644))
+
+					_, err := scanTaterMediaMarkerFile(t.Context(), cfg, mediaPath, info, 900)
+					require.NoError(t, err)
+					invocations, err := os.ReadFile(ffmpegPath + ".args")
+					require.NoError(t, err)
+					assert.Equal(t, 1, bytes.Count(invocations, []byte("\n")))
+					assert.Contains(t, string(invocations), "-hwaccel none")
+					assert.NotContains(t, string(invocations), "-hwaccel_device")
+					assert.Equal(t, scan.seeks, bytes.Contains(invocations, []byte("-ss ")))
+				})
+			}
+		})
+	}
 }
 
 func TestTaterMediaMarkerScanUsesTwoWorkersWhenPlaybackIsIdle(t *testing.T) {

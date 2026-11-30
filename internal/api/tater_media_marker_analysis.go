@@ -44,18 +44,8 @@ func analyzeTaterMediaMarkers(
 	}
 
 	ffmpeg := effectiveFFmpegPath(cfg.Transcoding.FFmpegPath)
-	decoder := taterMediaMarkerHardwareDecodeArgs(cfg)
 	run := func(pass taterMediaMarkerPass) (taterMediaMarkerIntervals, error) {
-		if !pass.Video || len(decoder) == 0 {
-			return runTaterMediaMarkerFFmpeg(ctx, ffmpeg, path, pass, nil)
-		}
-		intervals, err := runTaterMediaMarkerFFmpeg(ctx, ffmpeg, path, pass, decoder)
-		if err == nil || ctx.Err() != nil {
-			return intervals, err
-		}
-		// Retry with software and keep that decoder for the rest of this file.
-		decoder = nil
-		return runTaterMediaMarkerFFmpeg(ctx, ffmpeg, path, pass, nil)
+		return runTaterMediaMarkerFFmpeg(ctx, ffmpeg, path, pass)
 	}
 
 	// Restrict timestamp-based seeks to indexed formats with a known timeline.
@@ -168,14 +158,18 @@ func taterMediaMarkerWindowCost(windows []taterMediaMarkerInterval) float64 {
 }
 
 func runTaterMediaMarkerFFmpeg(
-	ctx context.Context, ffmpegPath string, mediaPath string, pass taterMediaMarkerPass, decodeArgs []string,
+	ctx context.Context, ffmpegPath string, mediaPath string, pass taterMediaMarkerPass,
 ) (taterMediaMarkerIntervals, error) {
+	// Keep marker analysis on the CPU to avoid repeated hardware decoder
+	// initialization as it seeks between candidate windows.
 	args := []string{"-hide_banner", "-nostdin", "-nostats", "-loglevel", "info", "-threads", "2"}
 	bounded := pass.End > 0
 	if bounded {
 		args = append(args, "-xerror", "-abort_on", "empty_output_stream", "-progress", "pipe:1")
 	}
-	args = append(args, decodeArgs...)
+	if pass.Video {
+		args = append(args, "-hwaccel", "none")
+	}
 	// Input-side seeking skips decoding the earlier parts of the video. FFmpeg
 	// rebases filter timestamps to the seek point, so add it back below.
 	seekMicros := int64(math.Round(pass.Start * 1e6))
