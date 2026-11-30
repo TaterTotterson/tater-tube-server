@@ -357,12 +357,16 @@ videos afterward. The page shows completed and queued videos, created and reused
 sidecars, failures, commercial transitions, and credits markers. **Scan missing
 now** is available for an on-demand check.
 
-Breaks & Credits analyzes one video at a time on the CPU. A single pass checks
-for dark frames and silence, alongside any embedded credits chapters. When
-playback starts, the current file finishes before the queue pauses. This
-behavior is enabled by default and can be toggled independently for Breaks &
-Credits and Library Optimization. A paused queue resumes automatically after
-playback stops.
+Marker analysis checks the end of the video for credits and uses silence to
+narrow down where it looks for commercial breaks. Video passes use the configured
+hardware decoder when available, with software fallback. Audio analysis runs
+on the CPU. While no player is active, two videos can be analyzed at once. If
+FFmpeg cannot decode a file, the scanner records it and moves on. Like Library
+Optimization, files already in progress finish before the queue pauses during
+playback.
+This behavior is enabled by default and can be toggled independently for both
+Breaks & Credits and Library Optimization. A paused queue resumes automatically
+after playback stops.
 
 Tater Tube saves a portable `.tater-markers.json` sidecar beside each video and
 reuses valid sidecars after server updates or when media moves with its sidecar.

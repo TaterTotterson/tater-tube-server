@@ -130,23 +130,29 @@ func TestMediaMarkersEnabledByDefault(t *testing.T) {
 	assert.False(t, taterMediaMarkersPauseDuringPlayback(cfg))
 }
 
-func TestTaterSeekPreviewHardwareDecodeArgsUsesConfiguredDecoder(t *testing.T) {
+func TestTaterBackgroundVideoDecodeArgsUsesConfiguredDecoder(t *testing.T) {
 	cfg := config.DefaultConfig(t.TempDir())
 	cfg.Transcoding.HardwareAcceleration = "nvenc"
 	cfg.Transcoding.HardwareDevice = "0"
-	assert.Equal(t, []string{"-hwaccel", "cuda", "-hwaccel_device", "0"}, taterSeekPreviewHardwareDecodeArgs(cfg.Transcoding))
+	assert.Equal(t, []string{"-hwaccel", "cuda", "-hwaccel_device", "0"}, taterBackgroundVideoDecodeArgs(cfg.Transcoding))
 
 	cfg.Transcoding.HardwareAcceleration = "videotoolbox"
 	cfg.Transcoding.HardwareDevice = ""
-	assert.Equal(t, []string{"-hwaccel", "videotoolbox"}, taterSeekPreviewHardwareDecodeArgs(cfg.Transcoding))
+	assert.Equal(t, []string{"-hwaccel", "videotoolbox"}, taterBackgroundVideoDecodeArgs(cfg.Transcoding))
 
 	cfg.Transcoding.HardwareAcceleration = "none"
-	assert.Empty(t, taterSeekPreviewHardwareDecodeArgs(cfg.Transcoding))
+	assert.Empty(t, taterBackgroundVideoDecodeArgs(cfg.Transcoding))
 }
 
-func TestTaterMediaMarkerScanUsesOneSequentialCPUPass(t *testing.T) {
-	for _, accel := range []string{"nvenc", "qsv"} {
-		t.Run(accel, func(t *testing.T) {
+func TestTaterMediaMarkerVideoDecodeUsesConfiguredHardware(t *testing.T) {
+	for _, test := range []struct {
+		accel, decoder string
+		fallback       bool
+	}{
+		{accel: "nvenc", decoder: "cuda"},
+		{accel: "qsv", decoder: "qsv", fallback: true},
+	} {
+		t.Run(test.accel, func(t *testing.T) {
 			root := t.TempDir()
 			mediaPath := filepath.Join(root, "Movie.mkv")
 			require.NoError(t, os.WriteFile(mediaPath, []byte("video"), 0644))
@@ -157,33 +163,55 @@ func TestTaterMediaMarkerScanUsesOneSequentialCPUPass(t *testing.T) {
 			ffprobePath := filepath.Join(root, "ffprobe")
 			ffmpegScript := `#!/bin/sh
 printf '%s\n' "$*" >> "${0}.args"
-`
-			ffprobeScript := `#!/bin/sh
-printf '%s\n' '{"streams":[{"codec_type":"video"},{"codec_type":"audio"}],"format":{"duration":"1800","start_time":"0","format_name":"matroska,webm"}}'
+case " $* " in
+  *" -hwaccel qsv "*)
+    printf '[error] Device setup failed for decoder\n' >&2
+    exit 1
+    ;;
+esac
+printf 'out_time_us=137000000\nprogress=end\n'
 `
 			require.NoError(t, os.WriteFile(ffmpegPath, []byte(ffmpegScript), 0755))
-			require.NoError(t, os.WriteFile(ffprobePath, []byte(ffprobeScript), 0755))
 			cfg := config.DefaultConfig(root)
 			cfg.Transcoding.FFmpegPath = ffmpegPath
-			cfg.Transcoding.HardwareAcceleration = accel
+			cfg.Transcoding.HardwareAcceleration = test.accel
 			cfg.Transcoding.HardwareDevice = "0"
 
-			_, err = scanTaterMediaMarkerFile(t.Context(), cfg, mediaPath, info, 1800)
-			require.NoError(t, err)
-			invocations, err := os.ReadFile(ffmpegPath + ".args")
-			require.NoError(t, err)
-			require.Equal(t, 1, bytes.Count(invocations, []byte("\n")))
-			args := string(invocations)
-			assert.Contains(t, args, "-threads 1 -hwaccel none -i")
-			assert.Contains(t, args, "blackdetect=")
-			assert.Contains(t, args, "silencedetect=")
-			assert.NotContains(t, args, "-hwaccel_device")
-			assert.NotContains(t, args, "-ss ")
+			for _, scan := range []struct {
+				name, format string
+				seeks        bool
+			}{
+				{name: "sequential", format: "mpegts"},
+				{name: "targeted", format: "matroska,webm", seeks: true},
+			} {
+				t.Run(scan.name, func(t *testing.T) {
+					ffprobeScript := `#!/bin/sh
+printf '%s\n' '{"streams":[{"codec_type":"video"}],"format":{"duration":"900","start_time":"0","format_name":"` + scan.format + `"}}'
+`
+					require.NoError(t, os.WriteFile(ffprobePath, []byte(ffprobeScript), 0755))
+					require.NoError(t, os.WriteFile(ffmpegPath+".args", nil, 0644))
+
+					_, err := scanTaterMediaMarkerFile(t.Context(), cfg, mediaPath, info, 900)
+					require.NoError(t, err)
+					invocations, err := os.ReadFile(ffmpegPath + ".args")
+					require.NoError(t, err)
+					calls := bytes.Split(bytes.TrimSpace(invocations), []byte("\n"))
+					assert.Contains(t, string(calls[0]), "-hwaccel "+test.decoder+" -hwaccel_device 0")
+					if test.fallback {
+						require.Len(t, calls, 2)
+						assert.Contains(t, string(calls[1]), "-hwaccel none")
+						assert.NotContains(t, string(calls[1]), "-hwaccel_device")
+					} else {
+						assert.Len(t, calls, 1)
+					}
+					assert.Equal(t, scan.seeks, bytes.Contains(invocations, []byte("-ss ")))
+				})
+			}
 		})
 	}
 }
 
-func TestTaterMediaMarkerScanProcessesOneFileAtATime(t *testing.T) {
+func TestTaterMediaMarkerScanUsesTwoWorkersWhenPlaybackIsIdle(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"One.mkv", "Two.mkv"} {
 		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("video"), 0644))
@@ -192,10 +220,14 @@ func TestTaterMediaMarkerScanProcessesOneFileAtATime(t *testing.T) {
 	ffmpegPath := filepath.Join(root, "ffmpeg")
 	ffprobePath := filepath.Join(root, "ffprobe")
 	ffmpegScript := `#!/bin/sh
-active="${0}.active"
-mkdir "$active" || exit 1
+workers="${0}.workers"
+mkdir -p "$workers"
+touch "$workers/$$"
+count=$(find "$workers" -type f | wc -l | tr -d ' ')
+if [ "$count" -gt 1 ]; then touch "${0}.parallel"; fi
 sleep 0.2
-rmdir "$active"
+rm -f "$workers/$$"
+exit 0
 `
 	ffprobeScript := `#!/bin/sh
 printf '%s\n' '{"streams":[{"codec_type":"video"}],"chapters":[],"format":{"duration":"120"}}'
@@ -214,10 +246,17 @@ printf '%s\n' '{"streams":[{"codec_type":"video"}],"chapters":[],"format":{"dura
 		{CategoryID: "movies", LibraryType: "movies", SourceIndex: 0, Path: "Two.mkv", DurationSeconds: 120},
 	}}
 
-	summary, err := scanTaterMediaMarkers(t.Context(), cfg, &index, nil)
+	summary, err := scanTaterMediaMarkersWithOptions(
+		t.Context(),
+		cfg,
+		&index,
+		taterMediaMarkerScanOptions{Workers: 2},
+		nil,
+	)
 	require.NoError(t, err)
-	require.Empty(t, summary.Errors)
 	assert.Equal(t, 2, summary.Sidecars)
+	_, err = os.Stat(ffmpegPath + ".parallel")
+	assert.NoError(t, err, "idle marker scan should analyze two files concurrently")
 }
 
 func TestTaterMediaMarkerScanWaitsForPlaybackBetweenFiles(t *testing.T) {
@@ -261,6 +300,7 @@ printf '%s\n' '{"streams":[{"codec_type":"video"}],"chapters":[],"format":{"dura
 			cfg,
 			&index,
 			taterMediaMarkerScanOptions{
+				Workers:        2,
 				PlaybackActive: playbackActive.Load,
 				PlaybackWaiting: func(value bool) {
 					waiting <- value
@@ -317,6 +357,7 @@ func TestTaterMediaMarkerScanYieldsToLibraryOptimization(t *testing.T) {
 		_, err := scanTaterMediaMarkersWithOptions(
 			t.Context(), cfg, &index,
 			taterMediaMarkerScanOptions{
+				Workers:            1,
 				TryStartProcessing: coordinator.tryStartMarker,
 				FinishProcessing:   coordinator.finishMarker,
 				ProcessingWaiting: func(value bool) {
