@@ -4,12 +4,22 @@
   <img src="./frontend/public/tater-tube-logo-leaning-transparent.png" alt="Tater Tube" width="420" />
 </p>
 
+<p align="center">
+  <a href="https://tatertube.tv">
+    <img src="https://img.shields.io/badge/Tater%20Tube-Website-F28C28?style=for-the-badge" alt="Visit the Tater Tube website" />
+  </a>
+  <a href="https://github.com/TaterTotterson/Tater-Tube-Player">
+    <img src="https://img.shields.io/badge/Tater%20Tube%20Players-2D333B?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Tater Tube Players on GitHub" />
+  </a>
+  <a href="https://github.com/TaterTotterson/tater-tube-server/releases">
+    <img src="https://img.shields.io/badge/Downloads%20%26%20Releases-2D333B?style=for-the-badge" alt="Downloads and release notes" />
+  </a>
+</p>
+
 Tater Tube brings your movies, shows, and music to your own players. Set up
 local libraries, turn them into shared live-style **Tube TV** channels, and
 manage playback from a browser. Optional Discovery connects to your own
 Newznab and NNTP services.
-
-[Website](https://tatertube.tv) · [Tater Tube Players](https://github.com/TaterTotterson/Tater-Tube-Player) · [Downloads and release notes](https://github.com/TaterTotterson/tater-tube-server/releases)
 
 ## Choose your mode
 
