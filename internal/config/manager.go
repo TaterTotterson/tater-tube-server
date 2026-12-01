@@ -180,11 +180,19 @@ type LocalMediaConfig struct {
 
 // LocalMediaCategory maps one or more host folders into a named The Tube category.
 type LocalMediaCategory struct {
-	ID          string   `yaml:"id" mapstructure:"id" json:"id"`
-	Name        string   `yaml:"name" mapstructure:"name" json:"name"`
-	LibraryType string   `yaml:"library_type" mapstructure:"library_type" json:"library_type"`
-	Paths       []string `yaml:"paths" mapstructure:"paths" json:"paths"`
-	Enabled     *bool    `yaml:"enabled" mapstructure:"enabled" json:"enabled"`
+	ID          string                `yaml:"id" mapstructure:"id" json:"id"`
+	Name        string                `yaml:"name" mapstructure:"name" json:"name"`
+	LibraryType string                `yaml:"library_type" mapstructure:"library_type" json:"library_type"`
+	Paths       []string              `yaml:"paths" mapstructure:"paths" json:"paths"`
+	Enabled     *bool                 `yaml:"enabled" mapstructure:"enabled" json:"enabled"`
+	Processing  *LocalMediaProcessing `yaml:"processing,omitempty" mapstructure:"processing" json:"processing,omitempty"`
+}
+
+// LocalMediaProcessing is an optional per-library policy for background jobs.
+type LocalMediaProcessing struct {
+	Optimization bool `yaml:"optimization" mapstructure:"optimization" json:"optimization"`
+	Markers      bool `yaml:"markers" mapstructure:"markers" json:"markers"`
+	SeekPreviews bool `yaml:"seek_previews" mapstructure:"seek_previews" json:"seek_previews"`
 }
 
 // TubeTVConfig stores server-side Tube TV settings.

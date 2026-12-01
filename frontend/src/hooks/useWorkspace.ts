@@ -1,0 +1,38 @@
+import { useQuery } from "@tanstack/react-query";
+import { apiClient } from "../api/client";
+
+export const processingNodesKey = ["processing-nodes"] as const;
+export const processorOverviewKey = ["processor-overview"] as const;
+export const libraryCleanupKey = ["library-cleanup"] as const;
+
+export function useWorkspace() {
+	return useQuery({
+		queryKey: ["workspace"],
+		queryFn: () => apiClient.getWorkspace(),
+		staleTime: Number.POSITIVE_INFINITY,
+	});
+}
+
+export function useProcessingNodes() {
+	return useQuery({
+		queryKey: processingNodesKey,
+		queryFn: () => apiClient.getProcessingNodes(),
+		refetchInterval: 10_000,
+	});
+}
+
+export function useProcessorOverview() {
+	return useQuery({
+		queryKey: processorOverviewKey,
+		queryFn: () => apiClient.getProcessorOverview(),
+		refetchInterval: 4_000,
+	});
+}
+
+export function useLibraryCleanup(status = "review", search = "", offset = 0, limit = 30) {
+	return useQuery({
+		queryKey: [...libraryCleanupKey, status, search, offset, limit],
+		queryFn: () => apiClient.getLibraryCleanup(status, search, offset, limit),
+		refetchInterval: 15_000,
+	});
+}

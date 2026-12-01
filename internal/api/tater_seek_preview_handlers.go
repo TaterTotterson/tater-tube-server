@@ -20,17 +20,13 @@ func (s *Server) openTaterSeekPreview(ctx context.Context, path string) (*os.Fil
 	if s.queueRepo == nil {
 		return nil, 0, false
 	}
-	record, found, err := s.queueRepo.GetTaterSeekPreview(ctx, path)
-	if err != nil || !found {
-		return nil, 0, false
-	}
 	media, err := os.Stat(path)
-	if err != nil || !taterSeekPreviewSourceMatches(record, media) {
+	if err != nil || !media.Mode().IsRegular() {
 		return nil, 0, false
 	}
 	archivePath := taterSeekPreviewPath(path)
 	archive, err := os.Lstat(archivePath)
-	if err != nil || !taterSeekPreviewArchiveMatches(record, archive) {
+	if err != nil || !archive.Mode().IsRegular() {
 		return nil, 0, false
 	}
 	file, err := os.Open(archivePath)
@@ -38,15 +34,36 @@ func (s *Server) openTaterSeekPreview(ctx context.Context, path string) (*os.Fil
 		return nil, 0, false
 	}
 	opened, err := file.Stat()
-	if err != nil || !os.SameFile(archive, opened) || !taterSeekPreviewArchiveMatches(record, opened) {
+	if err != nil || !os.SameFile(archive, opened) {
 		_ = file.Close()
 		return nil, 0, false
 	}
+	record, found, err := s.queueRepo.GetTaterSeekPreview(ctx, path)
+	if err == nil && found && taterSeekPreviewSourceMatches(record, media) && taterSeekPreviewArchiveMatches(record, opened) {
+		return file, opened.Size(), true
+	}
+
+	// The Processor may be mounted at a different path and has its own DB.
+	// Adopt an archive only when both its header and the media fingerprint match.
+	identity := taterSeekBIFFingerprint(file, media.Size())
+	if identity == "" {
+		_ = file.Close()
+		return nil, 0, false
+	}
+	fingerprint, fingerprintErr := taterMediaSampleFingerprint(path, media.Size())
+	current, statErr := os.Stat(path)
+	_, _, archiveErr := readTaterSeekBIFFrame(file, opened.Size(), 0)
+	if fingerprintErr != nil || statErr != nil || archiveErr != nil || identity != fingerprint ||
+		!os.SameFile(media, current) || current.Size() != media.Size() || !current.ModTime().Equal(media.ModTime()) {
+		_ = file.Close()
+		return nil, 0, false
+	}
+	_ = saveTaterSeekPreview(ctx, s.queueRepo, path, media, opened, fingerprint)
 	return file, opened.Size(), true
 }
 
 func (s *Server) taterSeekPreviewForPlayback(c *fiber.Ctx, cfg *config.Config, streamURL string) *taterPlayerSeekPreview {
-	if !taterSeekPreviewsEnabled(cfg) || s.queueRepo == nil {
+	if s.queueRepo == nil {
 		return nil
 	}
 	path, found, err := taterPlaybackLocalSourcePath(cfg, streamURL)
@@ -82,9 +99,6 @@ func (s *Server) handleTaterPlayerSeekPreview(c *fiber.Ctx) error {
 	position, err := strconv.ParseInt(c.Query("position_ms"), 10, 64)
 	if err != nil || position < 0 {
 		return RespondValidationError(c, "Invalid preview position", "position_ms must be a nonnegative integer")
-	}
-	if !taterSeekPreviewsEnabled(cfg) {
-		return RespondNotFound(c, "Seek preview", "")
 	}
 	query := url.Values{
 		"category_id": {c.Query("category_id")},

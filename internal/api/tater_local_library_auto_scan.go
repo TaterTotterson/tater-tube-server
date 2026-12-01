@@ -169,9 +169,8 @@ func (s *Server) runLocalLibraryScanner(ctx context.Context) {
 			if previousErr != nil {
 				changedKeys = taterMediaMarkerChangedKeys(taterLocalLibraryIndex{}, index)
 			}
-			s.mediaMarkers.requestFiles(changedKeys)
-			s.seekPreviews.request(false, changedKeys)
-			if previousErr != nil || taterLocalLibraryFilesChanged(previous, index) {
+			s.queueLocalProcessing(ctx, changedKeys)
+			if (s.config == nil || !s.config.Processor) && (previousErr != nil || taterLocalLibraryFilesChanged(previous, index)) {
 				// Preserve anything currently on air and extend future programming
 				// from the updated index. Replacing the guide here used to make a
 				// recovering player jump into a newly randomized episode.
@@ -181,4 +180,14 @@ func (s *Server) runLocalLibraryScanner(ctx context.Context) {
 		}
 		timer.Reset(delay)
 	}
+}
+
+// Give the standalone optimizer first access to new and replaced media.
+// Markers and previews run after it releases the processing coordinator.
+func (s *Server) queueLocalProcessing(ctx context.Context, changed []string) {
+	if len(changed) > 0 && s.config != nil && s.config.Processor {
+		s.libraryOptimizer.tryAutomatic(ctx)
+	}
+	s.mediaMarkers.requestFiles(changed)
+	s.seekPreviews.request(false, changed)
 }

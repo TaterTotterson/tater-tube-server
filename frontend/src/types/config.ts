@@ -654,6 +654,7 @@ export type ConfigSection =
 	| "tater_bumpers"
 	| "players"
 	| "tater"
+	| "processing_nodes"
 	| "system";
 
 export interface ProviderFormData {
@@ -761,6 +762,7 @@ export interface LocalMediaCategory {
 	library_type?: LocalMediaLibraryType | string;
 	paths: string[];
 	enabled?: boolean;
+	processing?: { optimization: boolean; markers: boolean; seek_previews: boolean };
 }
 
 export interface LocalMediaConfig {
@@ -1379,12 +1381,16 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 		hidden: true,
 	},
 	arrs: {
-		title: "ARR Management",
-		description:
-			"Configure Radarr, Sonarr, Lidarr, Readarr, and Whisparr instances for media file synchronization and automatic repair.",
+		title: "Media Managers",
+		description: "Connect Radarr and Sonarr for Library Cleanup replacement requests.",
 		icon: "Cog",
 		canEdit: true,
-		hidden: true,
+	},
+	processing_nodes: {
+		title: "Processing Nodes",
+		description: "Pair and monitor standalone Tater Tube Processors.",
+		icon: "Network",
+		canEdit: true,
 	},
 	stremio: {
 		title: "Stremio Integration",

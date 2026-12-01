@@ -1,3 +1,10 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { apiClient } from "../api/client";
+import { ProcessingNodes } from "../components/processing/ProcessingNodes";
+import { WorkspaceHeading, WorkspaceMetric, WorkspacePanel } from "../components/ui/WorkspacePanel";
+import { useAuth } from "../hooks/useAuth";
+import { useLibraryCleanup } from "../hooks/useWorkspace";
 import {
 	Activity,
 	Cpu,
@@ -8,6 +15,7 @@ import {
 	ListChecks,
 	Radio,
 	Server,
+	ShieldAlert,
 	Tv,
 	Users,
 	Zap,
@@ -248,7 +256,7 @@ function Panel({
 	children: ReactNode;
 }) {
 	return (
-		<section className="min-w-0 overflow-hidden rounded-2xl border border-base-300 bg-base-100 p-5 shadow-black/15 shadow-lg">
+		<section className="workspace-panel min-w-0 overflow-hidden">
 			<div className="mb-4 flex min-w-0 items-center gap-2">
 				<Icon className="h-5 w-5 text-primary" />
 				<h2 className="min-w-0 break-words font-semibold text-base-content text-lg tracking-tight">
@@ -269,6 +277,21 @@ export function Dashboard() {
 	const { data: streamHistoryData } = useStreamHistory();
 	const { data: systemStats } = useSystemStats();
 	const { data: transcoding, isPending: isTranscodingPending } = useTranscodingStatus();
+
+	const { user, loginRequired } = useAuth();
+	const manage = !loginRequired || user?.is_admin;
+	const library = useQuery({
+		queryKey: ["dashboard", "local-library"],
+		queryFn: () => apiClient.getLocalMediaLibrary({ limit: 1 }),
+		refetchInterval: 60_000,
+	});
+	const guide = useQuery({
+		queryKey: ["dashboard", "tube-tv"],
+		queryFn: () => apiClient.getTubeTVGuide(),
+		enabled: config?.tube_tv?.enabled !== false && !!config,
+		refetchInterval: 60_000,
+		select: (data) => data.channels?.length ?? 0,
+	});
 
 	const activeStreams = Array.isArray(activeStreamData) ? activeStreamData : [];
 	const streamHistory = Array.isArray(streamHistoryData) ? streamHistoryData : [];
@@ -360,9 +383,38 @@ export function Dashboard() {
 	}, [streamHistory]);
 
 	return (
-		<div className="space-y-6">
+		<div className="space-y-5">
+			<WorkspaceHeading
+				title="Dashboard"
+				description="Monitor playback, your local libraries, and processing nodes."
+			/>
+			<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+				<WorkspaceMetric
+					label="Active streams"
+					icon={Activity}
+					value={String(activeStreams.length)}
+					featured
+				/>
+				<WorkspaceMetric
+					label="Local media"
+					icon={HardDrive}
+					value={library.data?.stats.files.toLocaleString() ?? "—"}
+					detail={`${localCategories.length} libraries`}
+				/>
+				<WorkspaceMetric
+					label="Tube TV channels"
+					icon={Tv}
+					value={config?.tube_tv?.enabled === false ? "Off" : (guide.data?.toLocaleString() ?? "—")}
+				/>
+				<WorkspaceMetric
+					label="Paired players"
+					icon={Users}
+					value={String(players.length)}
+					detail={`${onlinePlayers.length} online`}
+				/>
+			</div>
 			<section className="min-w-0">
-				<Panel title="Active Streams" icon={Gauge}>
+				<Panel title="Active Playback" icon={Gauge}>
 					<div className="space-y-3">
 						{activeStreams.length > 0 ? (
 							activeStreams.map((stream) => {
@@ -417,6 +469,13 @@ export function Dashboard() {
 					</div>
 				</Panel>
 			</section>
+
+			{manage && (
+				<div className="grid items-start gap-4 lg:grid-cols-2">
+					<ProcessingNodes />
+					<LibraryCleanupSummary />
+				</div>
+			)}
 
 			{localMediaScan?.running && (
 				<section className="min-w-0">
@@ -683,5 +742,31 @@ export function Dashboard() {
 				</Panel>
 			</section>
 		</div>
+	);
+}
+
+function LibraryCleanupSummary() {
+	const findings = useLibraryCleanup("review", "", 0, 1);
+	const count = findings.data?.review;
+	return (
+		<WorkspacePanel
+			title="Library Cleanup"
+			icon={ShieldAlert}
+			action={
+				<Link to="/library-cleanup" className="btn btn-ghost btn-sm">
+					Review files
+				</Link>
+			}
+		>
+			<p className="text-sm text-base-content/70">
+				{findings.isError
+					? "Could not load cleanup findings."
+					: count === undefined
+						? "Checking findings…"
+						: count > 0
+							? `${count.toLocaleString()} ${count === 1 ? "file needs" : "files need"} review.`
+							: "No files need review."}
+			</p>
+		</WorkspacePanel>
 	);
 }

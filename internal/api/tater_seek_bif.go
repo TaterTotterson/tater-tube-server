@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"math"
@@ -69,6 +70,32 @@ func writeTaterSeekBIF(ctx context.Context, output io.Writer, files []string) er
 		}
 	}
 	return nil
+}
+
+// The standard BIF index still begins at byte 64. Tater uses the reserved
+// header bytes for source identity so the single archive can travel with the
+// video across hosts and work without the generating instance's database.
+func writeTaterSeekBIFIdentity(file io.WriterAt, size int64, fingerprint string) error {
+	digest, err := hex.DecodeString(fingerprint)
+	if err != nil || len(digest) != 32 || size <= 0 {
+		return fmt.Errorf("invalid seek preview source identity")
+	}
+	var identity [44]byte
+	copy(identity[:4], "TTR1")
+	binary.LittleEndian.PutUint64(identity[4:12], uint64(size))
+	copy(identity[12:], digest)
+	_, err = file.WriteAt(identity[:], 20)
+	return err
+}
+
+func taterSeekBIFFingerprint(file io.ReaderAt, size int64) string {
+	var header [taterBIFHeaderSize]byte
+	if _, err := file.ReadAt(header[:], 0); err != nil ||
+		[8]byte(header[:8]) != taterBIFMagic || string(header[20:24]) != "TTR1" ||
+		binary.LittleEndian.Uint64(header[24:32]) != uint64(size) {
+		return ""
+	}
+	return hex.EncodeToString(header[32:])
 }
 
 // The playback endpoint reads the small index and just one JPEG from the BIF.

@@ -32,7 +32,8 @@ import (
 
 // Config represents API server configuration
 type Config struct {
-	Prefix string // API path prefix (default: "/api")
+	Prefix    string // API path prefix (default: "/api")
+	Processor bool
 }
 
 // DefaultConfig returns default API configuration
@@ -78,6 +79,8 @@ type Server struct {
 	libraryOptimizerCancel         context.CancelFunc
 	libraryOptimizer               *libraryOptimizerService
 	processingCoordinator          *taterProcessingCoordinator
+	processorWorkspace             processorWorkspace
+	libraryCleanup                 libraryCleanupStore
 	mediaMarkerCancel              context.CancelFunc
 	mediaMarkers                   *taterMediaMarkerService
 	seekPreviews                   *taterSeekPreviewService
@@ -157,11 +160,20 @@ func NewServer(
 	}
 
 	if configManager != nil {
+		if server.config.Processor {
+			policy := server.processorPolicy()
+			if err := readProcessorState(server.processorPolicyPath(), &policy); err != nil {
+				slog.Warn("Unable to load Processor queue options", "error", err)
+			} else {
+				policy.MarkerJobs = min(taterMediaMarkerMaxWorkers, max(1, policy.MarkerJobs))
+				server.processorWorkspace.policy.Store(&policy)
+			}
+		}
 		server.libraryOptimizer = newLibraryOptimizerService(server)
 		server.mediaMarkers = newTaterMediaMarkerService(server)
 		server.seekPreviews = newTaterSeekPreviewService(server)
 		configManager.OnConfigChange(func(oldConfig, newConfig *config.Config) {
-			if taterTVGuideConfigChanged(oldConfig, newConfig) {
+			if !server.config.Processor && taterTVGuideConfigChanged(oldConfig, newConfig) {
 				taterTVResetGuideForConfig(oldConfig)
 				taterTVResetGuideForConfig(newConfig)
 				taterTVResetHLS()
@@ -176,19 +188,29 @@ func NewServer(
 				default:
 				}
 			}
-			if oldConfig == nil || newConfig == nil ||
+			libraryPoliciesChanged := server.config.Processor && taterLocalLibraryAutomationConfigChanged(oldConfig, newConfig)
+			if libraryPoliciesChanged {
+				server.mediaMarkers.cancelCurrent()
+				server.seekPreviews.cancelCurrent()
+			}
+			if oldConfig == nil || newConfig == nil || libraryPoliciesChanged ||
 				boolValue(oldConfig.MediaMarkers.Enabled, true) != boolValue(newConfig.MediaMarkers.Enabled, true) {
 				server.mediaMarkers.configChanged(newConfig)
 			}
-			if taterSeekPreviewsEnabled(oldConfig) != taterSeekPreviewsEnabled(newConfig) {
+			if taterSeekPreviewsEnabled(oldConfig) != taterSeekPreviewsEnabled(newConfig) || libraryPoliciesChanged {
 				server.seekPreviews.configChanged(newConfig)
 			}
 		})
-		ctx, cancel := context.WithCancel(context.Background())
-		server.tvGuidePlannerCancel = cancel
-		go server.runTVGuidePlanner(ctx)
+		if !server.config.Processor {
+			ctx, cancel := context.WithCancel(context.Background())
+			server.tvGuidePlannerCancel = cancel
+			go server.runTVGuidePlanner(ctx)
+		}
 		localScanCtx, localScanCancel := context.WithCancel(context.Background())
 		server.localLibraryScanCancel = localScanCancel
+		if server.config.Processor {
+			go server.runProcessorReporting(localScanCtx)
+		}
 		go server.runLocalLibraryScanner(localScanCtx)
 		go server.runLocalLibraryMonitor(localScanCtx)
 		optimizerCtx, optimizerCancel := context.WithCancel(context.Background())
@@ -196,8 +218,13 @@ func NewServer(
 		go server.libraryOptimizer.runAutomatic(optimizerCtx)
 		markerCtx, markerCancel := context.WithCancel(context.Background())
 		server.mediaMarkerCancel = markerCancel
-		go server.mediaMarkers.run(markerCtx)
-		go server.seekPreviews.run(localScanCtx)
+		go func() {
+			if server.config.Processor {
+				server.libraryOptimizer.tryAutomatic(optimizerCtx)
+			}
+			go server.mediaMarkers.run(markerCtx)
+			server.seekPreviews.run(localScanCtx)
+		}()
 	}
 
 	return server
@@ -258,9 +285,26 @@ func (s *Server) requireAuthWhenEnabled(skipPaths []string) fiber.Handler {
 
 // SetupFiberRoutes configures API routes directly on the Fiber app
 func (s *Server) SetupRoutes(app *fiber.App) {
-	app.Use("/sabnzbd", s.handleSABnzbd)
-
 	api := app.Group(s.config.Prefix)
+	api.Get("/workspace", s.handleWorkspaceRole)
+	if s.config.Processor {
+		s.setupWorkspaceMiddleware(api)
+		s.setupProcessingRoutes(api)
+		s.setupAuthRoutes(api)
+		api.Get("/logs", s.handleGetLogs)
+		api.Get("/system/browse", s.handleSystemBrowse)
+		api.Get("/system/transcoding-status", s.handleGetTranscodingStatus)
+		api.Get("/system/transcoding-detect", s.handleDetectTranscodingHardware)
+		api.Post("/arrs/instances/test", s.handleTestArrsConnection)
+		api.Post("/local-media/tmdb/test", s.handleLocalMediaTMDBTest)
+		api.Get("/local-media/library", s.handleLocalMediaLibrary)
+		api.Get("/local-media/scan", s.handleLocalMediaScanStatus)
+		api.Post("/local-media/scan", s.handleLocalMediaScan)
+		api.All("/*", func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusNotFound) })
+		return
+	}
+	app.Use("/sabnzbd", s.handleSABnzbd)
+	api.Post("/processing-nodes/report", s.handleProcessingNodeReport)
 
 	// Public endpoints (authentication handled inside or not required)
 	api.Post("/import/file", s.handleManualImportFile)
@@ -315,40 +359,7 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Get("/tater/tv/commercials/file", s.handleTaterTVCommercialFile)
 	api.Get("/tater/tv/bumpers/file", s.handleTaterTVBumperFile)
 
-	cfg := s.configManager.GetConfig()
-
-	// Apply global middleware — derive allowed CORS origins from COOKIE_DOMAIN env var,
-	// explicit api.allowed_origins config, or fall back to wildcard.
-	corsOrigins := "*"
-
-	if cookieDomain := os.Getenv("COOKIE_DOMAIN"); cookieDomain != "" {
-		// Allow both http and https on the configured domain
-		corsOrigins = "http://" + cookieDomain + ",https://" + cookieDomain
-	}
-
-	if cfg != nil && len(cfg.API.AllowedOrigins) > 0 {
-		// Explicit config overrides the env-derived value
-		corsOrigins = strings.Join(cfg.API.AllowedOrigins, ",")
-	}
-
-	loginRequired := s.isPasswordLoginRequired()
-	allowCredentials := loginRequired && corsOrigins != "*"
-
-	api.Use(cors.New(cors.Config{
-		AllowOrigins:     corsOrigins,
-		AllowHeaders:     "Origin, Content-Type, Accept, Authorization",
-		AllowMethods:     "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-		AllowCredentials: allowCredentials,
-	}))
-	api.Use(recover.New())
-
-	skipAuthPaths := []string{
-		s.config.Prefix + "/auth/login",
-		s.config.Prefix + "/auth/register",
-		s.config.Prefix + "/auth/registration-status",
-		s.config.Prefix + "/auth/config",
-	}
-	api.Use(s.requireAuthWhenEnabled(skipAuthPaths))
+	s.setupWorkspaceMiddleware(api)
 
 	api.Get("/tater/players", s.handleTaterPlayers)
 	api.Post("/tater/players/codes", s.handleTaterCreatePairingCode)
@@ -464,7 +475,6 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Get("/system/transcoding-detect", s.handleDetectTranscodingHardware)
 	api.Get("/system/upscaling-detect", s.handleDetectUpscalingCompatibility)
 	api.Get("/system/hdr-enhancement-detect", s.handleDetectHDREnhancementCompatibility)
-	api.Get("/system/library-optimizer-detect", s.handleDetectLibraryOptimizerCapabilities)
 	api.Delete("/system/indexer-stats/cleanup", s.handleCleanupIndexerStats)
 	api.Post("/system/stats/reset", s.handleResetSystemStats)
 	api.Post("/system/cleanup", s.handleSystemCleanup)
@@ -474,21 +484,7 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Get("/system/update/status", s.handleGetUpdateStatus)
 	api.Post("/system/update/apply", s.handleApplyUpdate)
 
-	api.Get("/config", s.handleGetConfig)
-	api.Put("/config", s.handleUpdateConfig)
-	api.Patch("/config/:section", s.handlePatchConfigSection)
-	api.Post("/config/reload", s.handleReloadConfig)
-	api.Post("/config/validate", s.handleValidateConfig)
-	api.Get("/library-optimizer/status", s.handleLibraryOptimizerStatus)
-	api.Get("/library-optimizer/history", s.handleLibraryOptimizerHistory)
-	api.Post("/library-optimizer/analyze", s.handleLibraryOptimizerAnalyze)
-	api.Post("/library-optimizer/start", s.handleLibraryOptimizerStart)
-	api.Patch("/library-optimizer/pause", s.handleLibraryOptimizerPause)
-	api.Delete("/library-optimizer", s.handleLibraryOptimizerCancel)
-	api.Get("/media-markers/status", s.handleMediaMarkerStatus)
-	api.Post("/media-markers/scan", s.handleMediaMarkerScan)
-	api.Get("/seek-previews/status", s.handleTaterSeekPreviewStatus)
-	api.Post("/seek-previews/scan", s.handleTaterSeekPreviewScan)
+	s.setupProcessingRoutes(api)
 
 	// Provider management endpoints
 	api.Post("/providers/test", s.handleTestProvider)
@@ -510,6 +506,83 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Post("/arrs/download-client/register", s.handleRegisterArrsDownloadClients)
 	api.Post("/arrs/download-client/test", s.handleTestArrsDownloadClients)
 
+	s.setupAuthRoutes(api)
+}
+
+func (s *Server) setupWorkspaceMiddleware(api fiber.Router) {
+	cfg := s.configManager.GetConfig()
+
+	// Apply global middleware — derive allowed CORS origins from COOKIE_DOMAIN env var,
+	// explicit api.allowed_origins config, or fall back to wildcard.
+	corsOrigins := "*"
+
+	if cookieDomain := os.Getenv("COOKIE_DOMAIN"); cookieDomain != "" {
+		// Allow both http and https on the configured domain
+		corsOrigins = "http://" + cookieDomain + ",https://" + cookieDomain
+	}
+
+	if cfg != nil && len(cfg.API.AllowedOrigins) > 0 {
+		// Explicit config overrides the env-derived value
+		corsOrigins = strings.Join(cfg.API.AllowedOrigins, ",")
+	}
+
+	loginRequired := s.isPasswordLoginRequired()
+	allowCredentials := loginRequired && corsOrigins != "*"
+
+	api.Use(cors.New(cors.Config{
+		AllowOrigins:     corsOrigins,
+		AllowHeaders:     "Origin, Content-Type, Accept, Authorization",
+		AllowMethods:     "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+		AllowCredentials: allowCredentials,
+	}))
+	api.Use(recover.New())
+
+	skipAuthPaths := []string{
+		s.config.Prefix + "/auth/login",
+		s.config.Prefix + "/auth/register",
+		s.config.Prefix + "/auth/registration-status",
+		s.config.Prefix + "/auth/config",
+	}
+	api.Use(s.requireAuthWhenEnabled(skipAuthPaths))
+}
+
+func (s *Server) setupProcessingRoutes(api fiber.Router) {
+	api.Get("/system/library-optimizer-detect", s.handleDetectLibraryOptimizerCapabilities)
+	api.Get("/config", s.handleGetConfig)
+	if !s.config.Processor {
+		api.Put("/config", s.handleUpdateConfig)
+	}
+	api.Patch("/config/:section", s.handlePatchConfigSection)
+	api.Post("/config/reload", s.handleReloadConfig)
+	api.Post("/config/validate", s.handleValidateConfig)
+	api.Get("/library-optimizer/status", s.handleLibraryOptimizerStatus)
+	api.Get("/library-optimizer/history", s.handleLibraryOptimizerHistory)
+	api.Post("/library-optimizer/analyze", s.handleLibraryOptimizerAnalyze)
+	api.Post("/library-optimizer/start", s.handleLibraryOptimizerStart)
+	api.Patch("/library-optimizer/pause", s.handleLibraryOptimizerPause)
+	api.Delete("/library-optimizer", s.handleLibraryOptimizerCancel)
+	api.Get("/media-markers/status", s.handleMediaMarkerStatus)
+	api.Post("/media-markers/scan", s.handleMediaMarkerScan)
+	api.Get("/seek-previews/status", s.handleTaterSeekPreviewStatus)
+	api.Post("/seek-previews/scan", s.handleTaterSeekPreviewScan)
+
+	api.Get("/library-cleanup", s.handleLibraryCleanupList)
+	api.Post("/library-cleanup/:id/match", s.handleLibraryCleanupMatch)
+	api.Post("/library-cleanup/:id/action", s.handleLibraryCleanupAction)
+	if s.config.Processor {
+		api.Get("/processor/overview", s.handleProcessorOverview)
+		api.Get("/processor/policy", s.handleProcessorPolicy)
+		api.Patch("/processor/policy", s.handleUpdateProcessorPolicy)
+		api.Get("/processor/link", s.handleProcessorLink)
+		api.Put("/processor/link", s.handleUpdateProcessorLink)
+	} else {
+		api.Get("/processing-nodes", s.handleProcessingNodes)
+		api.Post("/processing-nodes", s.handleCreateProcessingNode)
+		api.Delete("/processing-nodes/:id", s.handleRevokeProcessingNode)
+	}
+}
+
+func (s *Server) setupAuthRoutes(api fiber.Router) {
 	// Direct authentication endpoints — rate-limited to prevent brute-force attacks
 	authLimiter := limiter.New(limiter.Config{
 		Max:        10,

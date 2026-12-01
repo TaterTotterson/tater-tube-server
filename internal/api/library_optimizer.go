@@ -169,6 +169,8 @@ type libraryOptimizerService struct {
 	status               libraryOptimizerStatus
 	cancel               context.CancelFunc
 	lastCleanup          time.Time
+	automaticMu          sync.Mutex
+	automaticWake        chan struct{}
 	automaticFingerprint string
 }
 
@@ -223,8 +225,9 @@ type optimizerProbeFormat struct {
 
 func newLibraryOptimizerService(server *Server) *libraryOptimizerService {
 	return &libraryOptimizerService{
-		server: server,
-		status: libraryOptimizerStatus{State: "idle", Message: "Ready to analyze the local library"},
+		server:        server,
+		automaticWake: make(chan struct{}, 1),
+		status:        libraryOptimizerStatus{State: "idle", Message: "Ready to analyze the local library"},
 	}
 }
 
@@ -723,7 +726,8 @@ func buildOptimizerCandidates(cfg *config.Config, store libraryOptimizerStore) (
 	}
 	candidates := []libraryOptimizerCandidate{}
 	for _, file := range index.Files {
-		if strings.EqualFold(file.LibraryType, "music") || !optimizerSupportedPath(file.Path) {
+		if strings.EqualFold(file.LibraryType, "music") || !optimizerSupportedPath(file.Path) ||
+			!libraryProcessingAllowed(cfg, file.CategoryID, "optimization") {
 			continue
 		}
 		analysis.TotalFiles++
@@ -890,6 +894,12 @@ func (service *libraryOptimizerService) prepareAndRun(
 		service.finish("cancelled", "Library optimization stopped", nil)
 		return
 	}
+	if service.server.processingQueuePaused() {
+		if err := service.waitUntilRunnable(ctx, cfg); err != nil {
+			service.finish("cancelled", "Library optimization stopped", nil)
+			return
+		}
+	}
 	service.setStatus(func(status *libraryOptimizerStatus) {
 		status.State = "preparing"
 		status.WaitingMarkers = false
@@ -946,8 +956,9 @@ func (service *libraryOptimizerService) waitUntilRunnable(ctx context.Context, c
 		service.mu.RLock()
 		paused := service.status.Paused
 		service.mu.RUnlock()
-		playback := boolValue(cfg.LibraryOptimizer.PauseDuringPlayback, true) && service.server.streamTracker != nil && len(service.server.streamTracker.GetActive()) > 0
-		if !paused && !playback {
+		queuePaused := service.server.processingQueuePaused()
+		playback := boolValue(cfg.LibraryOptimizer.PauseDuringPlayback, true) && service.server.processingPlaybackActive()
+		if !paused && !queuePaused && !playback {
 			service.setStatus(func(status *libraryOptimizerStatus) {
 				status.WaitingPlayback = false
 				status.State = "running"
@@ -957,7 +968,10 @@ func (service *libraryOptimizerService) waitUntilRunnable(ctx context.Context, c
 		}
 		service.setStatus(func(status *libraryOptimizerStatus) {
 			status.WaitingPlayback = playback
-			if playback {
+			if queuePaused {
+				status.State = "waiting"
+				status.Message = "The Processor queue is paused"
+			} else if playback {
 				status.State = "waiting"
 				status.Message = "Paused while Tater Tube playback is active"
 			}
@@ -971,6 +985,10 @@ func (service *libraryOptimizerService) waitUntilRunnable(ctx context.Context, c
 }
 
 func (service *libraryOptimizerService) run(ctx context.Context, cfg *config.Config, encoder string, automatic bool) {
+	var runFingerprint string
+	if automatic {
+		runFingerprint = automaticLibraryOptimizerFingerprint(cfg)
+	}
 	store := readLibraryOptimizerStore(cfg)
 	candidates, analysis, err := buildOptimizerCandidates(cfg, store)
 	if err != nil {
@@ -988,6 +1006,13 @@ func (service *libraryOptimizerService) run(ctx context.Context, cfg *config.Con
 		service.finish("completed", "The library is already optimized", nil)
 		return
 	}
+	var refreshed []string
+	defer func() {
+		if len(refreshed) > 0 && service.server.config != nil && service.server.config.Processor {
+			service.server.mediaMarkers.requestFiles(refreshed)
+			service.server.seekPreviews.request(false, refreshed)
+		}
+	}()
 	for index, candidate := range candidates {
 		if err := service.waitUntilRunnable(ctx, cfg); err != nil {
 			service.finish("cancelled", "Library optimization stopped", nil)
@@ -998,6 +1023,13 @@ func (service *libraryOptimizerService) run(ctx context.Context, cfg *config.Con
 			status.CurrentFile = filepath.Base(candidate.AbsolutePath)
 		})
 		record := service.processCandidate(ctx, cfg, encoder, candidate)
+		if ctx.Err() != nil && record.Status != "completed" {
+			service.finish("cancelled", "Library optimization stopped", nil)
+			return
+		}
+		if record.Status == "completed" {
+			refreshed = append(refreshed, candidate.File.Key)
+		}
 		store.Records[filepath.Clean(candidate.AbsolutePath)] = record
 		addLibraryOptimizerLifetimeResult(&store, record)
 		if err := writeLibraryOptimizerStore(cfg, store); err != nil {
@@ -1023,9 +1055,10 @@ func (service *libraryOptimizerService) run(ctx context.Context, cfg *config.Con
 		message = "Automatic library optimization finished"
 		status := service.snapshot()
 		if status.Failed == 0 {
-			fingerprint := automaticLibraryOptimizerFingerprint(cfg)
+			// A library scan may have queued new files during this run. Only
+			// acknowledge the index we started from.
 			service.mu.Lock()
-			service.automaticFingerprint = fingerprint
+			service.automaticFingerprint = runFingerprint
 			service.mu.Unlock()
 		}
 	}
@@ -1055,39 +1088,64 @@ func (service *libraryOptimizerService) finish(state, message string, err error)
 	service.mu.Unlock()
 }
 
+func (service *libraryOptimizerService) notifyAutomatic() {
+	select {
+	case service.automaticWake <- struct{}{}:
+	default:
+	}
+}
+
 func (service *libraryOptimizerService) runAutomatic(ctx context.Context) {
-	timer := time.NewTimer(libraryOptimizerAutoDelay)
-	defer timer.Stop()
+	ticker := time.NewTicker(libraryOptimizerAutoDelay)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-timer.C:
-			cfg := service.server.configManager.GetConfig()
-			if cfg != nil && boolValue(cfg.LibraryOptimizer.Enabled, false) {
-				service.cleanupQuarantine(cfg)
-			}
-			if cfg != nil && boolValue(cfg.LibraryOptimizer.Enabled, false) && boolValue(cfg.LibraryOptimizer.Automatic, false) {
-				service.mu.RLock()
-				running := service.status.Running
-				previousFingerprint := service.automaticFingerprint
-				service.mu.RUnlock()
-				fingerprint := automaticLibraryOptimizerFingerprint(cfg)
-				if !running && fingerprint != "" && fingerprint != previousFingerprint {
-					analysis, err := service.analyze()
-					if err != nil {
-						slog.DebugContext(ctx, "Automatic library optimization analysis failed", "reason", err)
-					} else if analysis.EligibleFiles == 0 {
-						service.mu.Lock()
-						service.automaticFingerprint = fingerprint
-						service.mu.Unlock()
-					} else if err := service.start(true); err != nil {
-						slog.DebugContext(ctx, "Automatic library optimization did not start", "reason", err)
-					}
-				}
-			}
-			timer.Reset(libraryOptimizerAutoDelay)
+		case <-service.automaticWake:
+		case <-ticker.C:
 		}
+		cfg := service.server.configManager.GetConfig()
+		if cfg != nil && boolValue(cfg.LibraryOptimizer.Enabled, false) {
+			service.cleanupQuarantine(cfg)
+		}
+		service.tryAutomatic(ctx)
+	}
+}
+
+func (service *libraryOptimizerService) tryAutomatic(ctx context.Context) {
+	service.automaticMu.Lock()
+	defer service.automaticMu.Unlock()
+	if ctx.Err() != nil || service.server.processingQueuePaused() {
+		return
+	}
+	cfg := service.server.configManager.GetConfig()
+	if cfg == nil || !boolValue(cfg.LibraryOptimizer.Enabled, false) || !boolValue(cfg.LibraryOptimizer.Automatic, false) {
+		return
+	}
+	service.mu.RLock()
+	running, previousFingerprint := service.status.Running, service.automaticFingerprint
+	service.mu.RUnlock()
+	if running {
+		return
+	}
+	fingerprint := automaticLibraryOptimizerFingerprint(cfg)
+	if fingerprint == "" || fingerprint == previousFingerprint {
+		return
+	}
+	analysis, err := service.analyze()
+	if err != nil {
+		slog.DebugContext(ctx, "Automatic library optimization analysis failed", "reason", err)
+		return
+	}
+	if analysis.EligibleFiles == 0 {
+		service.mu.Lock()
+		service.automaticFingerprint = fingerprint
+		service.mu.Unlock()
+		return
+	}
+	if err := service.start(true); err != nil {
+		slog.DebugContext(ctx, "Automatic library optimization did not start", "reason", err)
 	}
 }
 
@@ -1099,8 +1157,9 @@ func automaticLibraryOptimizerFingerprint(cfg *config.Config) string {
 	payload, _ := json.Marshal(struct {
 		IndexGeneratedAt time.Time                     `json:"index_generated_at"`
 		IndexConfig      string                        `json:"index_config"`
+		Categories       []config.LocalMediaCategory   `json:"categories"`
 		Settings         config.LibraryOptimizerConfig `json:"settings"`
-	}{IndexGeneratedAt: index.GeneratedAt, IndexConfig: index.ConfigFingerprint, Settings: cfg.LibraryOptimizer})
+	}{IndexGeneratedAt: index.GeneratedAt, IndexConfig: index.ConfigFingerprint, Categories: cfg.LocalMedia.Categories, Settings: cfg.LibraryOptimizer})
 	digest := sha256.Sum256(payload)
 	return hex.EncodeToString(digest[:16])
 }
@@ -1561,10 +1620,17 @@ func (service *libraryOptimizerService) processCandidate(ctx context.Context, cf
 		record.Status, record.Message = "failed", err.Error()
 		return record
 	}
+	if !info.Mode().IsRegular() || optimizerFingerprint(candidate.AbsolutePath, info, cfg.LibraryOptimizer) != candidate.Fingerprint {
+		record.Status, record.Message = "failed", "The source changed before optimization began"
+		return record
+	}
 	record.OriginalBytes = info.Size()
 	probe, err := optimizerProbeFile(ctx, cfg, candidate.AbsolutePath)
 	if err != nil {
 		record.Status, record.Message = "failed", err.Error()
+		if ctx.Err() == nil {
+			service.server.recordLibraryCleanupFailure(cfg, candidate.File, candidate.AbsolutePath, "Library Optimization", record.Message, info)
+		}
 		return record
 	}
 	video, ok := optimizerVideoStream(probe)
@@ -1573,6 +1639,8 @@ func (service *libraryOptimizerService) processCandidate(ctx context.Context, cf
 		return record
 	}
 	record.SourceCodec = normalizeOptimizerCodec(video.CodecName)
+	candidate.Action = optimizerAction(record.SourceCodec, cfg.LibraryOptimizer)
+	record.Action = candidate.Action
 	dolbyVision := optimizerHasDolbyVision(probe)
 	if dolbyVision {
 		if boolValue(cfg.LibraryOptimizer.SkipDolbyVision, true) {
@@ -1611,6 +1679,7 @@ func (service *libraryOptimizerService) processCandidate(ctx context.Context, cf
 			record.Status, record.Message = "failed", "Cancelled"
 		} else {
 			record.Status, record.Message = "failed", compactOptimizerError(output, err)
+			service.server.recordLibraryCleanupFailure(cfg, candidate.File, candidate.AbsolutePath, "Library Optimization", record.Message, info)
 		}
 		return record
 	}
@@ -1643,6 +1712,12 @@ func (service *libraryOptimizerService) processCandidate(ctx context.Context, cf
 			record.Message = fmt.Sprintf("Only %d%% smaller; the original was kept", savingsPercent)
 			return record
 		}
+	}
+	current, statErr := os.Lstat(candidate.AbsolutePath)
+	if ctx.Err() != nil || statErr != nil || !os.SameFile(info, current) ||
+		current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+		record.Status, record.Message = "failed", "The source changed or processing stopped before publishing the optimized file"
+		return record
 	}
 	quarantine, err := replaceOptimizerSource(candidate.AbsolutePath, tempPath, intValue(cfg.LibraryOptimizer.QuarantineDays, 7))
 	if err != nil {

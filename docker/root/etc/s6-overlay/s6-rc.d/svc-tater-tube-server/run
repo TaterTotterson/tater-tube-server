@@ -41,4 +41,9 @@ fi
 # subsequent streams and container updates can reuse them.
 export TATER_AI_SHADER_CACHE_DIR="${TATER_AI_SHADER_CACHE_DIR:-/config/cache/libplacebo/v1}"
 
+if [[ "${TATER_TUBE_MODE:-server}" == "processor" ]]; then
+    export PORT="${PORT:-8080}"
+    exec s6-setuidgid abc /app/tater-tube-server processor --config=/config/processor/config.yaml
+fi
+
 exec s6-setuidgid abc /app/tater-tube-server serve --config=/config/config.yaml

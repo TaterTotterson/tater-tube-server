@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -82,6 +84,14 @@ func (service *taterSeekPreviewService) request(all bool, keys []string) {
 	}
 }
 
+func (service *taterSeekPreviewService) cancelCurrent() {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if service.cancel != nil {
+		service.cancel()
+	}
+}
+
 func (service *taterSeekPreviewService) configChanged(cfg *config.Config) {
 	if taterSeekPreviewsEnabled(cfg) {
 		service.request(true, nil)
@@ -141,6 +151,9 @@ func (service *taterSeekPreviewService) scan(ctx context.Context, cfg *config.Co
 		return
 	}
 	batch := taterMediaMarkerBatch(index, all, keys)
+	batch.Files = slices.DeleteFunc(batch.Files, func(file taterLocalLibraryFileIndex) bool {
+		return !libraryProcessingAllowed(cfg, file.CategoryID, "seek_previews")
+	})
 	service.mu.Lock()
 	service.status.Total = len(batch.Files)
 	service.mu.Unlock()
@@ -151,7 +164,11 @@ func (service *taterSeekPreviewService) scan(ctx context.Context, cfg *config.Co
 		path, err := taterMediaMarkerAbsolutePath(cfg, file)
 		created := false
 		if err == nil {
+			initial, _ := os.Stat(path)
 			created, err = service.process(ctx, cfg, path)
+			if err != nil && ctx.Err() == nil && initial != nil {
+				service.server.recordLibraryCleanupFailure(cfg, file, path, "Seek Previews", err.Error(), initial)
+			}
 		}
 		if ctx.Err() != nil {
 			return
@@ -177,8 +194,7 @@ func (service *taterSeekPreviewService) scan(ctx context.Context, cfg *config.Co
 }
 
 func (service *taterSeekPreviewService) playbackActive() bool {
-	tracker := service.server.streamTracker
-	return tracker != nil && tracker.ActiveStreams() > 0
+	return service.server.processingPlaybackActive()
 }
 
 func (service *taterSeekPreviewService) process(ctx context.Context, cfg *config.Config, path string) (bool, error) {
@@ -189,6 +205,8 @@ func (service *taterSeekPreviewService) process(ctx context.Context, cfg *config
 		jobCtx, cancel := context.WithCancel(ctx)
 		state := ""
 		switch {
+		case service.server.processingQueuePaused():
+			state = "The Processor queue is paused"
 		case service.playbackActive():
 			state = "Paused for playback"
 		case service.server.mediaMarkers != nil && service.server.mediaMarkers.snapshot().Running:

@@ -55,6 +55,7 @@ interface LocalMediaConfigSectionProps {
 	onUpdate?: (section: string, data: LocalMediaConfig) => Promise<void>;
 	isReadOnly?: boolean;
 	isUpdating?: boolean;
+	processor?: boolean;
 }
 
 const DEFAULT_LOCAL_MEDIA: LocalMediaConfig = {
@@ -151,6 +152,7 @@ function normalize(config: ConfigResponse): LocalMediaConfig {
 			library_type: libraryType(category.library_type),
 			paths: category.paths ?? [],
 			enabled: category.enabled ?? true,
+			processing: category.processing,
 		})),
 	};
 }
@@ -293,11 +295,12 @@ export function LocalMediaConfigSection({
 	onUpdate,
 	isReadOnly = false,
 	isUpdating = false,
+	processor = false,
 }: LocalMediaConfigSectionProps) {
 	const { showToast } = useToast();
 	const [formData, setFormData] = useState<LocalMediaConfig>(() => normalize(config));
 	const [hasChanges, setHasChanges] = useState(false);
-	const [activeTab, setActiveTab] = useState<LocalMediaLibraryType>("music");
+	const [activeTab, setActiveTab] = useState<LocalMediaLibraryType>(processor ? "movies" : "music");
 	const [search, setSearch] = useState("");
 	const [missingOnly, setMissingOnly] = useState(false);
 	const [libraryOffset, setLibraryOffset] = useState(0);
@@ -381,7 +384,16 @@ export function LocalMediaConfigSection({
 		update({
 			...formData,
 			categories: formData.categories.concat([
-				{ id, name, library_type: activeTab, paths: [""], enabled: true },
+				{
+					id,
+					name,
+					library_type: activeTab,
+					paths: [""],
+					enabled: true,
+					processing: processor
+						? { optimization: false, markers: true, seek_previews: true }
+						: undefined,
+				},
 			]),
 		});
 	};
@@ -567,8 +579,9 @@ export function LocalMediaConfigSection({
 							<h3 className="font-bold text-xl">Local Media Libraries</h3>
 						</div>
 						<p className="max-w-3xl text-base-content/60 text-sm leading-relaxed">
-							Add folders that are visible to this server, scan them into a fast local index, and
-							manage the media Tater Tube exposes to your players.
+							{processor
+								? "Add media folders mounted on this machine. The Processor uses the local index to find files for background jobs."
+								: "Add folders that are visible to this server, scan them into a fast local index, and manage the media Tater Tube exposes to your players."}
 						</p>
 					</div>
 					<div className="flex flex-wrap items-center gap-3">
@@ -769,7 +782,7 @@ export function LocalMediaConfigSection({
 
 			<section className="space-y-5 rounded-2xl border border-base-300 bg-base-100/60 p-4 sm:p-5">
 				<ConfigMiniTabs
-					tabs={LIBRARY_TABS.map((tab) => ({
+					tabs={LIBRARY_TABS.filter((tab) => !processor || tab.id !== "music").map((tab) => ({
 						id: tab.id,
 						label: tab.label,
 						icon: libraryIcon(tab.id),
@@ -1029,6 +1042,39 @@ export function LocalMediaConfigSection({
 									Remove
 								</button>
 							</div>
+
+							{processor && activeTab !== "music" && (
+								<div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t border-base-300 pt-3">
+									{(
+										[
+											["optimization", "Library Optimization"],
+											["markers", "Breaks & Credits"],
+											["seek_previews", "Seek Previews"],
+										] as const
+									).map(([key, label]) => (
+										<label key={key} className="flex items-center gap-2 text-sm">
+											<input
+												type="checkbox"
+												className="checkbox checkbox-primary checkbox-sm"
+												checked={category.processing?.[key] ?? true}
+												disabled={isReadOnly}
+												onChange={(event) =>
+													updateCategory(categoryIndex, {
+														processing: {
+															optimization: true,
+															markers: true,
+															seek_previews: true,
+															...category.processing,
+															[key]: event.target.checked,
+														},
+													})
+												}
+											/>
+											{label}
+										</label>
+									))}
+								</div>
+							)}
 
 							<div className="mt-4 space-y-2">
 								<div className="font-bold text-base-content/45 text-xs uppercase tracking-widest">

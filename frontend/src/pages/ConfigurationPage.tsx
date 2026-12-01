@@ -8,6 +8,7 @@ import {
 	Folder,
 	HardDrive,
 	Link,
+	Network,
 	Radio,
 	RefreshCw,
 	ScanSearch,
@@ -44,6 +45,7 @@ import { TranscodingConfigSection } from "../components/config/TranscodingConfig
 import { TubeTVConfigSection } from "../components/config/TubeTVConfigSection";
 import { UpscalingConfigSection } from "../components/config/UpscalingConfigSection";
 import { ImportConfigSection } from "../components/config/WorkersConfigSection";
+import { ProcessingNodes } from "../components/processing/ProcessingNodes";
 import { ErrorAlert } from "../components/ui/ErrorAlert";
 import { LoadingSpinner } from "../components/ui/LoadingSpinner";
 import { RestartRequiredBanner } from "../components/ui/RestartRequiredBanner";
@@ -96,6 +98,7 @@ const getIconComponent = (iconName: string) => {
 		Server,
 		Tv,
 		Link,
+		Network,
 		Sparkles,
 		Sun,
 		ScanSearch,
@@ -127,6 +130,10 @@ const SECTION_GROUPS = [
 			"streaming",
 			"metadata",
 		],
+	},
+	{
+		title: "Integrations",
+		sections: ["processing_nodes", "arrs"],
 	},
 	{
 		title: "Access",
@@ -391,11 +398,9 @@ export function ConfigurationPage() {
 						<Settings className="h-8 w-8 text-primary" />
 					</div>
 					<div className="min-w-0">
-						<h1 className="truncate font-bold text-2xl tracking-tight sm:text-3xl">
-							Configuration
-						</h1>
+						<h1 className="workspace-title">Configuration</h1>
 						<p className="text-base-content/60 text-xs sm:text-sm">
-							Streamer setup and service settings.
+							Manage playback, libraries, processing, and integrations.
 						</p>
 					</div>
 				</div>
@@ -433,12 +438,12 @@ export function ConfigurationPage() {
 				isDismissed={isRestartBannerDismissed}
 			/>
 
-			<div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+			<div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(205px,230px)_minmax(0,1fr)]">
 				{/* Modern Sidebar (Stacks on mobile, exactly like Import) */}
-				<div className="lg:col-span-3 xl:col-span-2">
+				<div className="min-w-0">
 					{" "}
-					<div className="card border border-base-200 bg-base-100/50 shadow-sm backdrop-blur-md sm:sticky sm:top-24">
-						<div className="card-body p-2 sm:p-4">
+					<div className="card border border-base-300 bg-base-100 lg:sticky lg:top-24">
+						<div className="card-body max-h-[calc(100dvh-7rem)] overflow-y-auto p-2.5">
 							{SECTION_GROUPS.map((group) => (
 								<div key={group.title} className="mb-4 last:mb-0">
 									<h3 className="mb-2 px-4 font-bold text-base-content/40 text-xs uppercase tracking-widest">
@@ -455,16 +460,18 @@ export function ConfigurationPage() {
 													<button
 														type="button"
 														aria-current={isActive ? "page" : undefined}
-														className={`flex items-center gap-3 rounded-xl py-3 pr-4 pl-6 transition-all ${
+														className={`flex min-w-0 items-center gap-2 rounded-lg px-3 py-2.5 transition-colors ${
 															isActive
-																? "scale-[1.02] bg-primary font-bold text-primary-content shadow-lg shadow-primary/20"
+																? "bg-primary/15 font-semibold text-primary"
 																: "text-base-content/70 hover:bg-base-200"
 														}`}
 														onClick={() => navigate(`/config/${key}`)}
 													>
-														<Icon className={`h-5 w-5 ${isActive ? "" : "text-base-content/40"}`} />
+														<Icon
+															className={`h-[18px] w-[18px] shrink-0 ${isActive ? "" : "text-base-content/40"}`}
+														/>
 														<div className="min-w-0 flex-1 text-left">
-															<div className="text-sm">{s.title}</div>
+															<div className="whitespace-normal break-words text-sm">{s.title}</div>
 														</div>
 														{!s.canEdit && (
 															<span className="badge badge-ghost badge-xs text-base-content/70">
@@ -483,10 +490,10 @@ export function ConfigurationPage() {
 				</div>
 
 				{/* Modern Content Card — min-w-0 lets grid column shrink so long inputs don’t overflow on narrow viewports */}
-				<div className="min-w-0 lg:col-span-9 xl:col-span-10">
+				<div className="min-w-0">
 					{" "}
-					<div className="card min-h-[600px] overflow-hidden rounded-2xl border-2 border-base-300/50 bg-base-100 shadow-md">
-						<div className="card-body p-4 sm:p-10">
+					<div className="card overflow-hidden rounded-2xl border border-base-300 bg-base-100">
+						<div className="card-body min-w-0 p-4 sm:p-6">
 							{/* Modern Section Header */}
 							<div className="mb-10 border-base-200 border-b pb-8">
 								<div className="mb-2 flex items-start space-x-5 sm:items-center">
@@ -606,6 +613,7 @@ export function ConfigurationPage() {
 								)}
 								{activeSection === "arrs" && (
 									<ArrsConfigSection
+										cleanupOnly
 										config={config}
 										onUpdate={handleConfigUpdate}
 										isUpdating={updateConfigSection.isPending}
@@ -654,6 +662,7 @@ export function ConfigurationPage() {
 										}}
 									/>
 								)}
+								{activeSection === "processing_nodes" && <ProcessingNodes configure />}
 								{activeSection === "tater" && <TaterConfigSection />}
 								{![
 									"auth",
@@ -670,6 +679,7 @@ export function ConfigurationPage() {
 									"providers",
 									"sabnzbd",
 									"arrs",
+									"processing_nodes",
 									"health",
 									"newznab",
 									"local_media",

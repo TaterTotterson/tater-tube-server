@@ -109,6 +109,21 @@ func TestTaterSeekPreviewLifecycleAndPlayerThumbnail(t *testing.T) {
 	assert.Equal(t, "/api/v1/player/seek-preview", previewURL.Path)
 	assert.Equal(t, filepath.Base(media), previewURL.Query().Get("path"))
 	assert.Empty(t, previewURL.Query().Get("player_token"))
+	// Simulate a playback server with an independent database and generation
+	// disabled. Its first request must adopt the Processor's existing archive.
+	playbackDB, err := database.NewDB(database.Config{Type: "sqlite", DatabasePath: filepath.Join(root, "playback.db")})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = playbackDB.Close() })
+	cfg.SeekPreviews.Enabled = false
+	server.queueRepo = database.NewRepository(playbackDB.Connection(), database.DialectSQLite)
+	_, adopted := request(media, "test-token", http.StatusOK)
+	assert.Equal(t, first, adopted)
+	_, exists, err := server.queueRepo.GetTaterSeekPreview(t.Context(), media)
+	require.NoError(t, err)
+	assert.True(t, exists)
+	server.queueRepo = repo
+	cfg.SeekPreviews.Enabled = true
+
 	foreign, err := os.ReadFile(emby)
 	require.NoError(t, err)
 	assert.Equal(t, "original Emby file", string(foreign))

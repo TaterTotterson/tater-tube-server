@@ -184,6 +184,17 @@ func (s *Server) handlePatchConfigSection(c *fiber.Ctx) error {
 		return RespondValidationError(c, "Invalid configuration section path", "INVALID_PATH")
 	}
 
+	if s.config.Processor {
+		if !s.workspaceAdmin(c) {
+			return nil
+		}
+		switch section {
+		case "auth", "local_media", "transcoding", "library_optimizer", "media_markers", "seek_previews", "arrs":
+		default:
+			return RespondValidationError(c, "This setting belongs to the playback server", "")
+		}
+	}
+
 	// Get current config to merge with updates
 	currentConfig := s.configManager.GetConfig()
 	if currentConfig == nil {

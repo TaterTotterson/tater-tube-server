@@ -58,6 +58,17 @@ func prepareTaterSeekPreview(
 				return false, err
 			}
 		}
+		if !matches {
+			preview, openErr := os.Open(archivePath)
+			if openErr == nil {
+				opened, statErr := preview.Stat()
+				if statErr == nil && os.SameFile(archive, opened) && taterSeekBIFFingerprint(preview, info.Size()) == fingerprint {
+					_, _, frameErr := readTaterSeekBIFFrame(preview, opened.Size(), 0)
+					matches = frameErr == nil
+				}
+				_ = preview.Close()
+			}
+		}
 		if matches {
 			return false, saveTaterSeekPreview(ctx, repo, path, info, archive, fingerprint)
 		}
@@ -129,6 +140,9 @@ func generateTaterSeekPreview(
 		return nil, fmt.Errorf("video changed while generating seek previews")
 	}
 	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := writeTaterSeekBIFIdentity(staged, source.Size(), fingerprint); err != nil {
 		return nil, err
 	}
 	if err := staged.Chmod(0644); err != nil {

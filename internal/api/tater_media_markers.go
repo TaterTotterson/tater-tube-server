@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,6 +46,7 @@ type taterMediaMarkerSidecar struct {
 	Schema             int                `json:"schema"`
 	Scanner            string             `json:"scanner"`
 	ScannedAt          time.Time          `json:"scanned_at"`
+	SourceModifiedNS   int64              `json:"source_modified_ns,omitempty"`
 	SourceSizeBytes    int64              `json:"source_size_bytes"`
 	SourceSampleSHA256 string             `json:"source_sample_sha256"`
 	DurationSeconds    float64            `json:"duration_seconds"`
@@ -196,6 +198,14 @@ func (service *taterMediaMarkerService) requestFiles(keys []string) {
 	}
 	service.mu.Unlock()
 	service.signal()
+}
+
+func (service *taterMediaMarkerService) cancelCurrent() {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if service.currentCancel != nil {
+		service.currentCancel()
+	}
 }
 
 func (service *taterMediaMarkerService) configChanged(cfg *config.Config) {
@@ -357,7 +367,9 @@ func taterMediaMarkersForIndexedFile(
 		return nil, 0
 	}
 	sidecar, err := readTaterMediaMarkerSidecar(taterMediaMarkerSidecarPath(mediaPath))
-	if err != nil || sidecar.SourceSizeBytes != info.Size() {
+	if err != nil || sidecar.SourceSizeBytes != info.Size() ||
+		(sidecar.SourceModifiedNS != 0 && sidecar.SourceModifiedNS != info.ModTime().UnixNano()) ||
+		(sidecar.SourceModifiedNS == 0 && !sidecar.ScannedAt.IsZero() && info.ModTime().After(sidecar.ScannedAt)) {
 		return nil, 0
 	}
 	return taterMediaMarkerValues(sidecar)
@@ -386,6 +398,10 @@ func taterMediaSampleFingerprint(path string, size int64) (string, error) {
 		return "", err
 	}
 	defer file.Close()
+	return taterMediaSampleFingerprintFromReader(file, size)
+}
+
+func taterMediaSampleFingerprintFromReader(file io.ReadSeeker, size int64) (string, error) {
 	hash := sha256.New()
 	_, _ = io.WriteString(hash, strconv.FormatInt(size, 10))
 	_, _ = io.WriteString(hash, "\x00")
@@ -418,6 +434,10 @@ func taterMediaMarkerProbeFile(ctx context.Context, cfg *config.Config, mediaPat
 	)
 	output, err := command.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			return probe, fmt.Errorf("read chapters: %s", strings.TrimSpace(string(exit.Stderr)))
+		}
 		return probe, fmt.Errorf("read chapters: %w", err)
 	}
 	if err := json.Unmarshal(output, &probe); err != nil {
@@ -613,7 +633,7 @@ func scanTaterMediaMarkerFile(
 	}
 	return taterMediaMarkerSidecar{
 		Schema: taterMediaMarkerSchema, Scanner: "Tater Tube media markers v1",
-		ScannedAt: time.Now().UTC(), SourceSizeBytes: info.Size(),
+		ScannedAt: time.Now().UTC(), SourceSizeBytes: info.Size(), SourceModifiedNS: info.ModTime().UnixNano(),
 		SourceSampleSHA256: fingerprint, DurationSeconds: duration,
 		CommercialBreaks: breaks, Credits: credits,
 	}, nil
@@ -648,6 +668,7 @@ type taterMediaMarkerScanOptions struct {
 	TryStartProcessing func() bool
 	FinishProcessing   func()
 	ProcessingWaiting  func(bool)
+	RecordFailure      func(taterMediaMarkerScanJob, error)
 }
 
 type taterMediaMarkerScanJob struct {
@@ -756,6 +777,10 @@ func scanTaterMediaMarkersWithOptions(
 			existing.SourceSizeBytes == info.Size() {
 			fingerprint, fingerprintErr := taterMediaSampleFingerprint(mediaPath, info.Size())
 			if fingerprintErr == nil && existing.SourceSampleSHA256 == fingerprint {
+				if existing.SourceModifiedNS != info.ModTime().UnixNano() {
+					existing.SourceModifiedNS = info.ModTime().UnixNano()
+					_ = writeTaterJSON(sidecarPath, existing)
+				}
 				report(func(progress *taterMediaMarkerScanProgress) {
 					progress.Reused++
 					progress.CommercialBreaks += len(existing.CommercialBreaks)
@@ -900,6 +925,8 @@ func scanTaterMediaMarkersWithOptions(
 				)
 				if scanErr == nil {
 					scanErr = writeTaterJSON(job.SidecarPath, sidecar)
+				} else if ctx.Err() == nil && options.RecordFailure != nil {
+					options.RecordFailure(job, scanErr)
 				}
 				if processingStarted && options.FinishProcessing != nil {
 					options.FinishProcessing()
@@ -967,6 +994,13 @@ func (service *taterMediaMarkerService) run(ctx context.Context) {
 	}
 }
 
+func (service *taterMediaMarkerService) pauseMessage() string {
+	if service.server.processingQueuePaused() {
+		return "The Processor queue is paused"
+	}
+	return "Paused while Tater Tube playback is active"
+}
+
 func (service *taterMediaMarkerService) scan(
 	parent context.Context,
 	cfg *config.Config,
@@ -985,9 +1019,17 @@ func (service *taterMediaMarkerService) scan(
 		return
 	}
 	batch := taterMediaMarkerBatch(index, all, keys)
+	batch.Files = slices.DeleteFunc(batch.Files, func(file taterLocalLibraryFileIndex) bool {
+		return !libraryProcessingAllowed(cfg, file.CategoryID, "markers")
+	})
 	excluded := make(map[string]struct{}, len(batch.Files))
 	for _, file := range batch.Files {
 		excluded[file.Key] = struct{}{}
+	}
+	if service.server.config != nil && service.server.config.Processor {
+		index.Files = slices.DeleteFunc(slices.Clone(index.Files), func(file taterLocalLibraryFileIndex) bool {
+			return !libraryProcessingAllowed(cfg, file.CategoryID, "markers")
+		})
 	}
 	inventory := taterMediaMarkerLibraryInventory(cfg, index, excluded)
 	if len(batch.Files) == 0 {
@@ -1015,24 +1057,30 @@ func (service *taterMediaMarkerService) scan(
 	}
 	service.mu.Unlock()
 
+	workers := taterMediaMarkerMaxWorkers
+	if service.server.config != nil && service.server.config.Processor {
+		workers = service.server.processorPolicy().MarkerJobs
+	}
 	summary, scanErr := scanTaterMediaMarkersWithOptions(
 		scanCtx,
 		cfg,
 		&batch,
 		taterMediaMarkerScanOptions{
-			Workers: taterMediaMarkerMaxWorkers,
+			Workers: workers,
+			RecordFailure: func(job taterMediaMarkerScanJob, err error) {
+				service.server.recordLibraryCleanupFailure(cfg, job.File, job.MediaPath, "Breaks & Credits", err.Error(), job.Info)
+			},
 			PlaybackActive: func() bool {
-				return service.server != nil && service.server.configManager != nil &&
-					taterMediaMarkersPauseDuringPlayback(service.server.configManager.GetConfig()) &&
-					service.server.streamTracker != nil &&
-					service.server.streamTracker.ActiveStreams() > 0
+				return service.server.processingQueuePaused() ||
+					(taterMediaMarkersPauseDuringPlayback(service.server.configManager.GetConfig()) &&
+						service.server.processingPlaybackActive())
 			},
 			PlaybackWaiting: func(waiting bool) {
 				service.mu.Lock()
 				service.status.WaitingPlayback = waiting
 				if waiting {
 					service.status.State = "waiting"
-					service.status.Message = "Paused while Tater Tube playback is active"
+					service.status.Message = service.pauseMessage()
 					service.status.CurrentFile = ""
 				} else if service.status.Running && !service.status.WaitingOptimizer {
 					service.status.State = "scanning"
@@ -1075,7 +1123,7 @@ func (service *taterMediaMarkerService) scan(
 			service.status.Credits = inventory.Credits + progress.Credits
 			if service.status.WaitingPlayback {
 				service.status.State = "waiting"
-				service.status.Message = "Paused while Tater Tube playback is active"
+				service.status.Message = service.pauseMessage()
 				service.status.CurrentFile = ""
 			} else if service.status.WaitingOptimizer {
 				service.status.State = "waiting"

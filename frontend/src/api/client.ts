@@ -1,4 +1,14 @@
 import type {
+	CleanupAction,
+	CleanupFinding,
+	CleanupResults,
+	ProcessingNode,
+	ProcessorPolicy,
+	ProcessorLink,
+	ProcessorReport,
+	Workspace,
+} from "../types/processing";
+import type {
 	ActiveStream,
 	APIResponse,
 	AuthResponse,
@@ -115,6 +125,77 @@ class APIClient {
 
 	constructor(baseURL = "/api") {
 		this.baseURL = baseURL;
+	}
+
+	getWorkspace() {
+		return this.request<Workspace>("/workspace");
+	}
+
+	getProcessorOverview() {
+		return this.request<ProcessorReport>("/processor/overview");
+	}
+
+	getProcessorPolicy() {
+		return this.request<ProcessorPolicy>("/processor/policy");
+	}
+
+	saveProcessorPolicy(policy: Partial<ProcessorPolicy>) {
+		return this.request<ProcessorPolicy>("/processor/policy", {
+			method: "PATCH",
+			body: JSON.stringify(policy),
+		});
+	}
+
+	getProcessorLink() {
+		return this.request<ProcessorLink>("/processor/link");
+	}
+
+	saveProcessorLink(link: { url: string; token: string; pause_during_playback: boolean }) {
+		return this.request<{ linked: boolean }>("/processor/link", {
+			method: "PUT",
+			body: JSON.stringify(link),
+		});
+	}
+
+	getProcessingNodes() {
+		return this.request<ProcessingNode[]>("/processing-nodes");
+	}
+
+	createProcessingNode(name: string) {
+		return this.request<{ id: string; token: string }>("/processing-nodes", {
+			method: "POST",
+			body: JSON.stringify({ name }),
+		});
+	}
+
+	revokeProcessingNode(id: string) {
+		return this.request<void>(`/processing-nodes/${encodeURIComponent(id)}`, { method: "DELETE" });
+	}
+
+	getLibraryCleanup(status = "review", search = "", offset = 0, limit = 30) {
+		const params = new URLSearchParams({
+			status,
+			search,
+			offset: String(offset),
+			limit: String(limit),
+		});
+		return this.request<CleanupResults>(`/library-cleanup?${params}`);
+	}
+
+	matchCleanupFinding(id: string) {
+		return this.request<{ manager: string; title: string; match_key: string }>(
+			`/library-cleanup/${encodeURIComponent(id)}/match`,
+			{
+				method: "POST",
+			},
+		);
+	}
+
+	actOnCleanupFinding(id: string, action: CleanupAction, matchKey?: string) {
+		return this.request<CleanupFinding>(`/library-cleanup/${encodeURIComponent(id)}/action`, {
+			method: "POST",
+			body: JSON.stringify({ action, confirmation: id, match_key: matchKey }),
+		});
 	}
 
 	private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {

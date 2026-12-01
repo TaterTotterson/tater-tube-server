@@ -96,6 +96,49 @@ configuration, database, logs, metadata, pairing information, and segment
 cache. Login is disabled by default; enable authentication before exposing the
 dashboard outside your trusted network.
 
+## Standalone Processor
+
+Run Tater Tube Processor on a second machine to handle **Library Optimization**,
+**Breaks & Credits**, and **Seek Previews**. It uses the same image as the Server
+and can run on its own or report its progress to a paired Server.
+
+```bash
+docker run -d --name tater-tube-processor --restart unless-stopped \
+  -e TATER_TUBE_MODE=processor \
+  -p 8090:8080 \
+  -v /path/to/processor-config:/config \
+  -v /path/to/shared-media:/media \
+  ghcr.io/tatertotterson/tater-tube-server:latest
+```
+
+1. Open `http://PROCESSOR-IP:8090`. Keep the Processor's `/config` volume
+   separate from the Server's.
+2. In **Libraries**, add the mounted media folders and choose which jobs
+   each library should run. Give the Processor write access for optimization
+   and sidecars. Scheduled safety scans catch changes missed by network shares.
+3. In **Jobs**, enable the tasks you want. For unattended conversion, enable
+   **Automatic optimization** and select Library Optimization on the libraries
+   you want it to process.
+4. To link the dashboards, add a node in **Server → Configuration → Processing Nodes**.
+   Paste its token and the Server dashboard URL into **Processor → Settings →
+   Server link**. The node reports job status and can use the Server's playback
+   activity to pause processing.
+
+When offloading a library, disable the corresponding generation jobs on the
+playback Server so only one instance processes that library. Both machines
+mount the same files. The Server reads the markers and portable seek preview
+archives that the Processor writes alongside the media.
+
+Each instance has a **Library Cleanup** page for files flagged by its jobs.
+Review the diagnostic evidence before dismissing, quarantining, or deleting a
+file. For replacement searches, configure Radarr or Sonarr in **Media Managers**
+and use matching library paths. The file goes to quarantine before the manager
+rescans and searches for the matched title or episodes.
+
+For a native command-line install, run
+`tater-tube-server processor --config=/path/to/processor/config.yaml`. A new
+native Processor listens on port 8090. Both modes accept a `PORT` override.
+
 ## Hardware Transcoding
 
 Configure hardware transcoding during the initial installation. Direct-play

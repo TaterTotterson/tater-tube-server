@@ -18,6 +18,7 @@ interface ArrsConfigSectionProps {
 	onUpdate?: (section: string, data: ArrsConfig) => Promise<void>;
 	isReadOnly?: boolean;
 	isUpdating?: boolean;
+	cleanupOnly?: boolean;
 }
 
 type ArrsTab = "core" | "maintenance" | "instances";
@@ -55,6 +56,7 @@ export function ArrsConfigSection({
 	onUpdate,
 	isReadOnly = false,
 	isUpdating = false,
+	cleanupOnly = false,
 }: ArrsConfigSectionProps) {
 	const [formData, setFormData] = useState<ArrsConfig>(config.arrs);
 	const [hasChanges, setHasChanges] = useState(false);
@@ -62,7 +64,7 @@ export function ArrsConfigSection({
 	const [newInstance, setNewInstance] = useState<NewInstanceForm>(DEFAULT_NEW_INSTANCE);
 	const [validationErrors, setValidationErrors] = useState<string[]>([]);
 	const [showApiKeys, setShowApiKeys] = useState<Record<string, boolean>>({});
-	const [activeTab, setActiveTab] = useState<ArrsTab>("core");
+	const [activeTab, setActiveTab] = useState<ArrsTab>(cleanupOnly ? "instances" : "core");
 	const [webhookSuccess, setWebhookSuccess] = useState<string | null>(null);
 	const [webhookError, setWebhookError] = useState<string | null>(null);
 	const [saveError, setSaveError] = useState<string | null>(null);
@@ -275,7 +277,9 @@ export function ArrsConfigSection({
 
 	return (
 		<div className="space-y-10">
-			<ConfigMiniTabs tabs={miniTabs} activeTab={activeTab} onChange={setActiveTab} />
+			{!cleanupOnly && (
+				<ConfigMiniTabs tabs={miniTabs} activeTab={activeTab} onChange={setActiveTab} />
+			)}
 			<div className="space-y-8">
 				{/* Enable/Disable Arrs */}
 				{activeTab === "core" && (
@@ -552,9 +556,11 @@ export function ArrsConfigSection({
 				)}
 
 				{/* Instances Lists */}
-				{activeTab === "instances" && formData.enabled && (
+				{activeTab === "instances" && (formData.enabled || cleanupOnly) && (
 					<div className="fade-in slide-in-from-top-6 animate-in space-y-10">
-						{ARR_TYPES.map(({ type, label, color, defaultCategory }) => {
+						{ARR_TYPES.filter(
+							({ type }) => !cleanupOnly || type === "radarr" || type === "sonarr",
+						).map(({ type, label, color, defaultCategory }) => {
 							const instancesKey = `${type}_instances` as keyof ArrsConfig;
 							const instances = (formData[instancesKey] || []) as ArrsInstanceConfig[];
 
@@ -594,7 +600,7 @@ export function ArrsConfigSection({
 					</div>
 				)}
 
-				{activeTab !== "core" && !formData.enabled && (
+				{!cleanupOnly && activeTab !== "core" && !formData.enabled && (
 					<div className="rounded-2xl border-2 border-base-300 border-dashed bg-base-200/40 p-8 text-center text-base-content/60 text-sm">
 						Enable the service engine in Core before configuring this section.
 					</div>
