@@ -50,9 +50,6 @@ func taterLocalLibraryRealtimeMonitoringEnabled(cfg *config.Config) bool {
 }
 
 func (s *Server) setTaterLocalLibraryMonitorStatus(status taterLocalLibraryMonitorStatus) {
-	if status.Paths == nil {
-		status.Paths = []taterLocalLibraryMonitorPathStatus{}
-	}
 	s.localLibraryMonitorMu.Lock()
 	previous := s.localLibraryMonitorStatus
 	status.LastEventAt = previous.LastEventAt
@@ -65,7 +62,7 @@ func (s *Server) getTaterLocalLibraryMonitorStatus() taterLocalLibraryMonitorSta
 	s.localLibraryMonitorMu.RLock()
 	defer s.localLibraryMonitorMu.RUnlock()
 	status := s.localLibraryMonitorStatus
-	status.Paths = append([]taterLocalLibraryMonitorPathStatus(nil), status.Paths...)
+	status.Paths = append([]taterLocalLibraryMonitorPathStatus{}, status.Paths...)
 	return status
 }
 

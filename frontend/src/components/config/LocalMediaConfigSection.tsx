@@ -562,6 +562,7 @@ export function LocalMediaConfigSection({
 	const scanStatus = scan.data ?? library.data?.scan;
 	const scanRunning = scanStatus?.running ?? false;
 	const monitorStatus = scanStatus?.monitor;
+	const monitoredPaths = monitorStatus?.paths ?? [];
 	const albumRows = library.data?.albums ?? [];
 	const videoRows = library.data?.videos ?? [];
 	const tmdbConfigured =
@@ -706,7 +707,7 @@ export function LocalMediaConfigSection({
 						</div>
 					</div>
 
-					{monitorStatus && monitorStatus.paths.length > 0 && (
+					{monitorStatus && monitoredPaths.length > 0 && (
 						<div className="border-base-300 border-t px-4 py-3">
 							<div className="mb-2 flex items-center justify-between gap-3">
 								<span className="font-bold text-base-content/65 text-xs">Library watchers</span>
@@ -717,7 +718,7 @@ export function LocalMediaConfigSection({
 								)}
 							</div>
 							<div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
-								{monitorStatus.paths.map((pathStatus) => (
+								{monitoredPaths.map((pathStatus) => (
 									<div
 										key={`${pathStatus.category_id}:${pathStatus.path}`}
 										className="flex min-w-0 items-center gap-2 rounded-lg bg-base-200/60 px-3 py-2"

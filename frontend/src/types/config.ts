@@ -917,7 +917,7 @@ export interface LocalMediaMonitorStatus {
 	state: "watching" | "periodic_only" | "unavailable" | "disabled" | string;
 	message?: string;
 	watched_directories: number;
-	paths: LocalMediaMonitorPathStatus[];
+	paths: LocalMediaMonitorPathStatus[] | null;
 	last_event_at?: string;
 	last_scan_requested_at?: string;
 }

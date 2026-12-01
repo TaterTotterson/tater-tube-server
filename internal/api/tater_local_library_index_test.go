@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -473,6 +474,19 @@ func TestTaterLocalLibraryAutoScanSettings(t *testing.T) {
 	cfg.LocalMedia.RealtimeMonitoringEnabled = &disabled
 	if taterLocalLibraryRealtimeMonitoringEnabled(cfg) {
 		t.Fatal("explicitly disabled real-time monitoring should remain disabled")
+	}
+}
+
+func TestTaterLocalLibraryMonitorStatusWithoutPaths(t *testing.T) {
+	server := &Server{}
+	server.setTaterLocalLibraryMonitorStatus(taterLocalLibraryMonitorStatus{State: "disabled"})
+
+	raw, err := json.Marshal(server.getTaterLocalLibraryMonitorStatus())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"paths":[]`) {
+		t.Fatalf("monitor status must include an empty paths array: %s", raw)
 	}
 }
 
