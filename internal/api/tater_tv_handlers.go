@@ -464,10 +464,10 @@ func (s *Server) handleTaterTVCommercialFile(c *fiber.Ctx) error {
 }
 
 func taterBuildTVLineup(cfg *config.Config, baseURL, playerToken string) ([]taterTVChannel, error) {
-	return taterBuildTVLineupUntil(cfg, baseURL, playerToken, taterTVGuideHorizon.Seconds(), nil)
+	return taterBuildTVLineupUntil(cfg, baseURL, playerToken, time.Now().Truncate(time.Second), taterTVGuideHorizon.Seconds(), nil)
 }
 
-func taterBuildTVLineupUntil(cfg *config.Config, baseURL, playerToken string, minDurationSeconds float64, existing []taterTVChannel) ([]taterTVChannel, error) {
+func taterBuildTVLineupUntil(cfg *config.Config, baseURL, playerToken string, startedAt time.Time, minDurationSeconds float64, existing []taterTVChannel) ([]taterTVChannel, error) {
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	ordered, err := taterTVOrderedSources(cfg, baseURL, playerToken)
 	if err != nil {
@@ -484,23 +484,29 @@ func taterBuildTVLineupUntil(cfg *config.Config, baseURL, playerToken string, mi
 	for _, channel := range existing {
 		existingByNumber[channel.Number] = channel
 	}
-	for _, numbered := range taterTVNumberSources(ordered) {
+	numberedSources := taterTVNumberSources(ordered)
+	seasonalChannels := taterTVSeasonalChannels(numberedSources)
+	for _, numbered := range numberedSources {
 		number := numbered.Number
 		source := numbered.Source
 		var schedule []map[string]any
-		var history []map[string]any
 		total := 0.0
 		if existingChannel, ok := existingByNumber[number]; ok &&
 			strings.EqualFold(existingChannel.Title, source.Title) {
 			schedule = append(schedule, existingChannel.Schedule...)
-			history = existingChannel.Schedule
 			total = existingChannel.TotalDuration
 		}
-		added, nextTotal := taterTVBuildScheduleUntilWithBumpersAndHistory(
-			cfg, source, commercials, bumpers, history, rng, total, minDurationSeconds,
-		)
-		schedule = append(schedule, added...)
-		total = nextTotal
+		if seasonalChannels[number] {
+			schedule, total = taterTVExtendSeasonalSchedule(
+				cfg, source, commercials, bumpers, schedule, rng, startedAt.In(time.Local), total, minDurationSeconds,
+			)
+		} else {
+			added, nextTotal := taterTVBuildScheduleUntilWithBumpersAndHistory(
+				cfg, source, commercials, bumpers, schedule, rng, total, minDurationSeconds,
+			)
+			schedule = append(schedule, added...)
+			total = nextTotal
+		}
 		if len(schedule) == 0 || total <= 0 {
 			continue
 		}
@@ -1103,7 +1109,10 @@ func taterTVNewProgramDeck(source taterTVSource, history []map[string]any) *tate
 	if source.SourceType != "custom" {
 		return nil
 	}
-	pool := taterTVProgramPool(source)
+	return taterTVNewProgramDeckFromPool(taterTVProgramPool(source), history)
+}
+
+func taterTVNewProgramDeckFromPool(pool []taterTVProgramDeckItem, history []map[string]any) *taterTVProgramDeck {
 	if len(pool) == 0 {
 		return nil
 	}
@@ -1897,7 +1906,7 @@ func taterTVEnsureGuide(cfg *config.Config, baseURL string, now time.Time) (tate
 			elapsed := math.Max(0, now.Sub(startedAt).Seconds())
 			targetEndSeconds = elapsed + taterTVGuideHorizon.Seconds()
 		}
-		channels, err := taterBuildTVLineupUntil(cfg, baseURL, "", targetEndSeconds, existing)
+		channels, err := taterBuildTVLineupUntil(cfg, baseURL, "", startedAt, targetEndSeconds, existing)
 		if err != nil {
 			if hasUsableGuide {
 				taterTVGuideCache.UpdatedAt = now
