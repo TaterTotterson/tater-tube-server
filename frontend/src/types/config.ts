@@ -1452,6 +1452,7 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 
 export interface GameSettings {
 	onlineCovers: boolean;
+	saveCovers: boolean;
 	root: string;
 	bios: string;
 	automatic: boolean;

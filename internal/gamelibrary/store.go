@@ -127,6 +127,9 @@ func (l *Library) start(ctx context.Context, dir string, requested *Settings, pl
 		idx, err := scan(cfg, playback.Checkpoint(ctx))
 		if err == nil && requested != nil {
 			err = store(filepath.Join(dir, "settings.json"), cfg)
+			if err == nil && cfg.OnlineCovers && cfg.SaveCovers {
+				idx.saveCachedCovers(dir)
+			}
 		}
 		l.mu.Lock()
 		defer l.mu.Unlock()

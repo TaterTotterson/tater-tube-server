@@ -159,6 +159,25 @@ the filename. The optional [Libretro box art lookup](https://docs.libretro.com/g
 requests a matching cover from GitHub when a player highlights a game without
 local art. This sends the system and filename stem. It is off by default.
 
+The server keeps downloaded covers in its cache. To keep a copy with your
+ROMs, open **Game library → Scanning & covers**, enable Libretro lookup and
+**Save covers in each system’s Tater Tube folder**, then select **Save and scan**.
+This also copies matching cached covers without another download. Each system
+gets its own folder when a cover is available. Subfolders and filenames match
+your ROMs, even if you change a game's display title.
+
+```text
+NES/Game.nes                → NES/Tater Tube/covers/Game.png
+SNES/Game.sfc               → SNES/Tater Tube/covers/Game.png
+SNES/RPG/Adventure.sfc      → SNES/Tater Tube/covers/RPG/Adventure.png
+```
+
+Existing artwork takes priority. Tater Tube leaves it in place and never
+overwrites a cover. Turning off either option stops new copies and keeps saved
+covers available offline. Read-only libraries still use the server cache.
+For Docker, allow writes on the ROM mount (`/path/to/roms:/media/roms:rw`)
+if you want these copies. The BIOS mount can stay read-only.
+
 Keep all tracks referenced by a CUE or M3U in the same folder or its
 subfolders, with matching capitalization. Broken or unsafe references are
 skipped. Put your own firmware in a separate BIOS directory. For example,

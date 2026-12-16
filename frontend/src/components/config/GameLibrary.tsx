@@ -108,7 +108,13 @@ export function GameLibrary() {
 								type="checkbox"
 								className="toggle toggle-primary"
 								checked={cfg.onlineCovers}
-								onChange={(e) => setDraft({ ...cfg, onlineCovers: e.target.checked })}
+								onChange={(e) =>
+									setDraft({
+										...cfg,
+										onlineCovers: e.target.checked,
+										saveCovers: e.target.checked && cfg.saveCovers,
+									})
+								}
 							/>
 							<span>
 								Look up missing box art on Libretro
@@ -116,6 +122,26 @@ export function GameLibrary() {
 									When a game is highlighted, send its system and filename without the extension to
 									GitHub for a cover. Local images take priority.
 								</span>
+							</span>
+						</label>
+						<label className="flex items-center gap-3 text-sm">
+							<input
+								type="checkbox"
+								className="toggle toggle-primary"
+								disabled={!cfg.onlineCovers}
+								checked={cfg.saveCovers ?? false}
+								onChange={(e) => setDraft({ ...cfg, saveCovers: e.target.checked })}
+							/>
+							<span>
+								Save covers in each system’s Tater Tube folder
+								<span className="block text-xs opacity-70">
+									{cfg.onlineCovers
+										? "Save and scan copies cached covers too. Read-only libraries use the server cache."
+										: "Turn on Libretro lookup to save downloaded covers with your ROMs."}
+								</span>
+								<code className="mt-1 block break-all text-xs">
+									SNES/Tater Tube/covers/Game.png
+								</code>
 							</span>
 						</label>
 					</section>

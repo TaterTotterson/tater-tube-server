@@ -7,8 +7,11 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fixtureTransport func(*http.Request) (*http.Response, error)
@@ -35,11 +38,7 @@ func TestGameCovers(t *testing.T) {
 		if r.Header.Get("Authorization") != "" || r.URL.Host != "raw.githubusercontent.com" || !strings.HasSuffix(r.URL.Path, "/Named_Boxarts/My _ Test (USA).png") {
 			t.Fatal(r)
 		}
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
-			t.Fatal(err)
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(&buf)}, nil
+		return coverResponse(testPNG(t)), nil
 	})}
 	for range 2 {
 		f, meta, err := idx.Cover(context.Background(), dir, id)
@@ -51,9 +50,174 @@ func TestGameCovers(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("cover cache miss")
 	}
+	assertMissing(t, filepath.Join(root, "NES", "Tater Tube"))
 	fixture(t, root, "NES/My & Test (USA).png", "local artwork")
 	idx, err = Scan(Settings{Root: root, OnlineCovers: true})
 	if err != nil || len(idx.covers) != 0 || idx.Catalog.Games[0].Art == "" {
 		t.Fatal("did not prefer local cover")
+	}
+}
+
+func testPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func coverResponse(data []byte) *http.Response {
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}
+}
+
+func assertMissing(t *testing.T, name string) {
+	t.Helper()
+	if _, err := os.Lstat(name); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be absent, got %v", name, err)
+	}
+}
+
+func TestCoversPerSystem(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	roms := map[string]string{
+		"NES/A & B.nes":               "NES/Tater Tube/covers/A & B.png",
+		"Nintendo/SNES/A & B.sfc":     "Nintendo/SNES/Tater Tube/covers/A & B.png",
+		"Nintendo/SNES/RPG/A & B.sfc": "Nintendo/SNES/Tater Tube/covers/RPG/A & B.png",
+		"Custom/USA/A & B.zip":        "Custom/Tater Tube/covers/USA/A & B.png",
+	}
+	for rom := range roms {
+		fixture(t, root, rom, "rom")
+	}
+	cfg := Settings{Root: root, OnlineCovers: true, SaveCovers: true, Mappings: map[string]string{"Custom": "nes"}}
+	idx, err := Scan(cfg)
+	if err != nil || len(idx.covers) != 2 || len(idx.Catalog.Games) != len(roms) {
+		t.Fatal("expected two shared online lookups", err)
+	}
+	data := testPNG(t)
+	original := thumbnailClient
+	defer func() { thumbnailClient = original }()
+	thumbnailClient = &http.Client{Transport: fixtureTransport(func(r *http.Request) (*http.Response, error) {
+		return coverResponse(data), nil
+	})}
+	for id := range idx.covers {
+		f, _, err := idx.Cover(t.Context(), dir, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	for _, dest := range roms {
+		got, err := os.ReadFile(filepath.Join(root, dest))
+		if err != nil || !bytes.Equal(data, got) {
+			t.Fatalf("wrong cover at %s: %v", dest, err)
+		}
+	}
+	assertMissing(t, filepath.Join(root, "Tater Tube"))
+	assertMissing(t, filepath.Join(root, "NES", "images"))
+	// A user's preferred artwork should still take priority after a download.
+	fixture(t, root, "NES/images/A & B.png", "user art")
+	cfg.OnlineCovers, cfg.SaveCovers = false, false
+	idx, err = Scan(cfg)
+	if err != nil || len(idx.Catalog.Games) != len(roms) || len(idx.covers) != 0 {
+		t.Fatal("offline scan", err)
+	}
+	for _, g := range idx.Catalog.Games {
+		id, _, _ := strings.Cut(g.Art, "-")
+		f, _, err := idx.Open(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(f)
+		f.Close()
+		want := data
+		if idx.files[g.Files[0].ID].rel == "NES/A & B.nes" {
+			want = []byte("user art")
+		}
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatal(g, err)
+		}
+	}
+}
+
+func TestSaveCachedCovers(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	for _, name := range []string{"NES", "SNES", "GB", "GBA", "GBC", "N64"} {
+		fixture(t, root, name+"/Game.zip", "game")
+	}
+	cfg := Settings{Root: root, OnlineCovers: true}
+	idx, err := Scan(cfg)
+	if err != nil || len(idx.covers) != 6 {
+		t.Fatalf("expected six lookups: %v", err)
+	}
+	data := testPNG(t)
+	for id, src := range idx.covers {
+		content := string(data)
+		if strings.Contains(src.endpoint, "Nintendo_64/") {
+			content = "invalid"
+		}
+		fixture(t, dir, "covers/"+id+".png", content)
+	}
+	fixture(t, root, "SNES/Tater Tube", "unwritable folder")
+	fixture(t, root, "GB/images/other.png", "keep")
+	if err := os.Symlink("images", filepath.Join(root, "GB", "Tater Tube")); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, root, "GBA/covers/Game.jpg", "my art")
+	// An existing empty file isn't indexed, but is still owned by the user.
+	fixture(t, root, "GBC/Tater Tube/covers/Game.png", "")
+	cfg.SaveCovers = true
+	var l Library
+	if !l.Start(dir, &cfg) {
+		t.Fatal("did not start")
+	}
+	for range 500 {
+		if !l.Dashboard().Running {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if d := l.Dashboard(); d.Running || d.Failure != "" || !d.Settings.SaveCovers {
+		t.Fatal(d)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "NES/Tater Tube/covers/Game.png"))
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatal("cache import", err)
+	}
+	for _, name := range []string{"GB/images/covers", "GBA/Tater Tube", "N64/Tater Tube"} {
+		assertMissing(t, filepath.Join(root, name))
+	}
+	if st, err := os.Stat(filepath.Join(root, "GBC/Tater Tube/covers/Game.png")); err != nil || st.Size() != 0 {
+		t.Fatal("overwrote an existing file", err)
+	}
+	idx, _ = l.Snapshot()
+	for _, g := range idx.Catalog.Games {
+		if g.System != "snes" {
+			continue
+		}
+		id, _, _ := strings.Cut(g.Art, "-")
+		f, meta, err := idx.Cover(t.Context(), dir, id)
+		if err != nil || meta.Size != int64(len(data)) {
+			t.Fatal("cache fallback", err)
+		}
+		f.Close()
+		// Restore write access after the scan. A cache hit should now
+		// fill the missing folder and still stream the complete PNG.
+		if err := os.Remove(filepath.Join(root, "SNES/Tater Tube")); err != nil {
+			t.Fatal(err)
+		}
+		f, _, err = idx.Cover(t.Context(), dir, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err = io.ReadAll(f)
+		f.Close()
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatal("player stream changed", err)
+		}
+	}
+	got, err = os.ReadFile(filepath.Join(root, "SNES/Tater Tube/covers/Game.png"))
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatal("cache retry", err)
 	}
 }

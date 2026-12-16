@@ -1,4 +1,4 @@
-// Package gamelibrary indexes read-only ROM trees for paired players.
+// Package gamelibrary indexes ROM trees for paired players.
 package gamelibrary
 
 import (
@@ -24,6 +24,7 @@ import (
 
 type Settings struct {
 	OnlineCovers bool              `json:"onlineCovers"`
+	SaveCovers   bool              `json:"saveCovers"`
 	Root         string            `json:"root"`
 	BIOS         string            `json:"bios"`
 	Mappings     map[string]string `json:"mappings"`
@@ -60,7 +61,7 @@ type entry struct {
 	file      File
 }
 type Index struct {
-	covers   map[string]string
+	covers   map[string]coverSource
 	Revision string
 	Settings Settings
 	Folders  []Folder
@@ -163,7 +164,7 @@ func short(s string, n int) string {
 	r := []rune(strings.TrimSpace(s))
 	return string(r[:min(len(r), n)])
 }
-func (idx *Index) describe(game *Game, rel string, m metadata, images map[string]fs.FileInfo) {
+func (idx *Index) describe(game *Game, systemDir, rel string, m metadata, images map[string]fs.FileInfo) {
 	base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
 	game.Title = short(m.Name, 220)
 	if game.Title == "" {
@@ -185,6 +186,8 @@ func (idx *Index) describe(game *Game, rel string, m metadata, images map[string
 			choices = append(choices, path.Join(dir, pattern+suffix))
 		}
 	}
+	// User-supplied artwork always wins, even if it arrived after a download.
+	choices = append(choices, coverPath(systemDir, rel))
 	for _, image := range choices {
 		if fi := images[image]; fi != nil && fi.Size() <= 8<<20 {
 			f := idx.add(idx.Settings.Root, image, path.Base(image), fi)
@@ -255,7 +258,7 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 	if err := checkpoint(); err != nil {
 		return nil, err
 	}
-	idx := &Index{Settings: cfg, covers: map[string]string{}, files: map[string]entry{}, games: map[string]bool{}, Folders: []Folder{}, Catalog: Catalog{Games: []Game{}, BIOS: map[string][]File{}}}
+	idx := &Index{Settings: cfg, covers: map[string]coverSource{}, files: map[string]entry{}, games: map[string]bool{}, Folders: []Folder{}, Catalog: Catalog{Games: []Game{}, BIOS: map[string][]File{}}}
 	if cfg.Root == "" {
 		return idx, nil
 	}
@@ -431,8 +434,7 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			folder = ""
 		}
 		game := Game{ID: hash(cfg.Root + "\x00" + id + "\x00" + rel), System: id, Folder: folder}
-		idx.describe(&game, rel, meta[rel], images)
-		idx.onlineCover(&game, strings.TrimSuffix(path.Base(rel), path.Ext(rel)))
+		idx.describe(&game, key, rel, meta[rel], images)
 		for _, file := range group {
 			if file != rel {
 				tracks[file] = true
@@ -443,8 +445,13 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 		idx.Catalog.Games = append(idx.Catalog.Games, game)
 	}
 	idx.Catalog.Games = slices.DeleteFunc(idx.Catalog.Games, func(g Game) bool { return tracks[idx.files[g.Files[0].ID].rel] })
-	for _, g := range idx.Catalog.Games {
+	for i := range idx.Catalog.Games {
+		g := &idx.Catalog.Games[i]
 		idx.games[g.ID] = true
+		if cfg.OnlineCovers && g.Art == "" {
+			rel := idx.files[g.Files[0].ID].rel
+			idx.onlineCover(g, parents[path.Dir(rel)], rel)
+		}
 	}
 	if cfg.BIOS != "" {
 		if !filepath.IsAbs(cfg.BIOS) || filepath.Clean(cfg.BIOS) == "/" || filepath.Clean(cfg.BIOS) == filepath.Clean(cfg.Root) {
