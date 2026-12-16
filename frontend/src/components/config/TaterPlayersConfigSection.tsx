@@ -1,3 +1,5 @@
+import { useSearchParams } from "react-router-dom";
+import { WorkspaceDialog } from "../ui/WorkspaceDialog";
 import {
 	Check,
 	KeyRound,
@@ -7,7 +9,6 @@ import {
 	Plus,
 	RefreshCw,
 	ShieldOff,
-	Tv,
 	Unlink,
 	Wifi,
 	WifiOff,
@@ -37,6 +38,12 @@ function formatDate(value?: string) {
 
 export function TaterPlayersConfigSection({ config, onRefresh }: TaterPlayersConfigSectionProps) {
 	const { showToast } = useToast();
+	const [params, setParams] = useSearchParams();
+	const pair = params.has("pair");
+	const [game, setGame] = useState(params.get("pair") === "games");
+	const [pairError, setPairError] = useState("");
+	const closePair = () => setParams({}, { replace: true });
+	const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 	const { confirmAction } = useConfirm();
 	const [players, setPlayers] = useState<TaterPlayersConfig>(
 		config.players ?? { players: [], pairing_codes: [] },
@@ -93,6 +100,8 @@ export function TaterPlayersConfigSection({ config, onRefresh }: TaterPlayersCon
 					setPairingCode(null);
 					const expiresAt = new Date(pairingCode.expires_at).getTime();
 					if (!Number.isFinite(expiresAt) || expiresAt > Date.now()) {
+						setNewPlayerName("");
+						if (pair) setParams({}, { replace: true });
 						showToast({
 							type: "success",
 							title: "Player Connected",
@@ -113,7 +122,7 @@ export function TaterPlayersConfigSection({ config, onRefresh }: TaterPlayersCon
 			cancelled = true;
 			if (timeout) clearTimeout(timeout);
 		};
-	}, [onRefresh, pairingCode, showToast]);
+	}, [onRefresh, pairingCode, showToast, pair, setParams]);
 
 	const refresh = async () => {
 		setIsLoading(true);
@@ -134,11 +143,13 @@ export function TaterPlayersConfigSection({ config, onRefresh }: TaterPlayersCon
 
 	const createCode = async () => {
 		setIsCreating(true);
+		setPairError("");
 		try {
 			const code = await apiClient.createTaterPairingCode(newPlayerName.trim());
 			setPairingCode(code);
 			await refresh();
 		} catch (error) {
+			setPairError(error instanceof Error ? error.message : "Unable to create pairing code.");
 			showToast({
 				type: "error",
 				title: "Code Failed",
@@ -242,94 +253,124 @@ export function TaterPlayersConfigSection({ config, onRefresh }: TaterPlayersCon
 	const compatibleDisplays = displays.filter((display) => display.online && display.compatible);
 
 	return (
-		<div className="min-w-0 space-y-8">
-			<div className="rounded-2xl border-2 border-base-300/80 bg-base-200/60 p-6">
-				<div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-					<div className="min-w-0">
-						<div className="mb-3 flex items-center gap-2">
-							<Tv className="h-4 w-4 text-base-content/60" />
-							<h4 className="font-bold text-base-content/40 text-xs uppercase tracking-widest">
-								Player Pairing
-							</h4>
-						</div>
-						<p className="max-w-2xl text-base-content/60 text-sm leading-relaxed">
-							Create a short-lived PIN here, then enter this server URL and the PIN on the Tater
-							Tube player.
-						</p>
-					</div>
-					<div className="flex gap-2">
-						<input
-							type="text"
-							className="input input-bordered input-sm w-48"
-							value={newPlayerName}
-							onChange={(event) => setNewPlayerName(event.target.value)}
-							placeholder="Living Room"
-							maxLength={48}
-						/>
-						<button
-							type="button"
-							className="btn btn-outline btn-sm"
-							onClick={refresh}
-							disabled={isLoading}
-						>
-							{isLoading ? (
-								<span className="loading loading-spinner loading-xs" />
-							) : (
-								<RefreshCw className="h-4 w-4" />
-							)}
-							Refresh
-						</button>
-						<button
-							type="button"
-							className="btn btn-primary btn-sm"
-							onClick={createCode}
-							disabled={isCreating}
-						>
-							{isCreating ? (
-								<span className="loading loading-spinner loading-xs" />
-							) : (
-								<Plus className="h-4 w-4" />
-							)}
-							Add Player
-						</button>
-					</div>
+		<div className="space-y-4">
+			<div className="flex items-center justify-between gap-2 flex-wrap">
+				<strong>
+					{activePlayers.length} paired {activePlayers.length === 1 ? "player" : "players"}
+				</strong>
+				<div className="tube-actions">
+					<button type="button" className="btn" onClick={refresh} disabled={isLoading}>
+						<RefreshCw size={16} className={isLoading ? "animate-spin" : ""} />
+						Refresh
+					</button>
+					<button
+						type="button"
+						className="btn btn-primary"
+						onClick={() => setParams({ pair: "1" })}
+					>
+						{pairingCode ? <KeyRound size={16} /> : <Plus size={16} />}
+						{pairingCode ? "Show pairing code" : "Pair player"}
+					</button>
 				</div>
-
-				{pairingCode && (
-					<div className="mt-6 rounded-xl border border-primary/30 bg-primary/10 p-5">
-						<div className="mb-2 flex items-center gap-2 text-primary text-xs uppercase tracking-widest">
-							<KeyRound className="h-4 w-4" />
-							Pairing PIN
-						</div>
-						<div className="font-black font-mono text-5xl text-primary tracking-[0.18em]">
-							{pairingCode.code}
-						</div>
-						<div className="mt-2 font-bold text-base-content/70 text-sm">
-							{pairingCode.name || "Tater Tube Player"}
-						</div>
-						<p className="mt-3 text-base-content/60 text-xs">
-							Expires {formatDate(pairingCode.expires_at)}.
-						</p>
-						<div className="mt-3 flex items-center gap-2 text-primary text-xs">
-							<span className="loading loading-spinner loading-xs" />
-							Waiting for the player to connect…
-						</div>
-					</div>
-				)}
 			</div>
-
-			<div className="rounded-2xl border-2 border-base-300/80 bg-base-200/60 p-6">
+			{pair && (
+				<WorkspaceDialog title="Pair a player" onDismiss={closePair}>
+					<div className="tube-tabs">
+						<button type="button" aria-pressed={!game} onClick={() => setGame(false)}>
+							The Tube
+						</button>
+						<button type="button" aria-pressed={game} onClick={() => setGame(true)}>
+							Game Center
+						</button>
+					</div>
+					<p className="tube-muted">
+						On the player, open Settings → Features →{" "}
+						{game ? "Game Center → Game library" : "The Tube"}. Choose Tater Tube Server, enter the
+						address and PIN, then select Pair now.
+					</p>
+					<div className="workspace-panel">
+						<div className="tube-kicker">Server address</div>
+						{loopback ? (
+							<p>
+								Use the server’s network address with port{" "}
+								{window.location.port || (window.location.protocol === "https:" ? "443" : "80")}.
+								Localhost works only on this computer.
+							</p>
+						) : (
+							<strong className="break-all">{window.location.origin}</strong>
+						)}
+					</div>
+					{pairingCode ? (
+						<div className="space-y-3">
+							<div className="tube-kicker">
+								Pairing PIN · {pairingCode.name || "Tater Tube player"}
+							</div>
+							<div className="tube-pin">
+								<span className="sr-only">{pairingCode.code}</span>
+								{Array.from(pairingCode.code).map((digit, i) => (
+									<span aria-hidden="true" key={`${pairingCode.id}-${i}`}>
+										{digit}
+									</span>
+								))}
+							</div>
+							<output className="flex items-center gap-2">
+								<span className="loading loading-spinner loading-xs" />
+								Waiting for the player to connect…
+							</output>
+							<p className="tube-muted">
+								Expires {formatDate(pairingCode.expires_at)}. Keep the PIN private.
+							</p>
+							<button type="button" className="btn" onClick={closePair}>
+								Hide code
+							</button>
+						</div>
+					) : (
+						<form
+							className="space-y-4"
+							onSubmit={(e) => {
+								e.preventDefault();
+								void createCode();
+							}}
+						>
+							<label className="block">
+								Player name (optional)
+								<input
+									className="input mt-2 w-full"
+									value={newPlayerName}
+									onChange={(e) => setNewPlayerName(e.target.value)}
+									maxLength={48}
+									placeholder="Living room"
+								/>
+							</label>
+							{pairError && (
+								<p role="alert" className="text-error">
+									{pairError}
+								</p>
+							)}
+							<div className="tube-actions justify-end">
+								<button type="button" className="btn" onClick={closePair}>
+									Cancel
+								</button>
+								<button type="submit" disabled={isCreating} className="btn btn-primary">
+									<KeyRound size={16} />
+									{isCreating ? "Creating…" : "Create code"}
+								</button>
+							</div>
+						</form>
+					)}
+				</WorkspaceDialog>
+			)}
+			<div className="workspace-panel">
 				<div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 					<div>
 						<div className="flex items-center gap-2">
 							<MonitorSmartphone className="h-4 w-4 text-primary" />
 							<h4 className="font-bold text-base-content/40 text-xs uppercase tracking-widest">
-								Players & Companion Displays
+								Players &amp; companion displays
 							</h4>
 						</div>
 						<p className="mt-2 max-w-2xl text-base-content/60 text-sm">
-							Choose the LAN display that should show artwork, title, and progress for each player.
-							Screens are discovered directly, without Tater or Home Assistant.
+							Link a nearby display to show artwork, title and playback progress.
 						</p>
 					</div>
 					<div className="badge badge-lg gap-2 border-primary/25 bg-primary/10 text-primary">
@@ -485,6 +526,13 @@ export function TaterPlayersConfigSection({ config, onRefresh }: TaterPlayersCon
 					})}
 				</div>
 			</div>
+			<section className="workspace-panel">
+				<h2 className="font-semibold text-base">What players share</h2>
+				<p className="tube-muted mt-1">
+					Paired players can browse shared media and games. Game saves and favorites are shared
+					across the household. Controller backups belong to each player.
+				</p>
+			</section>
 		</div>
 	);
 }

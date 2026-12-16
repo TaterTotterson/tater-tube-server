@@ -16,7 +16,7 @@
   </a>
 </p>
 
-Tater Tube brings your movies, shows, and music to your own players. Set up
+Tater Tube brings your movies, shows, music and games to your own players. Set up
 local libraries, turn them into shared live-style **Tube TV** channels, and
 manage playback from a browser. Optional Discovery connects to your own
 Newznab and NNTP services.
@@ -91,24 +91,87 @@ VideoToolbox support are bundled. [Download the macOS app](https://github.com/Ta
 The macOS app stores its data in `~/Library/Application Support/Tater Tube Server`.
 Docker and Unraid store it in the folder you map to `/config`.
 
+### Find your way around
+
+**Overview** shows current playback and library totals. Choose **Details**
+for stream diagnostics, provider status and system information. Open
+**Queue** for playback history or **Background work** for jobs and NZB
+processing. **Cleanup** keeps flagged files separate for review.
+
+**Setup guide** in the top bar links directly to each setup step. The sun
+or moon switches the dashboard theme on this browser. Open the account
+menu for the version and sign-out controls.
+
 ### Add media and pair a player
 
 1. Open the dashboard at `http://SERVER-IP:8080` or the port you chose.
-2. Open **Configuration → Hardware Transcoding**, run **Auto Detect**, and
+2. Open **Settings → Video conversion**, run **Auto Detect**, and
    save the working encoder. GPU acceleration is especially useful for
    Tube TV and formats a player needs the Server to convert.
-3. Open **Configuration → Local Media**, add a library and its folder, then
-   choose **Save Local Media** and **Scan Libraries**. In Docker, use the
+3. Open **Media libraries**, turn on **Share media with players**, add a
+   library and its folder, then choose **Save & scan**. In Docker, use the
    container path such as `/media/movies`. On macOS, choose the actual folder.
-4. Under **Configuration → Tater Tube Players**, create a pairing code.
+4. Under **Players → Pair player**, create a pairing code.
    Enter the Server URL and code in your player.
 
-For optional Discovery, set up **Configuration → NNTP Providers** and
-**Configuration → Newznab Stream**. Local libraries work on their own.
+For optional Discovery, set up **Settings → Usenet providers** and
+**Settings → Stream catalog**. Local libraries work on their own.
 
 The dashboard starts with login disabled. You can enable it under
-**Configuration → Authentication** before exposing the dashboard outside
+**Settings → Dashboard access** before exposing the dashboard outside
 your trusted network.
+
+## Game Library
+
+Use **Game library** to share your own ROMs with paired
+Tater Tube Retro and Linux/Steam players. Games run on the player. The server
+only indexes and delivers files. Game Library runs in Server mode.
+
+1. Give the server read access to your collection. Docker users can add
+   `/path/to/roms:/media/roms:ro` and optionally `/path/to/bios:/media/bios:ro`
+   to the volumes in the example above.
+2. Browse to the ROM folder and choose **Save and scan**. A folder can be
+   named for a system, such as `SNES`, or nested, such as `Nintendo/N64`.
+3. Check **Needs review only** for folders the server couldn't identify.
+   Choose the correct system or **Ignore** in the dropdown. You can assign
+   multiple folders to one system. Save and scan again. Manual choices
+   survive rescans of the same root. Automatic scans run every ten minutes.
+4. On the player, choose **Tater Tube Server** under **Settings → Features →
+   Game Center → Game library**. If prompted, use **Players → Pair player →
+   Create code** on the server. The Tube, Tape Deck and Game Center share
+   one pairing. The player filters out missing emulator cores and incompatible
+   ports.
+
+### Covers, metadata and discs
+
+The scanner reads titles, descriptions, genres, release years and image
+paths from EmulationStation `gamelist.xml`. It also recognizes images with
+the ROM's base name beside the game or in `images`, `covers`, `boxart` or
+`media/box2dfront`. PNG, JPEG and WebP work. Without a game list it uses
+the filename. The optional [Libretro box art lookup](https://docs.libretro.com/guides/roms-playlists-thumbnails/)
+requests a matching cover from GitHub when a player highlights a game without
+local art. This sends the system and filename stem. It is off by default.
+
+Keep all tracks referenced by a CUE or M3U in the same folder or its
+subfolders, with matching capitalization. Broken or unsafe references are
+skipped. Put your own firmware in a separate BIOS directory. For example,
+`/media/bios/PSX/scph5501.bin` is sent for PlayStation. Files directly in
+the BIOS directory are shared. Use system subfolders to avoid unnecessary
+downloads. Keep original BIOS filenames.
+
+### Saves and privacy
+
+All paired players on this server share one household's game saves,
+favorites, recents and playtime. The player checks saves before launch and
+syncs after exit. Save states are separate for each exact core build.
+Controller backups belong to the paired player. Keep the dashboard on your
+trusted network and enable dashboard authentication. Revoke players you no
+longer use. Only share game and BIOS folders you intend these players to read.
+
+Back up `.tater-tube/games` under the server metadata root along with your
+configuration. The game ID includes the root, system and relative path.
+Renaming or moving a ROM creates a new entry. The previous saves are retained.
+Clearing the ROM folder setting disables sharing without deleting the files.
 
 ## Hardware Transcoding
 
@@ -126,7 +189,7 @@ NVIDIA Driver plugin on Unraid. Add `--runtime=nvidia` if your host uses the
 NVIDIA runtime explicitly. Apple VideoToolbox is available in the native macOS app.
 
 After changing device access, recreate the container. Run **Auto Detect** in
-**Configuration → Hardware Transcoding** on the Server or
+**Settings → Video conversion** on the Server or
 **Settings → Processing** on the Processor, then save the result.
 
 If hardware is unavailable, check `nvidia-smi` inside the NVIDIA container or
@@ -187,7 +250,7 @@ native Processor configuration defaults to port `8090`.
    libraries you offload. Keep the libraries configured on the Server for
    playback. It can read the markers and portable seek previews from the
    shared files.
-4. To link them, create a token in **Server → Configuration → Processing Nodes**.
+4. To link them, create a token in **Server → Settings → Processing nodes**.
    Paste the token and the Server dashboard URL into **Processor → Settings →
    Server link**. The Server dashboard shows node and job status. The Processor
    can use the linked Server’s playback activity for job pauses.
@@ -198,7 +261,7 @@ finishes.
 
 ## Local Media
 
-Use **Configuration → Local Media** to manage the folders that paired players
+Use **Media libraries** to manage the folders that paired players
 can browse.
 
 | Library type | Example container path | How it appears in the player |
@@ -208,21 +271,21 @@ can browse.
 | Music | `/media/music` | Artists, albums, and tracks |
 | Folders | `/media/home-videos` | Original folder structure |
 
-Use **Real-Time Monitoring** to pick up folder changes and **Scheduled Safety
+Open **Automatic scans & folder monitoring**. Use **Real-Time Monitoring** to pick up folder changes and **Scheduled Safety
 Scan** to catch changes a network share may miss. Artwork and NFO metadata can
 be written beside the media on writable mounts. For optional TMDB matching,
-enter your API key in Local Media.
+open **Media libraries → Artwork & metadata** and enter your API key.
 
 ## Tube TV
 
-Create shared live-style channels from your library under **Configuration →
-Tube TV**. Enable automatic channels or make custom channels from selected
-media. Each channel can have a schedule, commercial and bumper groups, and a
-logo. See the current lineup in **TV Guide**.
+Create shared live-style channels from your library under **Tube TV →
+Schedule**. Enable automatic channels or open **Custom channels** to choose the
+media yourself. Each channel can have a schedule, commercial and bumper groups, and a
+logo. See the current lineup in **TV guide**.
 
 ## Upscaling
 
-Use **Configuration → Upscaling** to choose **Standard (Spline36)**, **Auto
+Use **Settings → Upscaling** to choose **Standard (Spline36)**, **Auto
 AI**, **AI Upscaling**, or **Off**. Upscaling applies when playback needs a
 higher resolution. Compatible SDR video gets one AI 2× pass, with Spline36
 finishing the resize when more scaling is needed. If an AI model can’t run,
@@ -247,7 +310,7 @@ MoltenVK for Apple Silicon.
 
 ## HDR Enhancement
 
-**Configuration → HDR Enhancement** offers Conservative, Balanced, and Vivid
+**Settings → HDR enhancement** offers Conservative, Balanced, and Vivid
 strengths. It gives SDR video an HDR10 presentation during transcoding on a
 compatible player and can run alongside upscaling. Native HDR, direct play,
 and Tube TV keep their existing playback behavior. Use **Auto Detect** to
@@ -255,7 +318,7 @@ check support before enabling it.
 
 ## Background processing
 
-Choose **Configuration** on the Server or **Jobs** on the Processor. Each
+Choose **Settings → Background jobs** on the Server or **Jobs** on the Processor. Each
 task can run on a writable local library or mounted share.
 
 ### Library Optimization

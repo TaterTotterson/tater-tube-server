@@ -649,6 +649,7 @@ export type ConfigSection =
 	| "arrs"
 	| "stremio"
 	| "newznab"
+	| "game_library"
 	| "local_media"
 	| "tube_tv"
 	| "tater_bumpers"
@@ -1405,6 +1406,12 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 		icon: "Link",
 		canEdit: true,
 	},
+	game_library: {
+		title: "Game Library",
+		description: "Match ROM folders to systems for Game Center.",
+		icon: "Gamepad2",
+		canEdit: true,
+	},
 	local_media: {
 		title: "Local Media",
 		description: "Expose server-local folders as The Tube categories.",
@@ -1442,3 +1449,22 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 		canEdit: true,
 	},
 };
+
+export interface GameSettings {
+	onlineCovers: boolean;
+	root: string;
+	bios: string;
+	automatic: boolean;
+	mappings: Record<string, string> | null;
+}
+export interface GameDashboard {
+	settings: GameSettings;
+	running: boolean;
+	failure: string;
+	scanned: string;
+	games: number;
+	biosCount: number;
+	skipped: number;
+	folders: { path: string; match: string; count: number }[] | null;
+	systems: { id: string; label: string }[];
+}

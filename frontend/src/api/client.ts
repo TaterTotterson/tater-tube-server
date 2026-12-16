@@ -1,3 +1,4 @@
+import type { GameDashboard, GameSettings } from "../types/config";
 import type {
 	CleanupAction,
 	CleanupFinding,
@@ -1041,6 +1042,12 @@ class APIClient {
 		});
 	}
 
+	async gameLibrary(settings?: GameSettings) {
+		return this.request<GameDashboard>(
+			"/game-library",
+			settings ? { method: "POST", body: JSON.stringify(settings) } : {},
+		);
+	}
 	async getLocalMediaLibrary(params?: {
 		type?: string;
 		category_id?: string;

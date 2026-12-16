@@ -19,18 +19,14 @@ export function ConfigMiniTabs<T extends string>({
 	onChange,
 }: ConfigMiniTabsProps<T>) {
 	return (
-		<div className="custom-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+		<div className="tube-tabs">
 			{tabs.map((tab) => {
 				const isActive = tab.id === activeTab;
 				return (
 					<button
 						key={tab.id}
 						type="button"
-						className={`btn btn-sm shrink-0 gap-2 rounded-lg border ${
-							isActive
-								? "btn-primary shadow-primary/20 shadow-md"
-								: "border-base-300 bg-base-100/70 text-base-content/70 hover:border-primary/50 hover:bg-base-200"
-						}`}
+						aria-pressed={isActive}
 						onClick={() => onChange(tab.id)}
 					>
 						{tab.icon}

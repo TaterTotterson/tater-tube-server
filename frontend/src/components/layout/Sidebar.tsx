@@ -4,85 +4,161 @@ import {
 	ChevronsRight,
 	ClipboardList,
 	FolderOpen,
-	Home,
+	Gamepad2,
+	HardDrive,
+	LayoutDashboard,
+	type LucideIcon,
+	MonitorSmartphone,
 	ScrollText,
 	Settings,
-	ShieldAlert,
+	Trash2,
 	Tv,
 } from "lucide-react";
-import { NavLink } from "react-router-dom";
-import { useAuth } from "../../hooks/useAuth";
-import { UserMenu } from "../auth/UserMenu";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useGameLibrary, useLibraryCleanup, useLibraryTotals } from "../../hooks/useWorkspace";
+import { workspaceBytes } from "../ui/WorkspacePanel";
 
-const cleanup = {
-	name: "Library Cleanup",
-	href: "/library-cleanup",
-	icon: ShieldAlert,
-	adminOnly: true,
+type Item = { name: string; href: string; icon: LucideIcon; admin?: boolean };
+const home = { name: "Overview", href: "/", icon: LayoutDashboard };
+const cleanup = { name: "Cleanup", href: "/library-cleanup", icon: Trash2, admin: true };
+const libraries = { name: "Media libraries", icon: FolderOpen, admin: true };
+const settings = { name: "Settings", icon: Settings, admin: true };
+const server: Record<string, Item[]> = {
+	Home: [
+		home,
+		{ name: "Players", href: "/config/players", icon: MonitorSmartphone, admin: true },
+		{ name: "Tube TV", href: "/tv-guide", icon: Tv },
+	],
+	Library: [
+		{ ...libraries, href: "/config/local_media" },
+		{ name: "Game library", href: "/config/game_library", icon: Gamepad2, admin: true },
+		cleanup,
+	],
+	Server: [
+		{ name: "Queue", href: "/queue", icon: Activity },
+		{ name: "Logs", href: "/logs", icon: ScrollText },
+		{ ...settings, href: "/config" },
+	],
 };
-const serverNavigation = [
-	{ name: "Dashboard", href: "/", icon: Home },
-	{ name: "TV Guide", href: "/tv-guide", icon: Tv },
-	{ name: "Activity", href: "/queue", icon: Activity },
-	cleanup,
-	{ name: "Logs", href: "/logs", icon: ScrollText },
-	{ name: "Configuration", href: "/config", icon: Settings, adminOnly: true },
-];
-const processorNavigation = [
-	{ name: "Overview", href: "/", icon: Home },
-	{ name: "Jobs", href: "/jobs", icon: ClipboardList },
-	{ name: "Libraries", href: "/libraries", icon: FolderOpen, adminOnly: true },
-	cleanup,
-	{ name: "Settings", href: "/settings", icon: Settings, adminOnly: true },
-];
+const worker: Record<string, Item[]> = {
+	Home: [home, { name: "Jobs", href: "/jobs", icon: ClipboardList }],
+	Library: [{ ...libraries, href: "/libraries", name: "Libraries" }, cleanup],
+	Processor: [{ ...settings, href: "/settings" }],
+};
 
-export function Sidebar({
-	collapsed,
-	processor,
-	onToggleCollapsed,
-	onNavigate,
-}: {
-	collapsed: boolean;
-	processor: boolean;
-	onToggleCollapsed: () => void;
-	onNavigate: () => void;
-}) {
-	const { user, loginRequired } = useAuth();
-	const visible = (processor ? processorNavigation : serverNavigation).filter(
-		(item) => !("adminOnly" in item && item.adminOnly) || !loginRequired || user?.is_admin,
-	);
+function Count({ count = 0 }: { count?: number }) {
+	return count > 0 ? (
+		<span className="tube-count ml-auto" title={`${count} need review`}>
+			{count}
+		</span>
+	) : null;
+}
+function GameReview() {
+	const { data } = useGameLibrary();
 	return (
-		<aside
-			className={`workspace-rail flex min-h-full flex-col ${collapsed ? "workspace-rail-collapsed" : ""}`}
-		>
-			<nav className="space-y-1" aria-label="Main navigation">
-				{visible.map(({ name, href, icon: Icon }) => (
-					<NavLink
-						key={href}
-						to={href}
-						end={href === "/"}
-						onClick={onNavigate}
-						title={collapsed ? name : undefined}
-						className="workspace-nav-link"
-					>
-						<Icon className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />
-						<span className="workspace-nav-label">{name}</span>
-					</NavLink>
-				))}
-			</nav>
-			<div className="mt-auto pt-5">
-				<UserMenu compact={collapsed} />
-				<button
-					type="button"
-					className="workspace-nav-link w-full hidden xl:flex"
-					onClick={onToggleCollapsed}
-					aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
-					title={collapsed ? "Expand navigation" : "Collapse navigation"}
-				>
-					{collapsed ? <ChevronsRight size={18} /> : <ChevronsLeft size={18} />}
-					<span className="workspace-nav-label">Collapse</span>
-				</button>
+		<Count
+			count={data?.folders?.filter((f) => !f.match && !data.settings.mappings?.[f.path]).length}
+		/>
+	);
+}
+function CleanupReview() {
+	const { data } = useLibraryCleanup("review", "", 0, 1);
+	return <Count count={data?.review} />;
+}
+function Storage() {
+	const stats = useLibraryTotals().data?.stats;
+	if (!stats) return null;
+	return (
+		<div className="tube-storage">
+			<div className="flex items-center gap-2">
+				<HardDrive size={16} /> Indexed media
 			</div>
-		</aside>
+			<strong>{workspaceBytes(stats.size_bytes)}</strong>
+			<small>{stats.files.toLocaleString()} files</small>
+		</div>
+	);
+}
+export function Sidebar({
+	processor,
+	manage,
+	collapsed,
+	onToggleCollapsed,
+}: {
+	processor: boolean;
+	manage: boolean;
+	collapsed: boolean;
+	onToggleCollapsed: () => void;
+}) {
+	const { pathname } = useLocation();
+	const navigate = useNavigate();
+	const groups = Object.entries(processor ? worker : server)
+		.map(([title, items]) => ({ title, items: items.filter((item) => manage || !item.admin) }))
+		.filter((g) => g.items.length);
+	const exact = groups.some((g) => g.items.some((i) => i.href === pathname));
+	const active = exact
+		? pathname
+		: ["/config/tube_tv", "/config/tater_bumpers"].includes(pathname)
+			? "/tv-guide"
+			: pathname.startsWith("/config/")
+				? "/config"
+				: pathname;
+	return (
+		<>
+			<aside className="workspace-rail">
+				<nav aria-label="Main navigation">
+					{groups.map(({ title, items }) => (
+						<div key={title} className="tube-nav-group">
+							<h2>{title}</h2>
+							{items.map(({ name, href, icon: Icon }) => (
+								<Link
+									key={href}
+									to={href}
+									aria-current={active === href ? "page" : undefined}
+									className="workspace-nav-link"
+									aria-label={name}
+									title={collapsed ? name : undefined}
+								>
+									<Icon size={17} />
+									<span>{name}</span>
+									{href === "/config/game_library" && <GameReview />}
+									{href === "/library-cleanup" && <CleanupReview />}
+								</Link>
+							))}
+						</div>
+					))}
+				</nav>
+				<div className="mt-auto pt-5">
+					{manage && !processor && <Storage />}
+					<button
+						className="workspace-nav-link w-full"
+						type="button"
+						onClick={onToggleCollapsed}
+						aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+					>
+						{collapsed ? <ChevronsRight size={17} /> : <ChevronsLeft size={17} />}
+						<span>Collapse</span>
+					</button>
+				</div>
+			</aside>
+			<div className="tube-mobile">
+				<select
+					className="select w-full"
+					aria-label="Go to page"
+					value={active}
+					onChange={(ev) => navigate(ev.target.value)}
+				>
+					{groups.map(({ title, items }) => (
+						<optgroup key={title} label={title}>
+							{items.map((i) => (
+								<option key={i.href} value={i.href}>
+									{i.name}
+								</option>
+							))}
+						</optgroup>
+					))}
+					{manage && <option value="/setup">Setup guide</option>}
+				</select>
+			</div>
+		</>
 	);
 }

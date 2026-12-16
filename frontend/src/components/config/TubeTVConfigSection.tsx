@@ -2,7 +2,6 @@ import {
 	ArrowLeft,
 	Check,
 	ChevronDown,
-	Clapperboard,
 	Film,
 	Flag,
 	Folder,
@@ -33,7 +32,7 @@ import type {
 	TubeTVLocalLibraryRow,
 	TubeTVLogoResult,
 } from "../../types/config";
-import { ConfigMiniTabs } from "./ConfigMiniTabs";
+import { TubeTabs, useTubeTab } from "./TubeTabs";
 
 interface TubeTVConfigSectionProps {
 	config: ConfigResponse;
@@ -41,8 +40,6 @@ interface TubeTVConfigSectionProps {
 	isReadOnly?: boolean;
 	isUpdating?: boolean;
 }
-
-type TubeTVTab = "general" | "commercials" | "bumpers" | "channels";
 
 const DEFAULT_TUBE_TV: TubeTVConfig = {
 	enabled: true,
@@ -245,8 +242,7 @@ export function TubeTVConfigSection({
 	const [logoResults, setLogoResults] = useState<Record<number, TubeTVLogoResult[]>>({});
 	const [logoLoading, setLogoLoading] = useState<Record<number, boolean>>({});
 	const [hasChanges, setHasChanges] = useState(false);
-	const [activeTab, setActiveTab] = useState<TubeTVTab>("general");
-
+	const activeTab = useTubeTab();
 	const localCategories = (config.local_media?.categories ?? []).filter(
 		(category) => category.enabled !== false && category.library_type !== "music",
 	);
@@ -663,44 +659,18 @@ export function TubeTVConfigSection({
 		return `${row.title} ${row.detail || ""} ${row.mediaType || ""}`.toLowerCase().includes(query);
 	});
 
-	const miniTabs = [
-		{ id: "general" as const, label: "General", icon: <Clapperboard className="h-4 w-4" /> },
-		{
-			id: "commercials" as const,
-			label: "Commercials",
-			icon: <Upload className="h-4 w-4" />,
-			count: library?.categories.length ?? 0,
-		},
-		{
-			id: "bumpers" as const,
-			label: "Bumpers",
-			icon: <Flag className="h-4 w-4" />,
-			count: bumperLibrary?.groups.length ?? 0,
-		},
-		{
-			id: "channels" as const,
-			label: "Custom Channels",
-			icon: <Folder className="h-4 w-4" />,
-			count: formData.custom_channels.length,
-		},
-	];
-
 	return (
-		<div className="min-w-0 space-y-8">
-			<div className="rounded-2xl border-2 border-base-300/80 bg-base-200/60 p-6">
-				<div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-					<div className="min-w-0">
-						<div className="mb-3 flex items-center gap-2">
-							<Clapperboard className="h-4 w-4 text-base-content/60" />
-							<h4 className="font-bold text-base-content/40 text-xs uppercase tracking-widest">
-								Tube TV
-							</h4>
-						</div>
-						<p className="max-w-2xl text-base-content/60 text-sm leading-relaxed">
-							Build Tube TV on the server so every paired Tater Tube player receives the same
-							channels, commercials, and custom lineups.
-						</p>
-					</div>
+		<div className="min-w-0 space-y-4">
+			<TubeTabs
+				counts={{
+					commercials: library?.categories.length ?? 0,
+					bumpers: bumperLibrary?.groups.length ?? 0,
+					channels: formData.custom_channels.length,
+				}}
+			/>
+			{hasChanges && (
+				<div className="tube-actions sticky top-20 z-20 justify-between workspace-panel">
+					<span>You have unsaved channel changes.</span>
 					<button
 						type="button"
 						className="btn btn-primary"
@@ -715,9 +685,7 @@ export function TubeTVConfigSection({
 						Save
 					</button>
 				</div>
-				<ConfigMiniTabs tabs={miniTabs} activeTab={activeTab} onChange={setActiveTab} />
-			</div>
-
+			)}
 			{activeTab === "general" && (
 				<div className="rounded-2xl border-2 border-base-300/80 bg-base-200/60 p-6">
 					<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
@@ -1135,9 +1103,9 @@ export function TubeTVConfigSection({
 								slots.
 							</p>
 						</div>
-						<button type="button" className="btn btn-outline btn-sm" onClick={addChannel}>
+						<button type="button" className="btn btn-primary" onClick={addChannel}>
 							<Plus className="h-4 w-4" />
-							Add Channel
+							Add channel
 						</button>
 					</div>
 

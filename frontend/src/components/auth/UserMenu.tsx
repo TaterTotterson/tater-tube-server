@@ -33,8 +33,8 @@ export function UserMenu({ compact = false }: UserMenuProps) {
 			) : (
 				<LogOut className="h-4 w-4" aria-hidden="true" />
 			)}
-			<span className={compact ? "sr-only" : "hidden sm:inline"}>
-				{isLoading ? "LOGGING OUT" : "LOGOUT"}
+			<span className={compact ? "sr-only" : "inline"}>
+				{isLoading ? "Signing out…" : "Sign out"}
 			</span>
 		</button>
 	);

@@ -1,3 +1,4 @@
+import { SetupGuide } from "./pages/SetupGuide";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
@@ -33,9 +34,7 @@ function WorkspaceRoutes() {
 	}
 	if (!workspace.data) {
 		return (
-			<div className="grid min-h-screen place-content-center" role="status">
-				Connecting to Tater Tube…
-			</div>
+			<output className="grid min-h-screen place-content-center">Connecting to Tater Tube…</output>
 		);
 	}
 	const processor = workspace.data.role === "processor";
@@ -49,6 +48,14 @@ function WorkspaceRoutes() {
 					</ProtectedRoute>
 				}
 			>
+				<Route
+					path="setup"
+					element={
+						<ProtectedRoute requireAdmin>
+							<SetupGuide processor={processor} />
+						</ProtectedRoute>
+					}
+				/>
 				<Route index element={processor ? <ProcessorOverview /> : <Dashboard />} />
 				<Route
 					path="library-cleanup"

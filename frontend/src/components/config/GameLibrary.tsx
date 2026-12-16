@@ -1,0 +1,266 @@
+import { Link, useSearchParams } from "react-router-dom";
+import { useGameLibrary } from "../../hooks/useWorkspace";
+import { useConfirm } from "../../contexts/ModalContext";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { FolderOpen, RefreshCw, Plus, Folder, ArrowRight } from "lucide-react";
+import { useEffect, useState } from "react";
+import { apiClient } from "../../api/client";
+import type { GameSettings, GameDashboard } from "../../types/config";
+import { FolderPickerModal } from "./FolderPickerModal";
+
+export function GameLibrary() {
+	const client = useQueryClient();
+	const [draft, setDraft] = useState<GameSettings>();
+	const [picker, setPicker] = useState<"root" | "bios">();
+	const [params] = useSearchParams();
+	const [review, setReview] = useState(() => params.has("review"));
+	const { confirmAction } = useConfirm();
+	const query = useGameLibrary();
+	const save = useMutation({
+		mutationFn: (settings: GameSettings) => apiClient.gameLibrary(settings),
+		onSuccess: (next: GameDashboard) => {
+			client.setQueryData(["game-library"], next);
+		},
+	});
+	const data = query.data;
+	useEffect(() => {
+		if (save.isSuccess && !data?.running && !data?.failure) {
+			setDraft(undefined);
+			setReview(false);
+			save.reset();
+		}
+	}, [save.isSuccess, data?.running, data?.failure, save.reset]);
+	if (!data) return <output>{query.error?.message || "Loading game library…"}</output>;
+	const cfg = draft ?? data.settings;
+	const busy = save.isPending || data.running;
+	const rootChanged = cfg.root !== data.settings.root;
+	const rows = rootChanged ? [] : (data.folders ?? []);
+	const mappings = cfg.mappings || {};
+	const unresolved = rows.filter((f) => !f.match && !mappings[f.path]).length;
+	const shown = rows.filter((f) => !review || (!f.match && !data.settings.mappings?.[f.path]));
+	const failure = save.error?.message || query.error?.message || data.failure;
+	return (
+		<div className="space-y-4">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<span className="tube-muted">
+					On the player, open Settings → Features → Game Center → Game library and choose Tater Tube
+					Server.
+				</span>
+				<Link className="btn" to="/config/players?pair=games">
+					<Plus size={16} />
+					Pair player
+				</Link>
+			</div>
+			<fieldset className="space-y-4" disabled={busy}>
+				<details
+					className="workspace-panel tube-disclosure"
+					open={!data.settings.root || rootChanged || undefined}
+				>
+					<summary>
+						Library folders &amp; options{" "}
+						<span className="tube-muted ml-2 break-all">{cfg.root || "Choose a ROM folder"}</span>
+					</summary>
+					<div className="space-y-4">
+						<p className="tube-muted">
+							Files stay in place. In Docker, use the folder path inside the container.
+						</p>
+						{(["root", "bios"] as const).map((key) => (
+							<div key={key}>
+								<label className="label font-semibold" htmlFor={"game-" + key}>
+									{key === "root" ? "ROM folder" : "BIOS folder (optional)"}
+								</label>
+								<div className="flex gap-2">
+									<input
+										className="input input-bordered min-w-0 flex-1"
+										id={"game-" + key}
+										placeholder={key === "root" ? "/media/roms" : "/media/bios"}
+										value={cfg[key]}
+										onChange={(e) => setDraft({ ...cfg, [key]: e.target.value })}
+									/>
+									<button className="btn btn-outline" type="button" onClick={() => setPicker(key)}>
+										<FolderOpen size={16} /> Browse
+									</button>
+								</div>
+							</div>
+						))}
+						<label className="flex items-center gap-3 text-sm">
+							<input
+								type="checkbox"
+								className="toggle toggle-primary"
+								checked={cfg.automatic}
+								onChange={(e) => setDraft({ ...cfg, automatic: e.target.checked })}
+							/>
+							Check for changes every 10 minutes
+						</label>
+						<label className="flex items-center gap-3 text-sm">
+							<input
+								type="checkbox"
+								className="toggle toggle-primary"
+								checked={cfg.onlineCovers}
+								onChange={(e) => setDraft({ ...cfg, onlineCovers: e.target.checked })}
+							/>
+							<span>
+								Look up missing box art on Libretro
+								<span className="block text-xs opacity-70">
+									When a game is highlighted, send its system and filename without the extension to
+									GitHub for a cover. Local images take priority.
+								</span>
+							</span>
+						</label>
+					</div>
+				</details>
+				{rootChanged && (
+					<p className="text-sm">
+						{cfg.root
+							? "Scan the new folder to review its system matches. Existing folder overrides will reset."
+							: "Saving an empty ROM folder disables sharing. Saves remain on the server."}
+					</p>
+				)}
+
+				{!rootChanged && data.settings.root && (
+					<>
+						<div className="grid grid-cols-3 gap-3">
+							{[
+								[data.games, "Games"],
+								[data.biosCount, "BIOS files"],
+								[unresolved, "Need review"],
+							].map(([value, label]) => (
+								<div className="workspace-panel" key={label}>
+									<strong className="block text-xl">{value.toLocaleString()}</strong>
+									<small className="tube-muted">{label}</small>
+								</div>
+							))}
+						</div>
+						<section className="workspace-panel">
+							<div className="flex items-center justify-between gap-2 flex-wrap">
+								<h2 className="font-semibold text-base">Match folders to systems</h2>
+								<label className="tube-actions text-sm">
+									<input
+										type="checkbox"
+										className="checkbox checkbox-sm"
+										checked={review}
+										onChange={(e) => setReview(e.target.checked)}
+									/>
+									Needs review only
+								</label>
+							</div>
+							<p className="tube-muted mt-2">
+								Several folders can use the same system. Choose Ignore to leave a folder out.
+							</p>
+							{data.skipped > 0 && (
+								<p className="tube-muted">
+									{data.skipped} files skipped due to missing tracks, unmatched folders or
+									unsupported formats.
+								</p>
+							)}
+							<div className="mt-3 max-h-[55vh] overflow-auto">
+								{!shown.length && (
+									<p className="py-4">
+										{review ? "All folders have been reviewed." : "No ROM folders found."}
+									</p>
+								)}
+								{shown.map((f) => (
+									<div key={f.path} className="tube-item tube-mapping">
+										<span className="tube-symbol">
+											<Folder />
+										</span>
+										<span className="flex-1">
+											<strong>{f.path === "." ? "ROM root" : f.path}</strong>
+											<small>
+												{f.count.toLocaleString()} files{" "}
+												{!f.match && !mappings[f.path] && (
+													<span className="text-primary"> · Needs review</span>
+												)}
+											</small>
+										</span>
+										<ArrowRight size={15} />
+										<select
+											className="select select-bordered w-60 max-w-full"
+											aria-label={"System for " + f.path}
+											value={mappings[f.path] || ""}
+											onChange={(e) => {
+												const next = { ...mappings };
+												if (e.target.value) next[f.path] = e.target.value;
+												else delete next[f.path];
+												setDraft({ ...cfg, mappings: next });
+											}}
+										>
+											<option value="">
+												{f.match
+													? "Auto · " +
+														(data.systems.find((s) => s.id === f.match)?.label ?? "Ignore")
+													: "Choose a system"}
+											</option>
+											<option value="ignore">Ignore</option>
+											{data.systems.map((s) => (
+												<option key={s.id} value={s.id}>
+													{s.label}
+												</option>
+											))}
+										</select>
+									</div>
+								))}
+							</div>
+						</section>
+					</>
+				)}
+				<div className="tube-actions workspace-panel">
+					<button
+						type="button"
+						className="btn btn-primary"
+						disabled={!cfg.root && !data.settings.root}
+						onClick={async () => {
+							if (
+								rootChanged &&
+								data.settings.root &&
+								!(await confirmAction(
+									cfg.root ? "Change ROM folder?" : "Disable game sharing?",
+									cfg.root
+										? "Your folder assignments will reset when you change the ROM folder. Your files will stay in place."
+										: "Paired players will no longer see this library. Saved games will stay on the server.",
+									{
+										type: "warning",
+										confirmText: cfg.root ? "Change and scan" : "Disable sharing",
+									},
+								))
+							)
+								return;
+							const next = { ...cfg, mappings: rootChanged ? {} : mappings };
+							setDraft(next);
+							save.mutate(next);
+						}}
+					>
+						<RefreshCw size={16} className={busy ? "animate-spin" : ""} />
+						{busy ? "Scanning…" : cfg.root ? "Save and scan" : "Disable library"}
+					</button>
+					{draft && (
+						<button type="button" className="btn btn-ghost" onClick={() => setDraft(undefined)}>
+							Reset form
+						</button>
+					)}
+					<output className="text-sm text-base-content/70">
+						{data.scanned && !data.scanned.startsWith("0001")
+							? "Last scan " + new Date(data.scanned).toLocaleString()
+							: ""}
+					</output>
+				</div>
+				{failure && (
+					<p className="alert alert-error" role="alert">
+						{failure}
+					</p>
+				)}
+			</fieldset>
+			{picker && (
+				<FolderPickerModal
+					open
+					initialPath={cfg[picker]}
+					onClose={() => setPicker(undefined)}
+					onSelect={(value) => {
+						setDraft({ ...cfg, [picker]: value });
+						setPicker(undefined);
+					}}
+				/>
+			)}
+		</div>
+	);
+}

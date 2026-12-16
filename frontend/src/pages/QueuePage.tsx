@@ -1,5 +1,9 @@
+import { useSearchParams } from "react-router-dom";
+import { useAuth } from "../hooks/useAuth";
+import { BackgroundQueue } from "../components/processing/BackgroundQueue";
+import { ConfigMiniTabs } from "../components/config/ConfigMiniTabs";
+import { WorkspaceHeading } from "../components/ui/WorkspacePanel";
 import {
-	Activity,
 	Clock3,
 	Cpu,
 	Film,
@@ -253,6 +257,35 @@ function hardwareDetail(stream: ActiveStream) {
 }
 
 export function QueuePage() {
+	const { user, loginRequired } = useAuth();
+	const [params, setParams] = useSearchParams();
+	const manage = !loginRequired || !!user?.is_admin;
+	const active = manage && params.get("tab") === "work" ? "work" : "playback";
+	return (
+		<div className="space-y-5">
+			<WorkspaceHeading
+				title="Queue"
+				description={
+					manage
+						? "Check playback, library jobs and NZB processing."
+						: "Live playback and recent player activity."
+				}
+			/>
+			{manage && (
+				<ConfigMiniTabs
+					activeTab={active}
+					tabs={[
+						{ id: "playback", label: "Playback activity" },
+						{ id: "work", label: "Background work" },
+					]}
+					onChange={(id) => setParams({ tab: id })}
+				/>
+			)}
+			{active === "work" ? <BackgroundQueue /> : <PlaybackActivity />}
+		</div>
+	);
+}
+function PlaybackActivity() {
 	const [search, setSearch] = useState("");
 	const [source, setSource] = useState<SourceFilter>("all");
 	const [page, setPage] = useState(1);
@@ -318,7 +351,6 @@ export function QueuePage() {
 	if (error) {
 		return (
 			<div className="space-y-5">
-				<h1 className="font-bold text-3xl">Activity</h1>
 				<ErrorAlert error={error as Error} onRetry={() => refetch()} />
 			</div>
 		);
@@ -326,22 +358,9 @@ export function QueuePage() {
 
 	return (
 		<div className="space-y-6 pb-8">
-			<header className="flex min-w-0 items-center justify-between gap-4 border-base-300 border-b pb-5">
-				<div className="flex min-w-0 items-center gap-4">
-					<div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-primary/40 bg-primary/10">
-						<Activity className="h-6 w-6 text-primary" />
-					</div>
-					<div className="min-w-0">
-						<div className="font-mono text-primary text-xs uppercase tracking-widest">Tape Log</div>
-						<h1 className="truncate font-bold text-2xl sm:text-3xl">Playback Activity</h1>
-					</div>
-				</div>
-				<div className="flex shrink-0 items-center gap-3">
-					<img
-						src="/tater-tube-server-mascot.png"
-						alt=""
-						className="hidden h-16 w-16 object-contain sm:block"
-					/>
+			<header className="flex items-center justify-between gap-4">
+				<h2 className="font-semibold text-base">Player history</h2>
+				<div>
 					<button
 						type="button"
 						className="btn btn-square btn-outline btn-sm"

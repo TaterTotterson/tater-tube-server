@@ -1,4 +1,4 @@
-import { Cpu, Info, RefreshCw, Save } from "lucide-react";
+import { Cpu, RefreshCw, Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiClient } from "../../api/client";
 import type {
@@ -93,25 +93,17 @@ export function TranscodingConfigSection({
 	};
 
 	return (
-		<div className="space-y-10">
-			<div>
-				<h3 className="font-bold text-base-content text-lg">Hardware Transcoding</h3>
-				<p className="text-base-content/50 text-sm">
-					Detect FFmpeg and hardware acceleration for Tater Tube players that request
-					transcoding.
-				</p>
-			</div>
-
-			<div className="space-y-8">
+		<div className="space-y-4">
+			<div className="space-y-4">
 				<div className="space-y-4 rounded-2xl border-2 border-base-300/80 bg-base-200/60 p-6">
 					<div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 						<div className="min-w-0">
 							<div className="mb-2 flex items-center gap-2">
 								<Cpu className="h-4 w-4 text-base-content/60" />
-								<h4 className="font-bold text-base-content text-sm">Hardware Detection</h4>
+								<h4 className="font-bold text-base-content text-sm">Hardware detection</h4>
 							</div>
 							<p className="break-words text-[11px] text-base-content/50 leading-relaxed">
-								Detects FFmpeg encoders and devices available to this server or container.
+								Find the video encoders this server can use.
 							</p>
 						</div>
 						<button
@@ -197,21 +189,19 @@ export function TranscodingConfigSection({
 
 				<div className="fade-in slide-in-from-top-2 grid animate-in gap-6 rounded-2xl border-2 border-base-300/80 bg-base-200/60 p-6 md:grid-cols-2">
 					<label className="form-control">
-						<span className="label-text font-bold text-base-content text-sm">
-							Fallback Profile
-						</span>
-							<select
-								className="select select-bordered mt-2 w-full"
-								value={transcodingData.profile || "crt_480p"}
-								disabled={isReadOnly}
-								onChange={(e) => handleTranscodingChange("profile", e.target.value)}
-							>
-								<option value="xbox_480p">Original Xbox 480p</option>
-								<option value="crt_480p">CRT 480p</option>
-								<option value="hdmi_720p">HDMI 720p</option>
-								<option value="hdmi_1080p">HDMI 1080p</option>
-								<option value="hdmi_4k">HDMI 4K</option>
-							</select>
+						<span className="label-text font-bold text-base-content text-sm">Fallback profile</span>
+						<select
+							className="select select-bordered mt-2 w-full"
+							value={transcodingData.profile || "crt_480p"}
+							disabled={isReadOnly}
+							onChange={(e) => handleTranscodingChange("profile", e.target.value)}
+						>
+							<option value="xbox_480p">Original Xbox 480p</option>
+							<option value="crt_480p">CRT 480p</option>
+							<option value="hdmi_720p">HDMI 720p</option>
+							<option value="hdmi_1080p">HDMI 1080p</option>
+							<option value="hdmi_4k">HDMI 4K</option>
+						</select>
 						<span className="mt-2 text-[11px] text-base-content/50">
 							Used only when a player or manual stream URL does not request a profile.
 						</span>
@@ -219,7 +209,7 @@ export function TranscodingConfigSection({
 
 					<label className="form-control">
 						<span className="label-text font-bold text-base-content text-sm">
-							Hardware Acceleration
+							Hardware acceleration
 						</span>
 						<select
 							className="select select-bordered mt-2 w-full"
@@ -241,49 +231,44 @@ export function TranscodingConfigSection({
 					</label>
 				</div>
 
-				<div className="fade-in slide-in-from-top-2 grid animate-in gap-6 rounded-2xl border-2 border-base-300/80 bg-base-200/60 p-6 md:grid-cols-2">
-					<label className="form-control">
-						<span className="label-text font-bold text-base-content text-sm">FFmpeg Path</span>
-						<input
-							type="text"
-							className="input input-bordered mt-2 w-full"
-							value={transcodingData.ffmpeg_path || "ffmpeg"}
-							disabled={isReadOnly}
-							placeholder="ffmpeg"
-							onChange={(e) => handleTranscodingChange("ffmpeg_path", e.target.value)}
-						/>
-					</label>
+				<details className="tube-disclosure workspace-panel">
+					<summary>Advanced options · FFmpeg path and hardware device</summary>
+					<div className="fade-in slide-in-from-top-2 grid animate-in gap-6 rounded-2xl border-2 border-base-300/80 bg-base-200/60 p-6 md:grid-cols-2">
+						<label className="form-control">
+							<span className="label-text font-bold text-base-content text-sm">FFmpeg Path</span>
+							<input
+								type="text"
+								className="input input-bordered mt-2 w-full"
+								value={transcodingData.ffmpeg_path || "ffmpeg"}
+								disabled={isReadOnly}
+								placeholder="ffmpeg"
+								onChange={(e) => handleTranscodingChange("ffmpeg_path", e.target.value)}
+							/>
+						</label>
 
-					<label className="form-control">
-						<span className="label-text font-bold text-base-content text-sm">Hardware Device</span>
-						<input
-							type="text"
-							className="input input-bordered mt-2 w-full"
-							value={transcodingData.hardware_device || ""}
-							disabled={isReadOnly}
-							placeholder="/dev/dri/renderD128"
-							onChange={(e) => handleTranscodingChange("hardware_device", e.target.value)}
-						/>
-						<span className="mt-2 text-[11px] text-base-content/50">
-							Optional. Intel QSV and VAAPI use this render node when one is selected.
-						</span>
-					</label>
-				</div>
-
-				<div className="fade-in slide-in-from-top-2 alert animate-in items-start rounded-2xl border border-info/20 bg-info/5 p-4 shadow-sm">
-					<Info className="mt-0.5 h-5 w-5 shrink-0 text-info" />
-					<div className="min-w-0 flex-1">
-						<div className="font-bold text-info text-xs uppercase tracking-wider">
-							Request Model
-						</div>
-						<div className="mt-1 break-words text-[11px] leading-relaxed opacity-80">
-							The server does not globally enable or disable transcoding. Tater Tube players
-							request direct play or FFmpeg transcoding per playback request.
-						</div>
+						<label className="form-control">
+							<span className="label-text font-bold text-base-content text-sm">
+								Hardware Device
+							</span>
+							<input
+								type="text"
+								className="input input-bordered mt-2 w-full"
+								value={transcodingData.hardware_device || ""}
+								disabled={isReadOnly}
+								placeholder="/dev/dri/renderD128"
+								onChange={(e) => handleTranscodingChange("hardware_device", e.target.value)}
+							/>
+							<span className="mt-2 text-[11px] text-base-content/50">
+								Optional. Intel QSV and VAAPI use this render node when one is selected.
+							</span>
+						</label>
 					</div>
-				</div>
+				</details>
+				<p className="tube-muted">
+					Each player requests direct playback or video conversion as needed. These settings apply
+					when the player requests conversion.
+				</p>
 			</div>
-
 			{!isReadOnly && (
 				<div className="flex justify-end border-base-200 border-t pt-4">
 					<button

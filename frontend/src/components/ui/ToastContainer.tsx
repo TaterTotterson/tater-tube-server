@@ -11,7 +11,7 @@ export function ToastContainer() {
 
 	return createPortal(
 		<div
-			className="pointer-events-none fixed top-4 right-4 z-[9999] w-full max-w-sm space-y-2"
+			className="pointer-events-none fixed top-20 right-4 z-[9999] w-[calc(100%-2rem)] max-w-sm space-y-2"
 			aria-live="polite"
 		>
 			{toasts.map((toast) => (

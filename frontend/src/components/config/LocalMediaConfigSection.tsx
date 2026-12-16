@@ -1,3 +1,5 @@
+import { useSearchParams } from "react-router-dom";
+import { WorkspaceDialog } from "../ui/WorkspaceDialog";
 import {
 	AlertTriangle,
 	CircleCheck,
@@ -12,7 +14,6 @@ import {
 	Image,
 	ImageOff,
 	KeyRound,
-	Library,
 	ListMusic,
 	Lock,
 	LockOpen,
@@ -300,7 +301,29 @@ export function LocalMediaConfigSection({
 	const { showToast } = useToast();
 	const [formData, setFormData] = useState<LocalMediaConfig>(() => normalize(config));
 	const [hasChanges, setHasChanges] = useState(false);
-	const [activeTab, setActiveTab] = useState<LocalMediaLibraryType>(processor ? "movies" : "music");
+	const [params, setParams] = useSearchParams();
+	const requested = libraryType(params.get("type") ?? "movies");
+	const [activeTab, setActiveTab] = useState<LocalMediaLibraryType>(
+		processor && requested === "music" ? "movies" : requested,
+	);
+	const [adding, setAdding] = useState(() => params.has("add") && !isReadOnly);
+	const [browseNew, setBrowseNew] = useState(false);
+	const [newType, setNewType] = useState(activeTab);
+	const [newName, setNewName] = useState("");
+	const [newPath, setNewPath] = useState("");
+	function closeLibrary() {
+		setAdding(false);
+		setNewName("");
+		setNewPath("");
+		if (params.has("add")) setParams({}, { replace: true });
+	}
+	function chooseTab(type: LocalMediaLibraryType) {
+		setActiveTab(type);
+		setSearch("");
+		setMissingOnly(false);
+		setLibraryOffset(0);
+	}
+
 	const [search, setSearch] = useState("");
 	const [missingOnly, setMissingOnly] = useState(false);
 	const [libraryOffset, setLibraryOffset] = useState(0);
@@ -369,26 +392,29 @@ export function LocalMediaConfigSection({
 	};
 
 	const addCategory = () => {
-		const tab = LIBRARY_TABS.find((row) => row.id === activeTab) ?? LIBRARY_TABS[0];
+		const tab = LIBRARY_TABS.find((row) => row.id === newType) ?? LIBRARY_TABS[0];
 		const matching = formData.categories.filter(
-			(category) => libraryType(category.library_type) === activeTab,
+			(category) => libraryType(category.library_type) === newType,
 		).length;
-		const name = matching === 0 ? tab.defaultName : `${tab.defaultName} ${matching + 1}`;
+		const name =
+			newName.trim() || (matching === 0 ? tab.defaultName : `${tab.defaultName} ${matching + 1}`);
 		const usedIDs = new Set(formData.categories.map((category) => category.id));
-		let id = slug(name) || activeTab;
+		let id = slug(name) || newType;
 		let suffix = 2;
 		while (usedIDs.has(id)) {
-			id = `${slug(name) || activeTab}-${suffix}`;
+			id = `${slug(name) || newType}-${suffix}`;
 			suffix++;
 		}
+		chooseTab(newType);
+		closeLibrary();
 		update({
 			...formData,
 			categories: formData.categories.concat([
 				{
 					id,
 					name,
-					library_type: activeTab,
-					paths: [""],
+					library_type: newType,
+					paths: [newPath.trim()],
 					enabled: true,
 					processing: processor
 						? { optimization: false, markers: true, seek_previews: true }
@@ -571,189 +597,258 @@ export function LocalMediaConfigSection({
 	const tabInfo = LIBRARY_TABS.find((tab) => tab.id === activeTab) ?? LIBRARY_TABS[0];
 
 	return (
-		<div className="min-w-0 space-y-6">
-			<section className="rounded-2xl border-2 border-base-300/80 bg-base-200/60 p-5 sm:p-6">
-				<div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-					<div className="min-w-0">
-						<div className="mb-2 flex items-center gap-2">
-							<Library className="h-5 w-5 text-primary" />
-							<h3 className="font-bold text-xl">Local Media Libraries</h3>
-						</div>
-						<p className="max-w-3xl text-base-content/60 text-sm leading-relaxed">
-							{processor
-								? "Add media folders mounted on this machine. The Processor uses the local index to find files for background jobs."
-								: "Add folders that are visible to this server, scan them into a fast local index, and manage the media Tater Tube exposes to your players."}
-						</p>
-					</div>
-					<div className="flex flex-wrap items-center gap-3">
-						<label className="flex items-center gap-3 rounded-xl border border-base-300 bg-base-100/75 px-4 py-2.5">
-							<span className="font-bold text-sm">Enabled</span>
+		<div className="min-w-0 space-y-4">
+			{adding && !browseNew && (
+				<WorkspaceDialog title="Add library" onDismiss={closeLibrary}>
+					<form
+						className="space-y-4"
+						onSubmit={(ev) => {
+							ev.preventDefault();
+							addCategory();
+						}}
+					>
+						<label className="block">
+							Library type
+							<select
+								className="select mt-1 w-full"
+								value={newType}
+								onChange={(ev) => setNewType(libraryType(ev.target.value))}
+							>
+								{LIBRARY_TABS.filter((t) => !processor || t.id !== "music").map((t) => (
+									<option value={t.id} key={t.id}>
+										{t.label}
+									</option>
+								))}
+							</select>
+						</label>
+						<label className="block">
+							Name (optional)
 							<input
-								type="checkbox"
-								className="toggle toggle-primary toggle-sm"
-								checked={formData.enabled}
-								disabled={isReadOnly}
-								onChange={(event) => update({ ...formData, enabled: event.target.checked })}
+								className="input mt-1 w-full"
+								value={newName}
+								onChange={(ev) => setNewName(ev.target.value)}
+								placeholder={LIBRARY_TABS.find((t) => t.id === newType)?.defaultName}
 							/>
 						</label>
-						<button
-							type="button"
-							className="btn btn-outline"
-							disabled={isReadOnly || hasChanges || scanRunning || startScan.isPending}
-							onClick={() => beginScan(false)}
-						>
-							<RefreshCw className={`h-4 w-4 ${scanRunning ? "animate-spin" : ""}`} />
-							Scan Libraries
-						</button>
-					</div>
-				</div>
-
-				<div className="mt-5 overflow-hidden rounded-xl border border-base-300 bg-base-100/65">
-					<div className="flex flex-col gap-2 border-base-300 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
 						<div>
-							<div className="font-bold text-sm">Automatic Library Updates</div>
-							<p className="mt-0.5 text-base-content/55 text-xs">
-								New media appears quickly, with a scheduled scan as a reliable safety net.
-							</p>
+							<label htmlFor="new-library-path">Folder</label>
+							<div className="tube-actions mt-1">
+								<input
+									className="input min-w-0 flex-1"
+									id="new-library-path"
+									placeholder={`/media/${newType}`}
+									value={newPath}
+									onChange={(ev) => setNewPath(ev.target.value)}
+								/>
+								<button type="button" className="btn" onClick={() => setBrowseNew(true)}>
+									<FolderOpen size={16} /> Browse
+								</button>
+							</div>
 						</div>
-						{monitorStatus && (
-							<span
-								className={`badge badge-sm font-bold ${
-									monitorStatus.state === "watching"
-										? "badge-success"
+						<p className="tube-muted">
+							Use a folder this {processor ? "processor" : "server"} can read. You can add more
+							paths and review changes before saving.
+						</p>
+						<div className="tube-actions justify-end">
+							<button type="button" className="btn" onClick={closeLibrary}>
+								Cancel
+							</button>
+							<button type="submit" className="btn btn-primary">
+								Add library
+							</button>
+						</div>
+					</form>
+				</WorkspaceDialog>
+			)}
+			{browseNew && (
+				<FolderPickerModal
+					open
+					initialPath={newPath}
+					onClose={() => setBrowseNew(false)}
+					onSelect={(path) => {
+						setNewPath(path);
+						setBrowseNew(false);
+					}}
+				/>
+			)}
+			<section className="workspace-panel">
+				<div className="flex flex-wrap items-center justify-between gap-3">
+					<label className="flex items-center gap-3">
+						<span className="text-sm font-medium">
+							{processor ? "Index media" : "Share media with players"}
+						</span>
+						<input
+							type="checkbox"
+							className="toggle toggle-primary toggle-sm"
+							checked={formData.enabled}
+							disabled={isReadOnly}
+							onChange={(event) => update({ ...formData, enabled: event.target.checked })}
+						/>
+					</label>
+					<button
+						type="button"
+						className="btn btn-outline"
+						disabled={isReadOnly || hasChanges || scanRunning || startScan.isPending}
+						onClick={() => beginScan(false)}
+					>
+						<RefreshCw className={`h-4 w-4 ${scanRunning ? "animate-spin" : ""}`} />
+						Scan libraries
+					</button>
+				</div>
+				<details className="tube-disclosure mt-3 border-t border-base-300 pt-3">
+					<summary>Automatic scans &amp; folder monitoring</summary>
+					<div className="overflow-hidden rounded-xl border border-base-300">
+						<div className="flex flex-col gap-2 border-base-300 border-b px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+							<div>
+								<div className="font-bold text-sm">Automatic Library Updates</div>
+								<p className="mt-0.5 text-base-content/55 text-xs">
+									New media appears quickly, with a scheduled scan as a reliable safety net.
+								</p>
+							</div>
+							{monitorStatus && (
+								<span
+									className={`badge badge-sm font-bold ${
+										monitorStatus.state === "watching"
+											? "badge-success"
+											: monitorStatus.state === "periodic_only"
+												? "badge-warning"
+												: "badge-ghost"
+									}`}
+								>
+									{monitorStatus.state === "watching"
+										? "Watching"
 										: monitorStatus.state === "periodic_only"
-											? "badge-warning"
-											: "badge-ghost"
-								}`}
-							>
-								{monitorStatus.state === "watching"
-									? "Watching"
-									: monitorStatus.state === "periodic_only"
-										? "Scheduled fallback"
-										: monitorStatus.state === "unavailable"
-											? "Unavailable"
-											: "Disabled"}
-							</span>
-						)}
-					</div>
-
-					<div className="grid gap-3 p-4 lg:grid-cols-2">
-						<div className="flex min-w-0 gap-3 rounded-xl border border-primary/20 bg-primary/5 p-3.5">
-							<div className="h-fit rounded-lg bg-primary/10 p-2 text-primary">
-								<RadioTower className="h-4 w-4" />
-							</div>
-							<div className="min-w-0 flex-1">
-								<div className="flex flex-wrap items-center justify-between gap-3">
-									<span className="font-bold text-sm">Real-Time Monitoring</span>
-									<input
-										type="checkbox"
-										className="toggle toggle-primary toggle-sm"
-										checked={formData.realtime_monitoring_enabled ?? true}
-										disabled={isReadOnly}
-										onChange={(event) =>
-											update({
-												...formData,
-												realtime_monitoring_enabled: event.target.checked,
-											})
-										}
-									/>
-								</div>
-								<p className="mt-1 text-base-content/55 text-xs leading-relaxed">
-									Detects additions, changes, renames, and removals as they happen, then refreshes
-									only the affected library.
-								</p>
-							</div>
+											? "Scheduled fallback"
+											: monitorStatus.state === "unavailable"
+												? "Unavailable"
+												: "Disabled"}
+								</span>
+							)}
 						</div>
 
-						<div className="flex min-w-0 gap-3 rounded-xl border border-base-300 bg-base-200/45 p-3.5">
-							<div className="h-fit rounded-lg bg-base-300/60 p-2 text-base-content/65">
-								<Clock3 className="h-4 w-4" />
-							</div>
-							<div className="min-w-0 flex-1">
-								<div className="flex flex-wrap items-center justify-between gap-3">
-									<span className="font-bold text-sm">Scheduled Safety Scan</span>
-									<input
-										type="checkbox"
-										className="toggle toggle-primary toggle-sm"
-										checked={formData.auto_scan_enabled ?? true}
-										disabled={isReadOnly}
-										onChange={(event) =>
-											update({ ...formData, auto_scan_enabled: event.target.checked })
-										}
-									/>
+						<div className="grid gap-3 p-4 lg:grid-cols-2">
+							<div className="flex min-w-0 gap-3 rounded-xl border border-primary/20 bg-primary/5 p-3.5">
+								<div className="h-fit rounded-lg bg-primary/10 p-2 text-primary">
+									<RadioTower className="h-4 w-4" />
 								</div>
-								<div className="mt-2 flex items-center gap-2">
-									<span className="shrink-0 text-base-content/55 text-xs">Check every</span>
-									<input
-										type="number"
-										className="input input-bordered input-xs w-20 bg-base-100 font-mono"
-										min={5}
-										max={1440}
-										value={formData.auto_scan_interval_minutes ?? 15}
-										disabled={isReadOnly || formData.auto_scan_enabled === false}
-										onChange={(event) =>
-											update({
-												...formData,
-												auto_scan_interval_minutes: Number.parseInt(event.target.value, 10) || 15,
-											})
-										}
-									/>
-									<span className="text-base-content/50 text-xs">minutes</span>
-								</div>
-								<p className="mt-1.5 text-[11px] text-base-content/45 leading-relaxed">
-									Catches changes missed by network shares or interrupted filesystem watchers.
-								</p>
-							</div>
-						</div>
-					</div>
-
-					{monitorStatus && monitoredPaths.length > 0 && (
-						<div className="border-base-300 border-t px-4 py-3">
-							<div className="mb-2 flex items-center justify-between gap-3">
-								<span className="font-bold text-base-content/65 text-xs">Library watchers</span>
-								{monitorStatus.watched_directories > 0 && (
-									<span className="text-[11px] text-base-content/45">
-										{monitorStatus.watched_directories.toLocaleString()} folders monitored
-									</span>
-								)}
-							</div>
-							<div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
-								{monitoredPaths.map((pathStatus) => (
-									<div
-										key={`${pathStatus.category_id}:${pathStatus.path}`}
-										className="flex min-w-0 items-center gap-2 rounded-lg bg-base-200/60 px-3 py-2"
-										title={pathStatus.message || pathStatus.path}
-									>
-										<span
-											className={`h-2 w-2 shrink-0 rounded-full ${
-												pathStatus.state === "watching"
-													? "bg-success"
-													: pathStatus.state === "periodic_only"
-														? "bg-warning"
-														: "bg-base-content/25"
-											}`}
+								<div className="min-w-0 flex-1">
+									<div className="flex flex-wrap items-center justify-between gap-3">
+										<span className="font-bold text-sm">Real-Time Monitoring</span>
+										<input
+											type="checkbox"
+											className="toggle toggle-primary toggle-sm"
+											checked={formData.realtime_monitoring_enabled ?? true}
+											disabled={isReadOnly}
+											onChange={(event) =>
+												update({
+													...formData,
+													realtime_monitoring_enabled: event.target.checked,
+												})
+											}
 										/>
-										<div className="min-w-0">
-											<div className="truncate font-bold text-xs">{pathStatus.category_name}</div>
-											<div className="truncate font-mono text-[10px] text-base-content/45">
-												{pathStatus.path}
+									</div>
+									<p className="mt-1 text-base-content/55 text-xs leading-relaxed">
+										Detects additions, changes, renames, and removals as they happen, then refreshes
+										only the affected library.
+									</p>
+								</div>
+							</div>
+
+							<div className="flex min-w-0 gap-3 rounded-xl border border-base-300 bg-base-200/45 p-3.5">
+								<div className="h-fit rounded-lg bg-base-300/60 p-2 text-base-content/65">
+									<Clock3 className="h-4 w-4" />
+								</div>
+								<div className="min-w-0 flex-1">
+									<div className="flex flex-wrap items-center justify-between gap-3">
+										<span className="font-bold text-sm">Scheduled Safety Scan</span>
+										<input
+											type="checkbox"
+											className="toggle toggle-primary toggle-sm"
+											checked={formData.auto_scan_enabled ?? true}
+											disabled={isReadOnly}
+											onChange={(event) =>
+												update({ ...formData, auto_scan_enabled: event.target.checked })
+											}
+										/>
+									</div>
+									<div className="mt-2 flex items-center gap-2">
+										<span className="shrink-0 text-base-content/55 text-xs">Check every</span>
+										<input
+											type="number"
+											className="input input-bordered input-xs w-20 bg-base-100 font-mono"
+											min={5}
+											max={1440}
+											value={formData.auto_scan_interval_minutes ?? 15}
+											disabled={isReadOnly || formData.auto_scan_enabled === false}
+											onChange={(event) =>
+												update({
+													...formData,
+													auto_scan_interval_minutes: Number.parseInt(event.target.value, 10) || 15,
+												})
+											}
+										/>
+										<span className="text-base-content/50 text-xs">minutes</span>
+									</div>
+									<p className="mt-1.5 text-[11px] text-base-content/45 leading-relaxed">
+										Catches changes missed by network shares or interrupted filesystem watchers.
+									</p>
+								</div>
+							</div>
+						</div>
+
+						{monitorStatus && monitoredPaths.length > 0 && (
+							<div className="border-base-300 border-t px-4 py-3">
+								<div className="mb-2 flex items-center justify-between gap-3">
+									<span className="font-bold text-base-content/65 text-xs">Library watchers</span>
+									{monitorStatus.watched_directories > 0 && (
+										<span className="text-[11px] text-base-content/45">
+											{monitorStatus.watched_directories.toLocaleString()} folders monitored
+										</span>
+									)}
+								</div>
+								<div className="grid max-h-40 gap-2 overflow-y-auto sm:grid-cols-2">
+									{monitoredPaths.map((pathStatus) => (
+										<div
+											key={`${pathStatus.category_id}:${pathStatus.path}`}
+											className="flex min-w-0 items-center gap-2 rounded-lg bg-base-200/60 px-3 py-2"
+											title={pathStatus.message || pathStatus.path}
+										>
+											<span
+												className={`h-2 w-2 shrink-0 rounded-full ${
+													pathStatus.state === "watching"
+														? "bg-success"
+														: pathStatus.state === "periodic_only"
+															? "bg-warning"
+															: "bg-base-content/25"
+												}`}
+											/>
+											<div className="min-w-0">
+												<div className="truncate font-bold text-xs">{pathStatus.category_name}</div>
+												<div className="truncate font-mono text-[10px] text-base-content/45">
+													{pathStatus.path}
+												</div>
 											</div>
 										</div>
-									</div>
-								))}
+									))}
+								</div>
+								<p className="mt-2 text-[11px] text-base-content/45 leading-relaxed">
+									Network-mounted folders may still rely on the scheduled safety scan when their
+									filesystem does not forward change events.
+								</p>
 							</div>
-							<p className="mt-2 text-[11px] text-base-content/45 leading-relaxed">
-								Network-mounted folders may still rely on the scheduled safety scan when their
-								filesystem does not forward change events.
-							</p>
-						</div>
-					)}
-				</div>
-
+						)}
+					</div>
+				</details>
 				{hasChanges && (
 					<div className="alert alert-info mt-5 py-3 text-sm">
 						<Save className="h-4 w-4" />
-						<span>Save your folder changes before scanning.</span>
+						<span>
+							{formData.enabled
+								? "Save changes to start a scan."
+								: processor
+									? "Indexing is off. Turn it on to process these libraries."
+									: "Sharing is off. Turn it on to show these libraries on players."}
+						</span>
 					</div>
 				)}
 				{scanStatus?.phase === "error" && (
@@ -792,12 +887,7 @@ export function LocalMediaConfigSection({
 						).length,
 					}))}
 					activeTab={activeTab}
-					onChange={(nextTab) => {
-						setActiveTab(nextTab);
-						setSearch("");
-						setMissingOnly(false);
-						setLibraryOffset(0);
-					}}
+					onChange={chooseTab}
 				/>
 
 				<div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -807,189 +897,17 @@ export function LocalMediaConfigSection({
 					</div>
 					<button
 						type="button"
-						className="btn btn-outline btn-sm"
+						className="btn btn-primary"
 						disabled={isReadOnly}
-						onClick={addCategory}
+						onClick={() => {
+							setNewType(activeTab);
+							setAdding(true);
+						}}
 					>
 						<Plus className="h-4 w-4" />
-						Add {tabInfo.label} Library
+						Add library
 					</button>
 				</div>
-
-				<div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
-					{statCards(activeTab, stats).map((stat) => (
-						<div key={stat.label} className="rounded-xl border border-base-300 bg-base-200/55 p-3">
-							<div className="flex items-center gap-2 text-base-content/45 text-xs uppercase tracking-wide">
-								{stat.icon}
-								{stat.label}
-							</div>
-							<div className="mt-2 font-bold text-lg">{stat.value}</div>
-						</div>
-					))}
-				</div>
-
-				{activeTab === "music" && (
-					<div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
-						<div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-							<div className="flex min-w-0 gap-3">
-								<div className="mt-0.5 rounded-lg bg-primary/10 p-2 text-primary">
-									<WandSparkles className="h-4 w-4" />
-								</div>
-								<div>
-									<div className="font-bold text-sm">Music Metadata Enrichment</div>
-									<p className="mt-1 max-w-2xl text-base-content/55 text-xs leading-relaxed">
-										MusicBrainz identifies albums and artists first. TheAudioDB can fill missing
-										genre, style, and cover details, then Tater Tube saves compatible album and
-										artist NFO files beside structured music folders without replacing existing
-										files.
-									</p>
-								</div>
-							</div>
-							<label className="flex shrink-0 items-center gap-3 rounded-lg border border-base-300 bg-base-100/75 px-3 py-2">
-								<span className="font-bold text-xs">Use TheAudioDB</span>
-								<input
-									type="checkbox"
-									className="toggle toggle-primary toggle-sm"
-									checked={formData.audiodb_enabled ?? true}
-									disabled={isReadOnly}
-									onChange={(event) =>
-										update({ ...formData, audiodb_enabled: event.target.checked })
-									}
-								/>
-							</label>
-						</div>
-						{formData.audiodb_enabled !== false && (
-							<label className="mt-4 block max-w-xl">
-								<span className="font-bold text-base-content/65 text-xs">
-									TheAudioDB API Key <span className="font-normal opacity-70">(optional)</span>
-								</span>
-								<input
-									type="password"
-									className="input input-bordered input-sm mt-1.5 w-full bg-base-100"
-									placeholder={
-										formData.audiodb_api_key_set
-											? "Saved - leave blank to keep"
-											: "Optional - public access is used automatically"
-									}
-									value={formData.audiodb_api_key ?? ""}
-									disabled={isReadOnly}
-									onChange={(event) => update({ ...formData, audiodb_api_key: event.target.value })}
-								/>
-								<span className="mt-1.5 block text-[11px] text-base-content/45">
-									No account or key is required for the built-in public lookup.
-								</span>
-							</label>
-						)}
-					</div>
-				)}
-
-				{(activeTab === "movies" || activeTab === "tv") && (
-					<div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
-						<div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-							<div className="flex min-w-0 gap-3">
-								<div className="mt-0.5 rounded-lg bg-primary/10 p-2 text-primary">
-									<WandSparkles className="h-4 w-4" />
-								</div>
-								<div>
-									<div className="font-bold text-sm">Movie, TV & NFO Metadata</div>
-									<p className="mt-1 max-w-2xl text-base-content/55 text-xs leading-relaxed">
-										Existing Emby and Jellyfin posters and NFO files are always used first. When
-										either is missing, TMDB can find a confident title and year match and save
-										compatible sidecar files beside your media.
-									</p>
-								</div>
-							</div>
-							<label className="flex shrink-0 items-center gap-3 rounded-lg border border-base-300 bg-base-100/75 px-3 py-2">
-								<span className="font-bold text-xs">Use TMDB</span>
-								<input
-									type="checkbox"
-									className="toggle toggle-primary toggle-sm"
-									checked={formData.tmdb_enabled ?? true}
-									disabled={isReadOnly}
-									onChange={(event) => update({ ...formData, tmdb_enabled: event.target.checked })}
-								/>
-							</label>
-						</div>
-						{formData.tmdb_enabled !== false && (
-							<div className="mt-4 max-w-3xl rounded-xl border border-base-300 bg-base-100/55 p-3.5">
-								<div className="flex flex-wrap items-center justify-between gap-2">
-									<div className="flex items-center gap-2 font-bold text-base-content/70 text-xs">
-										<KeyRound className="h-4 w-4 text-primary" />
-										TMDB API Key or Read Access Token
-									</div>
-									<a
-										href="https://www.themoviedb.org/settings/api"
-										target="_blank"
-										rel="noreferrer"
-										className="inline-flex items-center gap-1.5 font-bold text-primary text-xs hover:underline"
-									>
-										Get a free TMDB key
-										<ExternalLink className="h-3.5 w-3.5" />
-									</a>
-								</div>
-								<div className="mt-2.5 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-									<input
-										type="password"
-										className="input input-bordered input-sm min-w-0 bg-base-100"
-										placeholder={
-											formData.tmdb_api_key_set
-												? "Key is saved - leave blank to keep it"
-												: "Paste your API key or Read Access Token"
-										}
-										value={formData.tmdb_api_key ?? ""}
-										disabled={isReadOnly}
-										onChange={(event) => {
-											setTmdbTestResult(null);
-											update({ ...formData, tmdb_api_key: event.target.value });
-										}}
-									/>
-									<button
-										type="button"
-										className="btn btn-outline btn-sm min-w-28"
-										disabled={
-											isReadOnly ||
-											testTMDBKey.isPending ||
-											(!formData.tmdb_api_key_set && !(formData.tmdb_api_key?.trim() ?? ""))
-										}
-										onClick={handleTMDBTest}
-									>
-										<RefreshCw
-											className={`h-3.5 w-3.5 ${testTMDBKey.isPending ? "animate-spin" : ""}`}
-										/>
-										{testTMDBKey.isPending ? "Testing…" : "Test Key"}
-									</button>
-								</div>
-								<p className="mt-2 text-[11px] text-base-content/50 leading-relaxed">
-									Use your own TMDB key for better privacy. Your lookups aren’t tied to a shared
-									app-wide key, so nobody else has access to that key’s activity—it stays between
-									your server and TMDB. Existing local artwork and NFO files never require a key.
-								</p>
-								{tmdbTestResult && (
-									<div
-										className={`mt-2 flex items-center gap-2 text-xs ${
-											tmdbTestResult.type === "success" ? "text-success" : "text-error"
-										}`}
-									>
-										{tmdbTestResult.type === "success" ? (
-											<CircleCheck className="h-4 w-4" />
-										) : (
-											<AlertTriangle className="h-4 w-4" />
-										)}
-										<span>{tmdbTestResult.message}</span>
-									</div>
-								)}
-							</div>
-						)}
-						<div className="mt-4 flex max-w-2xl items-center gap-3 border-primary/10 border-t pt-3">
-							<a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">
-								<img src="/tmdb-logo.svg" alt="TMDB" className="h-5 w-auto" />
-							</a>
-							<span className="text-[10px] text-base-content/45">
-								This product uses the TMDB API but is not endorsed or certified by TMDB.
-							</span>
-						</div>
-					</div>
-				)}
 
 				<div className="space-y-3">
 					{categoriesForTab.length === 0 && (
@@ -1148,6 +1066,195 @@ export function LocalMediaConfigSection({
 						</div>
 					))}
 				</div>
+				<details className="tube-disclosure">
+					<summary>Library statistics</summary>
+					<div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
+						{statCards(activeTab, stats).map((stat) => (
+							<div
+								key={stat.label}
+								className="rounded-xl border border-base-300 bg-base-200/55 p-3"
+							>
+								<div className="flex items-center gap-2 text-base-content/45 text-xs uppercase tracking-wide">
+									{stat.icon}
+									{stat.label}
+								</div>
+								<div className="mt-2 font-bold text-lg">{stat.value}</div>
+							</div>
+						))}
+					</div>
+				</details>
+				{activeTab !== "folders" && (
+					<details className="tube-disclosure">
+						<summary>Artwork &amp; metadata</summary>
+						{activeTab === "music" && (
+							<div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+								<div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+									<div className="flex min-w-0 gap-3">
+										<div className="mt-0.5 rounded-lg bg-primary/10 p-2 text-primary">
+											<WandSparkles className="h-4 w-4" />
+										</div>
+										<div>
+											<div className="font-bold text-sm">Music Metadata Enrichment</div>
+											<p className="mt-1 max-w-2xl text-base-content/55 text-xs leading-relaxed">
+												MusicBrainz identifies albums and artists first. TheAudioDB can fill missing
+												genre, style, and cover details, then Tater Tube saves compatible album and
+												artist NFO files beside structured music folders without replacing existing
+												files.
+											</p>
+										</div>
+									</div>
+									<label className="flex shrink-0 items-center gap-3 rounded-lg border border-base-300 bg-base-100/75 px-3 py-2">
+										<span className="font-bold text-xs">Use TheAudioDB</span>
+										<input
+											type="checkbox"
+											className="toggle toggle-primary toggle-sm"
+											checked={formData.audiodb_enabled ?? true}
+											disabled={isReadOnly}
+											onChange={(event) =>
+												update({ ...formData, audiodb_enabled: event.target.checked })
+											}
+										/>
+									</label>
+								</div>
+								{formData.audiodb_enabled !== false && (
+									<label className="mt-4 block max-w-xl">
+										<span className="font-bold text-base-content/65 text-xs">
+											TheAudioDB API Key <span className="font-normal opacity-70">(optional)</span>
+										</span>
+										<input
+											type="password"
+											className="input input-bordered input-sm mt-1.5 w-full bg-base-100"
+											placeholder={
+												formData.audiodb_api_key_set
+													? "Saved - leave blank to keep"
+													: "Optional - public access is used automatically"
+											}
+											value={formData.audiodb_api_key ?? ""}
+											disabled={isReadOnly}
+											onChange={(event) =>
+												update({ ...formData, audiodb_api_key: event.target.value })
+											}
+										/>
+										<span className="mt-1.5 block text-[11px] text-base-content/45">
+											No account or key is required for the built-in public lookup.
+										</span>
+									</label>
+								)}
+							</div>
+						)}
+
+						{(activeTab === "movies" || activeTab === "tv") && (
+							<div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+								<div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+									<div className="flex min-w-0 gap-3">
+										<div className="mt-0.5 rounded-lg bg-primary/10 p-2 text-primary">
+											<WandSparkles className="h-4 w-4" />
+										</div>
+										<div>
+											<div className="font-bold text-sm">Movie, TV & NFO Metadata</div>
+											<p className="mt-1 max-w-2xl text-base-content/55 text-xs leading-relaxed">
+												Existing Emby and Jellyfin posters and NFO files are always used first. When
+												either is missing, TMDB can find a confident title and year match and save
+												compatible sidecar files beside your media.
+											</p>
+										</div>
+									</div>
+									<label className="flex shrink-0 items-center gap-3 rounded-lg border border-base-300 bg-base-100/75 px-3 py-2">
+										<span className="font-bold text-xs">Use TMDB</span>
+										<input
+											type="checkbox"
+											className="toggle toggle-primary toggle-sm"
+											checked={formData.tmdb_enabled ?? true}
+											disabled={isReadOnly}
+											onChange={(event) =>
+												update({ ...formData, tmdb_enabled: event.target.checked })
+											}
+										/>
+									</label>
+								</div>
+								{formData.tmdb_enabled !== false && (
+									<div className="mt-4 max-w-3xl rounded-xl border border-base-300 bg-base-100/55 p-3.5">
+										<div className="flex flex-wrap items-center justify-between gap-2">
+											<div className="flex items-center gap-2 font-bold text-base-content/70 text-xs">
+												<KeyRound className="h-4 w-4 text-primary" />
+												TMDB API Key or Read Access Token
+											</div>
+											<a
+												href="https://www.themoviedb.org/settings/api"
+												target="_blank"
+												rel="noreferrer"
+												className="inline-flex items-center gap-1.5 font-bold text-primary text-xs hover:underline"
+											>
+												Get a free TMDB key
+												<ExternalLink className="h-3.5 w-3.5" />
+											</a>
+										</div>
+										<div className="mt-2.5 grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+											<input
+												type="password"
+												className="input input-bordered input-sm min-w-0 bg-base-100"
+												placeholder={
+													formData.tmdb_api_key_set
+														? "Key is saved - leave blank to keep it"
+														: "Paste your API key or Read Access Token"
+												}
+												value={formData.tmdb_api_key ?? ""}
+												disabled={isReadOnly}
+												onChange={(event) => {
+													setTmdbTestResult(null);
+													update({ ...formData, tmdb_api_key: event.target.value });
+												}}
+											/>
+											<button
+												type="button"
+												className="btn btn-outline btn-sm min-w-28"
+												disabled={
+													isReadOnly ||
+													testTMDBKey.isPending ||
+													(!formData.tmdb_api_key_set && !(formData.tmdb_api_key?.trim() ?? ""))
+												}
+												onClick={handleTMDBTest}
+											>
+												<RefreshCw
+													className={`h-3.5 w-3.5 ${testTMDBKey.isPending ? "animate-spin" : ""}`}
+												/>
+												{testTMDBKey.isPending ? "Testing…" : "Test Key"}
+											</button>
+										</div>
+										<p className="mt-2 text-[11px] text-base-content/50 leading-relaxed">
+											Use your own TMDB key for better privacy. Your lookups aren’t tied to a shared
+											app-wide key, so nobody else has access to that key’s activity—it stays
+											between your server and TMDB. Existing local artwork and NFO files never
+											require a key.
+										</p>
+										{tmdbTestResult && (
+											<div
+												className={`mt-2 flex items-center gap-2 text-xs ${
+													tmdbTestResult.type === "success" ? "text-success" : "text-error"
+												}`}
+											>
+												{tmdbTestResult.type === "success" ? (
+													<CircleCheck className="h-4 w-4" />
+												) : (
+													<AlertTriangle className="h-4 w-4" />
+												)}
+												<span>{tmdbTestResult.message}</span>
+											</div>
+										)}
+									</div>
+								)}
+								<div className="mt-4 flex max-w-2xl items-center gap-3 border-primary/10 border-t pt-3">
+									<a href="https://www.themoviedb.org" target="_blank" rel="noreferrer">
+										<img src="/tmdb-logo.svg" alt="TMDB" className="h-5 w-auto" />
+									</a>
+									<span className="text-[10px] text-base-content/45">
+										This product uses the TMDB API but is not endorsed or certified by TMDB.
+									</span>
+								</div>
+							</div>
+						)}
+					</details>
+				)}
 			</section>
 
 			{SHOW_INLINE_ARTWORK_LIBRARY_EDITOR && (activeTab === "movies" || activeTab === "tv") && (
@@ -1589,10 +1696,12 @@ export function LocalMediaConfigSection({
 			)}
 
 			{!isReadOnly && (
-				<div className="sticky bottom-3 z-20 flex justify-end rounded-2xl border border-base-300 bg-base-100/90 p-3 shadow-xl backdrop-blur">
+				<div
+					className={`${hasChanges ? "sticky bottom-3 z-20" : ""} flex justify-end rounded-xl border border-base-300 bg-base-100 p-3`}
+				>
 					<button
 						type="button"
-						className="btn btn-primary rounded-full px-8"
+						className="btn btn-primary px-6"
 						onClick={handleSave}
 						disabled={!hasChanges || isUpdating || startScan.isPending}
 					>
@@ -1601,20 +1710,22 @@ export function LocalMediaConfigSection({
 						) : (
 							<Save className="h-4 w-4" />
 						)}
-						Save Local Media
+						Save &amp; scan
 					</button>
 				</div>
 			)}
 
-			<FolderPickerModal
-				open={folderPicker !== null}
-				initialPath={folderPicker?.initialPath}
-				onClose={() => setFolderPicker(null)}
-				onSelect={(path) => {
-					if (folderPicker) updatePath(folderPicker.categoryIndex, folderPicker.pathIndex, path);
-					setFolderPicker(null);
-				}}
-			/>
+			{folderPicker && (
+				<FolderPickerModal
+					open
+					initialPath={folderPicker?.initialPath}
+					onClose={() => setFolderPicker(null)}
+					onSelect={(path) => {
+						if (folderPicker) updatePath(folderPicker.categoryIndex, folderPicker.pathIndex, path);
+						setFolderPicker(null);
+					}}
+				/>
+			)}
 		</div>
 	);
 }

@@ -10,7 +10,7 @@
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090909" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#090909" />
     <title>Tater Tube Server</title>
-    <meta name="description" content="A Tater-themed Usenet streaming bridge for Stremio." />
+    <meta name="description" content="Manage Tater Tube players, media libraries, games and playback." />
     <!-- Theme detection script - must run before React -->
     <script>
       (function() {
@@ -20,15 +20,15 @@
         // Check system preference
         const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
 
-        // Apply theme: saved preference > system preference > default (retro)
-        const theme = savedTheme || 'tater';
+        // Apply theme: saved preference > system preference
+        const theme = savedTheme || (prefersDark ? 'tater' : 'tater-light');
         document.documentElement.setAttribute('data-theme', theme);
 
         // Listen for system theme changes
         window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
           if (!localStorage.getItem('theme')) {
             // Only auto-switch if user hasn't set a manual preference
-            document.documentElement.setAttribute('data-theme', 'tater');
+            document.documentElement.setAttribute('data-theme', e.matches ? 'tater' : 'tater-light');
           }
         });
       })();

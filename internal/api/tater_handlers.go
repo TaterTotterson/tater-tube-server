@@ -32,6 +32,7 @@ func (s *Server) handleTaterServerInfo(c *fiber.Ctx) error {
 			"player_local_artwork": "/api/v1/player/artwork/local",
 			"server":               "/api/tater/server",
 			"players":              "/api/tater/players",
+			"game_catalog":         "/api/v1/player/games/catalog",
 			"player_pair":          "/api/tater/players/pair",
 			"player_pairing_codes": "/api/tater/players/codes",
 			"usenet_status":        "/api/tater/usenet/status",

@@ -1,3 +1,4 @@
+import { TubeTabs } from "../components/config/TubeTabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Clapperboard, Clock, RefreshCw, Tv } from "lucide-react";
 import { apiClient } from "../api/client";
@@ -253,31 +254,28 @@ export function TVGuidePage() {
 		<div className="space-y-6">
 			<div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
 				<div className="min-w-0">
-					<div className="mb-2 flex items-center gap-2">
-						<Tv className="h-5 w-5 text-primary" />
-						<h1 className="tater-glow font-vcr text-3xl text-primary">TV Guide</h1>
-					</div>
-					<p className="max-w-3xl text-base-content/65">
-						Server-planned The Tube channels. Every paired Tater Tube player uses this same channel
-						timeline.
-					</p>
+					<h1 className="workspace-title">Tube TV</h1>
+					<p className="tube-muted mt-1">All paired players follow the same channel schedule.</p>
 				</div>
-				<button
-					type="button"
-					className="btn btn-primary"
-					onClick={() => rebuildGuide.mutate()}
-					disabled={rebuildGuide.isPending}
-				>
-					{rebuildGuide.isPending ? (
-						<LoadingSpinner size="sm" />
-					) : (
-						<RefreshCw className="h-4 w-4" />
-					)}
-					Rebuild Guide
-				</button>
+				<div className="tube-actions">
+					<button
+						type="button"
+						className="btn"
+						onClick={() => rebuildGuide.mutate()}
+						disabled={rebuildGuide.isPending}
+					>
+						{rebuildGuide.isPending ? (
+							<LoadingSpinner size="sm" />
+						) : (
+							<RefreshCw className="h-4 w-4" />
+						)}
+						Rebuild guide
+					</button>
+				</div>
 			</div>
 
-			<div className="grid gap-4 md:grid-cols-4">
+			<TubeTabs />
+			<div className="grid grid-cols-2 gap-4 md:grid-cols-4">
 				<GuideStat icon={Tv} label="Channels" value={String(channels.length)} />
 				<GuideStat
 					icon={CalendarClock}

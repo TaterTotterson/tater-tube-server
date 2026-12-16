@@ -1,6 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { Check, ClipboardList, Cpu, HardDrive, Layers, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import {
+	FolderOpen,
+	Link2,
+	Check,
+	ClipboardList,
+	Cpu,
+	HardDrive,
+	Layers,
+	ShieldAlert,
+} from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { apiClient } from "../api/client";
 import { ArrsConfigSection } from "../components/config/ArrsConfigSection";
@@ -15,7 +24,7 @@ import {
 	ProcessorQueueButton,
 	ProcessorQueueSettings,
 } from "../components/processing/ProcessorQueue";
-import { ProcessorLinkSettings } from "../components/processing/ProcessingNodes";
+import { ProcessorLinkSettings, useProcessorLink } from "../components/processing/ProcessingNodes";
 import { WorkStatus } from "../components/processing/WorkStatus";
 import {
 	WorkspaceHeading,
@@ -65,21 +74,54 @@ export function ProcessorOverview() {
 		queryFn: () => apiClient.getLibraryOptimizerHistory({ limit: 5 }),
 		refetchInterval: 10_000,
 	});
+	const link = useProcessorLink();
 	const jobs = overview.data?.jobs ?? [];
 	const current = jobs.find((job) => job.running && job.file) ?? jobs.find((job) => job.running);
 	const queued = jobs.reduce((total, job) => total + job.queued, 0);
 	const stats = overview.data?.savings;
 	return (
-		<div className="space-y-5">
-			<WorkspaceHeading title="Overview" description="Keep local libraries ready for playback.">
-				<ProcessorQueueButton />
+		<div className="space-y-5 tube-settings">
+			<WorkspaceHeading title="Processor overview">
+				<div className="tube-actions">
+					<Link className="btn" to="/libraries">
+						<FolderOpen size={16} />
+						Choose libraries
+					</Link>
+					<ProcessorQueueButton />
+				</div>
 			</WorkspaceHeading>
+			<section className="tube-notice">
+				<span className="tube-symbol">
+					<Link2 />
+				</span>
+				<div className="flex-1">
+					<strong>
+						{link.isPending
+							? "Checking server link…"
+							: link.error
+								? "Cannot check server link"
+								: link.data?.has_token
+									? "Server link"
+									: "Link to your server"}
+					</strong>
+					<p className="tube-muted">
+						{link.error
+							? workError(link.error)
+							: link.data?.has_token
+								? link.data.status || "Server link configured"
+								: "Create a pairing token under Settings → Processing nodes on the server."}
+					</p>
+				</div>
+				<Link className="btn" to="/settings?tab=server">
+					{link.data?.has_token ? "Manage link" : "Connect"}
+				</Link>
+			</section>
 			{overview.isError && (
 				<p className="alert alert-error text-sm" role="alert">
 					{workError(overview.error)}
 				</p>
 			)}
-			<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+			<div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
 				<WorkspaceMetric
 					label="Library size reduced"
 					icon={HardDrive}
@@ -109,23 +151,46 @@ export function ProcessorOverview() {
 				/>
 			</div>
 			<div className="grid items-start gap-4 lg:grid-cols-2">
-				<WorkspacePanel
-					title="Current job"
-					icon={Cpu}
-					action={
-						<Link to="/jobs" className="btn btn-ghost btn-sm">
-							View jobs
+				<div className="space-y-4">
+					<WorkspacePanel
+						title="Current job"
+						icon={Cpu}
+						action={
+							<Link to="/jobs" className="btn btn-ghost btn-sm">
+								View jobs
+							</Link>
+						}
+					>
+						{current ? (
+							<JobProgress job={current} />
+						) : (
+							<p className="text-sm text-base-content/65">
+								{overview.isPending ? "Checking job status…" : "No job running."}
+							</p>
+						)}
+					</WorkspacePanel>
+					<WorkspacePanel title="Library health" className="tube-directory">
+						<Link className="tube-item" to="/library-cleanup">
+							<span className="tube-symbol">
+								<ShieldAlert />
+							</span>
+							<span className="flex-1">
+								Flagged files<small>{cleanup.data?.review ?? "—"} awaiting review</small>
+							</span>
+							<span className="tube-link">Review</span>
 						</Link>
-					}
-				>
-					{current ? (
-						<JobProgress job={current} />
-					) : (
-						<p className="text-sm text-base-content/65">
-							{overview.isPending ? "Checking job status…" : "No job running."}
-						</p>
-					)}
-				</WorkspacePanel>
+						<Link className="tube-item" to="/libraries">
+							<span className="tube-symbol blue">
+								<HardDrive />
+							</span>
+							<span className="flex-1">
+								Indexed media
+								<small>{overview.data ? workspaceBytes(overview.data.library_bytes) : "—"}</small>
+							</span>
+							<span className="tube-link">Manage</span>
+						</Link>
+					</WorkspacePanel>
+				</div>
 				<WorkspacePanel title="Library progress" icon={Layers}>
 					<div className="grid gap-2">
 						{jobs.map((job) => (
@@ -219,10 +284,12 @@ function LibraryMetrics() {
 export function ProcessorPage({ page }: { page: "jobs" | "libraries" | "settings" }) {
 	const config = useConfig();
 	const update = useUpdateConfigSection();
-	const [jobTab, setJobTab] = useState<(typeof jobTabs)[number]["id"]>("library_optimizer");
-	const [settingsTab, setSettingsTab] = useState<"processing" | "server" | "managers" | "access">(
-		"processing",
-	);
+	const [params, setParams] = useSearchParams();
+	const tab = params.get("tab");
+	const jobTab = jobTabs.find((t) => t.id === tab)?.id ?? "library_optimizer";
+	const settingsTab =
+		tab === "server" || tab === "managers" || tab === "access" ? tab : "processing";
+	const selectTab = (tab: string) => setParams({ tab });
 	const onUpdate = async (section: string, data: unknown) => {
 		await update.mutateAsync({
 			section: section as ConfigSection,
@@ -236,12 +303,12 @@ export function ProcessorPage({ page }: { page: "jobs" | "libraries" | "settings
 				{workError(config.error)}
 			</p>
 		);
-	if (!config.data) return <p role="status">Loading configuration…</p>;
+	if (!config.data) return <output>Loading configuration…</output>;
 	const props = { config: config.data, onUpdate, isUpdating: update.isPending };
 
 	if (page === "libraries") {
 		return (
-			<div className="space-y-5">
+			<div className="space-y-5 tube-settings">
 				<WorkspaceHeading
 					title="Libraries"
 					description="Add mounted media folders and choose which jobs run in each library."
@@ -254,14 +321,14 @@ export function ProcessorPage({ page }: { page: "jobs" | "libraries" | "settings
 
 	if (page === "jobs") {
 		return (
-			<div className="space-y-5">
+			<div className="space-y-5 tube-settings">
 				<WorkspaceHeading title="Jobs">
 					<ProcessorQueueButton />
 				</WorkspaceHeading>
 				<ConfigMiniTabs
 					tabs={jobTabs.map((tab) => ({ ...tab }))}
 					activeTab={jobTab}
-					onChange={setJobTab}
+					onChange={selectTab}
 				/>
 				{jobTab === "library_optimizer" && <LibraryOptimizerConfigSection {...props} />}
 				{jobTab === "media_markers" && <MediaMarkersConfigSection {...props} />}
@@ -271,7 +338,7 @@ export function ProcessorPage({ page }: { page: "jobs" | "libraries" | "settings
 	}
 
 	return (
-		<div className="space-y-5">
+		<div className="space-y-5 tube-settings">
 			<WorkspaceHeading title="Settings" />
 			<ConfigMiniTabs
 				tabs={[
@@ -281,12 +348,12 @@ export function ProcessorPage({ page }: { page: "jobs" | "libraries" | "settings
 					{ id: "access", label: "Access" },
 				]}
 				activeTab={settingsTab}
-				onChange={setSettingsTab}
+				onChange={selectTab}
 			/>
 			{settingsTab === "processing" && (
 				<div className="space-y-4">
 					<ProcessorQueueSettings />
-					<WorkspacePanel title="FFmpeg and hardware" icon={Cpu}>
+					<WorkspacePanel title="Video conversion" icon={Cpu}>
 						<TranscodingConfigSection {...props} />
 					</WorkspacePanel>
 				</div>

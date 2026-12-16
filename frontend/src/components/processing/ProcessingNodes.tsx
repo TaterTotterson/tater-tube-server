@@ -178,13 +178,16 @@ export function ProcessingNodes({ configure = false }: { configure?: boolean }) 
 
 const linkKey = ["processor-link"] as const;
 
-export function ProcessorLinkSettings() {
-	const queryClient = useQueryClient();
-	const link = useQuery({
+export function useProcessorLink() {
+	return useQuery({
 		queryKey: linkKey,
 		queryFn: () => apiClient.getProcessorLink(),
 		refetchInterval: 5_000,
 	});
+}
+export function ProcessorLinkSettings() {
+	const queryClient = useQueryClient();
+	const link = useProcessorLink();
 	const [url, setURL] = useState("");
 	const [token, setToken] = useState("");
 	const [pause, setPause] = useState(true);
@@ -274,10 +277,10 @@ export function ProcessorLinkSettings() {
 				</div>
 			</form>
 			{savedURL && (
-				<p className="mt-3 text-sm" role="status">
+				<output className="mt-3 text-sm">
 					{link.data?.status || "Waiting for the first check-in"}
 					{link.data?.playback_active ? " · Playback active" : ""}
-				</p>
+				</output>
 			)}
 			{(save.error || link.error) && (
 				<p className="mt-3 text-sm text-error" role="alert">

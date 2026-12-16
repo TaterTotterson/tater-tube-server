@@ -12,10 +12,10 @@ export function WorkspaceHeading({
 	children?: ReactNode;
 }) {
 	return (
-		<div className="flex flex-wrap items-end justify-between gap-4">
+		<div className="flex flex-wrap items-center justify-between gap-3">
 			<div className="min-w-0">
 				<h1 className="workspace-title">{title}</h1>
-				{description && <p className="mt-1.5 text-sm text-base-content/65">{description}</p>}
+				{description && <p className="mt-1 tube-muted">{description}</p>}
 			</div>
 			{children}
 		</div>

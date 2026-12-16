@@ -14,6 +14,7 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/auth"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
+	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
 	"github.com/TaterTotterson/tater-tube-server/internal/health"
 	"github.com/TaterTotterson/tater-tube-server/internal/importer"
 	"github.com/TaterTotterson/tater-tube-server/internal/metadata"
@@ -45,6 +46,7 @@ func DefaultConfig() *Config {
 
 // Server represents the API server
 type Server struct {
+	games               gamelibrary.Library
 	config              *Config
 	queueRepo           *database.Repository
 	healthRepo          *database.HealthRepository
@@ -211,6 +213,9 @@ func NewServer(
 		if server.config.Processor {
 			go server.runProcessorReporting(localScanCtx)
 		}
+		if !server.config.Processor {
+			go server.runGameLibrary(localScanCtx)
+		}
 		go server.runLocalLibraryScanner(localScanCtx)
 		go server.runLocalLibraryMonitor(localScanCtx)
 		optimizerCtx, optimizerCancel := context.WithCancel(context.Background())
@@ -311,6 +316,7 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Post("/arrs/webhook", s.handleArrsWebhook)
 	api.Get("/tater/server", s.handleTaterServerInfo)
 	api.Post("/tater/players/pair", s.handleTaterPairPlayer)
+	s.setupGamePlayers(api)
 	api.Get("/v1/player/home", s.handleTaterPlayerHome)
 	api.Get("/v1/player/library", s.handleTaterPlayerLibrary)
 	api.Post("/v1/player/capabilities", s.handleTaterPlayerCapabilities)
@@ -361,6 +367,8 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 
 	s.setupWorkspaceMiddleware(api)
 
+	api.Get("/game-library", s.handleGameDashboard)
+	api.Post("/game-library", s.handleGameDashboard)
 	api.Get("/tater/players", s.handleTaterPlayers)
 	api.Post("/tater/players/codes", s.handleTaterCreatePairingCode)
 	api.Patch("/tater/players/:id", s.handleTaterUpdatePlayer)

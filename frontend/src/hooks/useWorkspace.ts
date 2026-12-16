@@ -36,3 +36,20 @@ export function useLibraryCleanup(status = "review", search = "", offset = 0, li
 		refetchInterval: 15_000,
 	});
 }
+
+export function useGameLibrary(enabled = true) {
+	return useQuery({
+		queryKey: ["game-library"],
+		queryFn: () => apiClient.gameLibrary(),
+		enabled,
+		refetchInterval: (q) => (q.state.data?.running ? 1500 : 30_000),
+	});
+}
+
+export function useLibraryTotals() {
+	return useQuery({
+		queryKey: ["local-media", "library", { limit: 1 }],
+		queryFn: () => apiClient.getLocalMediaLibrary({ limit: 1 }),
+		refetchInterval: 60_000,
+	});
+}

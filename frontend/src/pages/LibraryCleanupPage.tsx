@@ -87,7 +87,7 @@ export function LibraryCleanupPage() {
 	return (
 		<div className="space-y-5">
 			<WorkspaceHeading
-				title="Library Cleanup"
+				title="Cleanup"
 				description="Review files flagged by processing jobs and decide what to do with each one."
 			/>
 			<WorkspacePanel

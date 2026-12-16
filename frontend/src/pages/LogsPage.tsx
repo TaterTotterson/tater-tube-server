@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { useAuth } from "../hooks/useAuth";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDown, Download } from "lucide-react";
@@ -74,6 +76,7 @@ function LogRow({ entry }: LogRowProps) {
 }
 
 export function LogsPage() {
+	const { loginRequired, user } = useAuth();
 	const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
 	const [search, setSearch] = useState("");
 	const [liveEnabled, setLiveEnabled] = useState(true);
@@ -191,9 +194,14 @@ export function LogsPage() {
 	];
 
 	return (
-		<div className="space-y-4 p-4">
+		<div className="space-y-4">
 			<div className="flex flex-wrap items-center justify-between gap-3">
-				<h1 className="font-bold text-xl">Logs</h1>
+				<h1 className="workspace-title">Logs</h1>
+				{(!loginRequired || user?.is_admin) && (
+					<Link className="btn" to="/config/system">
+						Log settings
+					</Link>
+				)}
 			</div>
 
 			{/* Controls */}

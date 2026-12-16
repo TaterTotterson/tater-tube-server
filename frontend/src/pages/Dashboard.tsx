@@ -4,15 +4,25 @@ import { apiClient } from "../api/client";
 import { ProcessingNodes } from "../components/processing/ProcessingNodes";
 import { WorkspaceHeading, WorkspaceMetric, WorkspacePanel } from "../components/ui/WorkspacePanel";
 import { useAuth } from "../hooks/useAuth";
-import { useLibraryCleanup } from "../hooks/useWorkspace";
+import { useLibraryCleanup, useLibraryTotals, useGameLibrary } from "../hooks/useWorkspace";
 import {
 	Activity,
+	ArrowRight,
+	ChevronRight,
+	Film,
+	FolderPlus,
+	Gamepad2,
+	Music,
+	Plus,
+	Play,
+	MonitorSmartphone,
+	FolderOpen,
+	CircleCheck,
 	Cpu,
 	Database,
 	Gauge,
 	HardDrive,
 	List,
-	ListChecks,
 	Radio,
 	Server,
 	ShieldAlert,
@@ -20,7 +30,7 @@ import {
 	Users,
 	Zap,
 } from "lucide-react";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useRef } from "react";
 import { PlaybackProcessingBadges } from "../components/playback/PlaybackProcessingBadges";
 import { LocalMediaScanProgress } from "../components/system/LocalMediaScanProgress";
 import {
@@ -280,11 +290,9 @@ export function Dashboard() {
 
 	const { user, loginRequired } = useAuth();
 	const manage = !loginRequired || user?.is_admin;
-	const library = useQuery({
-		queryKey: ["dashboard", "local-library"],
-		queryFn: () => apiClient.getLocalMediaLibrary({ limit: 1 }),
-		refetchInterval: 60_000,
-	});
+	const library = useLibraryTotals();
+	const games = useGameLibrary(!!manage);
+	const diagnostics = useRef<HTMLDetailsElement>(null);
 	const guide = useQuery({
 		queryKey: ["dashboard", "tube-tv"],
 		queryFn: () => apiClient.getTubeTVGuide(),
@@ -382,365 +390,659 @@ export function Dashboard() {
 		return map;
 	}, [streamHistory]);
 
+	const stream = activeStreams[0];
+	const progress = stream ? streamProgress(stream) : undefined;
+	const stats = library.data?.stats;
+	const needsReview =
+		games.data?.folders?.filter((f) => !f.match && !games.data?.settings.mappings?.[f.path])
+			.length ?? 0;
+	const items = [
+		{
+			label: "Movies",
+			count: stats?.movies,
+			icon: Film,
+			tone: "",
+			to: "/config/local_media?type=movies",
+		},
+		{
+			label: "TV shows",
+			count: stats?.shows,
+			icon: Tv,
+			tone: "blue",
+			to: "/config/local_media?type=tv",
+		},
+		{
+			label: "Music tracks",
+			count: stats?.songs,
+			icon: Music,
+			tone: "purple",
+			to: "/config/local_media?type=music",
+		},
+		...(manage
+			? [
+					{
+						label: "Games",
+						count: games.data?.games,
+						icon: Gamepad2,
+						tone: "green",
+						to: "/config/game_library",
+					},
+				]
+			: []),
+	];
+	const events = [
+		...streamHistory.map((row) => ({
+			when: row.started_at,
+			icon: Play,
+			title: fileLabel(row.file_path),
+			subtitle: row.user_name || row.source || "Playback",
+			to: "/queue",
+		})),
+		{
+			when: library.data?.generated_at,
+			icon: FolderOpen,
+			title: "Media library scanned",
+			subtitle: `${stats?.files.toLocaleString()} ${stats?.files === 1 ? "file" : "files"} indexed`,
+			to: manage ? "/config/local_media" : "",
+		},
+		...(manage
+			? [
+					{
+						when: games.data?.scanned,
+						icon: Gamepad2,
+						title: "Game library scanned",
+						subtitle: `${games.data?.games.toLocaleString()} ${games.data?.games === 1 ? "game" : "games"}`,
+						to: "/config/game_library",
+					},
+					...players.map((player) => ({
+						when: player.created_at,
+						icon: MonitorSmartphone,
+						title: player.name || "Tater Tube player",
+						subtitle: "Player paired",
+						to: "/config/players",
+					})),
+				]
+			: []),
+	]
+		.filter((e) => e.when && Date.parse(e.when) > 0)
+		.sort((a, b) => Date.parse(b.when ?? "") - Date.parse(a.when ?? ""))
+		.slice(0, 4);
+	const notice = needsReview
+		? {
+				title: `${needsReview} game folder${needsReview === 1 ? " needs" : "s need"} a system`,
+				detail: "Match folders so their games appear in Game Center.",
+				action: "Review folders",
+				to: "/config/game_library?review=1",
+			}
+		: !localPaths
+			? {
+					title: "Add your first media library",
+					detail: "Point The Tube at your movies, TV shows or music.",
+					action: "Setup guide",
+					to: "/setup",
+				}
+			: !config?.local_media?.enabled
+				? {
+						title: "Media sharing is off",
+						detail: "Turn on sharing to make these libraries available to players.",
+						action: "Review libraries",
+						to: "/config/local_media",
+					}
+				: !games.data?.settings.root
+					? {
+							title: "Bring your games to Game Center",
+							detail: "Choose a ROM folder to share with paired players.",
+							action: "Set up games",
+							to: "/config/game_library",
+						}
+					: !players.length
+						? {
+								title: "Connect your first player",
+								detail: "Use a pairing code to access this server on your device.",
+								action: "View players",
+								to: "/config/players",
+							}
+						: null;
 	return (
 		<div className="space-y-5">
-			<WorkspaceHeading
-				title="Dashboard"
-				description="Monitor playback, your local libraries, and processing nodes."
-			/>
-			<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-				<WorkspaceMetric
-					label="Active streams"
-					icon={Activity}
-					value={String(activeStreams.length)}
-					featured
-				/>
-				<WorkspaceMetric
-					label="Local media"
-					icon={HardDrive}
-					value={library.data?.stats.files.toLocaleString() ?? "—"}
-					detail={`${localCategories.length} libraries`}
-				/>
-				<WorkspaceMetric
-					label="Tube TV channels"
-					icon={Tv}
-					value={config?.tube_tv?.enabled === false ? "Off" : (guide.data?.toLocaleString() ?? "—")}
-				/>
-				<WorkspaceMetric
-					label="Paired players"
-					icon={Users}
-					value={String(players.length)}
-					detail={`${onlinePlayers.length} online`}
-				/>
-			</div>
-			<section className="min-w-0">
-				<Panel title="Active Playback" icon={Gauge}>
-					<div className="space-y-3">
-						{activeStreams.length > 0 ? (
-							activeStreams.map((stream) => {
-								const mode = playbackMode(stream);
-								const playbackPosition = streamPlaybackPosition(stream);
-								const playbackDuration = streamPlaybackDuration(stream);
-								const playbackProgress = streamProgress(stream);
-								return (
-									<div
-										key={stream.id}
-										className="min-w-0 overflow-hidden rounded-md border border-base-300 bg-base-100/70 p-3"
-									>
-										<div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-											<div className="min-w-0 flex-1">
-												<div className="dashboard-line-clamp font-semibold">
-													{fileLabel(stream.file_path)}
-												</div>
-												<div className="dashboard-line-clamp text-base-content/60 text-sm">
-													{stream.user_name || stream.source || "Unknown player"} -{" "}
-													{formatRate(stream.bytes_per_second || stream.download_speed)}
-												</div>
-											</div>
-											<div className="flex min-w-0 flex-wrap gap-2 sm:justify-end">
-												<PlaybackProcessingBadges stream={stream} includeBuffer />
-												<span className="badge badge-primary">{stream.status || "Streaming"}</span>
-											</div>
-										</div>
-										{mode?.detail && (
-											<div className="dashboard-line-clamp mt-2 text-base-content/50 text-xs">
-												{mode.detail}
-											</div>
-										)}
-										<progress
-											className="progress progress-primary mt-3 h-2 w-full"
-											value={playbackProgress}
-											max={100}
-										/>
-										<div className="mt-2 flex justify-between text-base-content/50 text-xs">
-											<span>Playback {formatDuration(playbackPosition)}</span>
-											<span>
-												{playbackDuration > 0 ? `/ ${formatDuration(playbackDuration)}` : "elapsed"}
-											</span>
-										</div>
-									</div>
-								);
-							})
-						) : (
-							<div className="rounded-md border border-base-300 border-dashed p-4 text-base-content/60 text-sm">
-								No active streams.
-							</div>
-						)}
+			<WorkspaceHeading title="Overview">
+				{manage && (
+					<div className="tube-actions">
+						<Link className="btn" to="/config/local_media?add=1">
+							<FolderPlus size={16} />
+							Add library
+						</Link>
+						<Link className="btn btn-primary" to="/config/players?pair=1">
+							<Plus size={17} />
+							Pair player
+						</Link>
 					</div>
-				</Panel>
-			</section>
-
-			{manage && (
-				<div className="grid items-start gap-4 lg:grid-cols-2">
-					<ProcessingNodes />
-					<LibraryCleanupSummary />
-				</div>
-			)}
-
-			{localMediaScan?.running && (
-				<section className="min-w-0">
-					<Panel title="Background Tasks" icon={ListChecks}>
-						<LocalMediaScanProgress status={localMediaScan} compact />
-					</Panel>
+				)}
+			</WorkspaceHeading>
+			<div className="tube-overview">
+				<section className="tube-landscape">
+					<div className="flex items-center justify-between w-full">
+						<span>
+							<Radio size={14} />
+							{stream ? "Now playing" : "Standby"}
+						</span>
+						<button
+							type="button"
+							onClick={() => {
+								if (diagnostics.current) {
+									diagnostics.current.open = true;
+									diagnostics.current.scrollIntoView({ block: "start" });
+								}
+							}}
+						>
+							Details <ChevronRight size={13} />
+						</button>
+					</div>
+					<h2 className="line-clamp-2">
+						{stream ? fileLabel(stream.file_path) : "Nothing playing"}
+					</h2>
+					{stream ? (
+						<>
+							<p>
+								{stream.user_name || stream.source || "Player"} · {playbackMode(stream)?.label}
+							</p>
+							{progress !== undefined && (
+								<progress value={progress} max={100} aria-label="Playback progress" />
+							)}
+							<small>
+								{formatDuration(streamPlaybackPosition(stream))}
+								{progress !== undefined && ` / ${formatDuration(streamPlaybackDuration(stream))}`}
+								{activeStreams.length > 1 && ` · ${activeStreams.length - 1} more playing`}
+							</small>
+						</>
+					) : (
+						<p>
+							{players.length
+								? `${onlinePlayers.length} of ${players.length} ${players.length === 1 ? "player" : "players"} online`
+								: "Start playback on a player to see it here."}
+						</p>
+					)}
+				</section>
+				<WorkspacePanel
+					title="Your library"
+					className="tube-directory"
+					action={
+						manage && (
+							<Link className="tube-link" to="/config/local_media">
+								Manage <ArrowRight size={14} />
+							</Link>
+						)
+					}
+				>
+					{items.map(({ label, count, icon: Icon, tone, to }) => {
+						const contents = (
+							<>
+								<span className={`tube-symbol ${tone}`}>
+									<Icon />
+								</span>
+								<span className="flex-1">{label}</span>
+								<strong className="tabular-nums">{count?.toLocaleString() ?? "—"}</strong>
+							</>
+						);
+						return manage ? (
+							<Link className="tube-item" to={to} key={to}>
+								{contents}
+								<ChevronRight size={15} />
+							</Link>
+						) : (
+							<div className="tube-item" key={to}>
+								{contents}
+							</div>
+						);
+					})}
+				</WorkspacePanel>
+			</div>
+			{manage && config && games.data && notice && (
+				<section className="tube-notice">
+					<span className="tube-symbol">
+						{notice.to === "/setup" || notice.to === "/config/local_media" ? (
+							<FolderPlus />
+						) : notice.to.includes("players") ? (
+							<MonitorSmartphone />
+						) : (
+							<Gamepad2 />
+						)}
+					</span>
+					<div className="min-w-0 flex-1">
+						<strong>{notice.title}</strong>
+						<p className="tube-muted">{notice.detail}</p>
+					</div>
+					<Link className="btn btn-sm" to={notice.to}>
+						{notice.action}
+						<ArrowRight size={14} />
+					</Link>
 				</section>
 			)}
-
-			<section className="grid gap-4 xl:grid-cols-3">
-				<Panel title="Server Specs" icon={Server}>
-					<div className="grid gap-3 sm:grid-cols-2">
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Host</div>
-							<div className="truncate font-semibold">{systemInfo.hostname || "unknown"}</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Runtime</div>
-							<div className="font-semibold">
-								{systemInfo.os || "?"}/{systemInfo.arch || "?"}
-							</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">CPU</div>
-							<div className="font-semibold">{systemInfo.cpus ?? 0} cores</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Memory</div>
-							<div className="font-semibold">{formatBytes(systemInfo.mem_sys)} reserved</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Version</div>
-							<div className="truncate font-semibold">{systemInfo.version || "dev"}</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Uptime</div>
-							<div className="truncate font-semibold">{systemInfo.uptime || "unknown"}</div>
-						</div>
-					</div>
-				</Panel>
-
-				<Panel title="Transcoding" icon={Cpu}>
-					<div className="flex items-start justify-between gap-3">
-						<div className="min-w-0">
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">
-								Configured encoder
-							</div>
-							<div className="font-semibold">
-								{transcoding
-									? hardwareSettingName(transcoding.current)
-									: isTranscodingPending
-										? "Loading"
-										: "Unavailable"}
-							</div>
-							{transcoding && (
-								<div className="break-words text-base-content/60 text-sm">
-									{transcoding.current_device || transcoding.ffmpeg_path}
-								</div>
-							)}
-						</div>
-						{transcoding && (
-							<div
-								className={`badge shrink-0 ${transcoding.ffmpeg_available ? "badge-success" : "badge-warning"}`}
-							>
-								{transcoding.ffmpeg_available ? "FFmpeg found" : "No FFmpeg"}
-							</div>
-						)}
-					</div>
-				</Panel>
-
-				<Panel title="Local Library" icon={HardDrive}>
-					<div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Status</div>
-							<div className="font-semibold">
-								{config?.local_media?.enabled ? "Enabled" : "Disabled"}
-							</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">
-								Categories
-							</div>
-							<div className="font-semibold">{localCategories.length}</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Folders</div>
-							<div className="font-semibold">{localPaths}</div>
-						</div>
-					</div>
-					<div className="mt-4 flex flex-wrap gap-2">
-						{Object.entries(localTypeCounts).length > 0 ? (
-							Object.entries(localTypeCounts).map(([type, count]) => (
-								<span key={type} className="badge badge-outline">
-									{type}: {count}
-								</span>
-							))
-						) : (
-							<span className="text-base-content/60 text-sm">
-								No local media categories configured.
+			{localMediaScan?.running && <LocalMediaScanProgress status={localMediaScan} compact />}
+			<WorkspacePanel
+				title="Recent activity"
+				className="tube-directory"
+				action={
+					<Link className="tube-link" to="/queue">
+						View queue <ArrowRight size={14} />
+					</Link>
+				}
+			>
+				{events.map(({ title, subtitle, icon: Icon, to, when }, index) => {
+					const content = (
+						<>
+							<span className="tube-symbol">
+								<Icon />
 							</span>
-						)}
+							<span className="flex-1">
+								<strong className="line-clamp-1">{title}</strong>
+								<small>{subtitle}</small>
+							</span>
+							<small className="text-right">
+								{new Date(when ?? "").toLocaleString(undefined, {
+									month: "short",
+									day: "numeric",
+									hour: "numeric",
+									minute: "2-digit",
+								})}
+							</small>
+						</>
+					);
+					return to ? (
+						<Link className="tube-item" key={`${when}-${index}`} to={to}>
+							{content}
+						</Link>
+					) : (
+						<div key={when} className="tube-item">
+							{content}
+						</div>
+					);
+				})}
+				{!events.length && (
+					<div className="tube-item tube-muted">
+						<CircleCheck size={18} />
+						Playback and library scans will appear here.
 					</div>
-				</Panel>
-			</section>
-
-			<section className="grid gap-4 md:grid-cols-2">
-				<Panel title="Provider Load" icon={Database}>
-					<div className="space-y-3">
-						{providerMetrics.length ? (
-							providerMetrics.map((provider) => (
-								<div
-									key={provider.id || provider.name}
-									className="flex items-center justify-between gap-3"
-								>
-									<div className="min-w-0">
-										<div className="truncate font-semibold">{provider.name || provider.host}</div>
-										<div className="text-base-content/60 text-sm">
-											{formatBytes(provider.byte_count_24h)} today
-										</div>
+				)}
+			</WorkspacePanel>
+			<details className="workspace-panel tube-disclosure" ref={diagnostics}>
+				<summary>Stream details &amp; server health</summary>
+				<div className="space-y-5">
+					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+						<WorkspaceMetric
+							label="Active streams"
+							icon={Activity}
+							value={String(activeStreams.length)}
+							featured
+						/>
+						<WorkspaceMetric
+							label="Local media"
+							icon={HardDrive}
+							value={library.data?.stats.files.toLocaleString() ?? "—"}
+							detail={`${localCategories.length} libraries`}
+						/>
+						<WorkspaceMetric
+							label="Tube TV channels"
+							icon={Tv}
+							value={
+								config?.tube_tv?.enabled === false ? "Off" : (guide.data?.toLocaleString() ?? "—")
+							}
+						/>
+						<WorkspaceMetric
+							label="Paired players"
+							icon={Users}
+							value={String(players.length)}
+							detail={`${onlinePlayers.length} online`}
+						/>
+					</div>
+					<section className="min-w-0">
+						<Panel title="Active Playback" icon={Gauge}>
+							<div className="space-y-3">
+								{activeStreams.length > 0 ? (
+									activeStreams.map((stream) => {
+										const mode = playbackMode(stream);
+										const playbackPosition = streamPlaybackPosition(stream);
+										const playbackDuration = streamPlaybackDuration(stream);
+										const playbackProgress = streamProgress(stream);
+										return (
+											<div
+												key={stream.id}
+												className="min-w-0 overflow-hidden rounded-md border border-base-300 bg-base-100/70 p-3"
+											>
+												<div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+													<div className="min-w-0 flex-1">
+														<div className="dashboard-line-clamp font-semibold">
+															{fileLabel(stream.file_path)}
+														</div>
+														<div className="dashboard-line-clamp text-base-content/60 text-sm">
+															{stream.user_name || stream.source || "Unknown player"} -{" "}
+															{formatRate(stream.bytes_per_second || stream.download_speed)}
+														</div>
+													</div>
+													<div className="flex min-w-0 flex-wrap gap-2 sm:justify-end">
+														<PlaybackProcessingBadges stream={stream} includeBuffer />
+														<span className="badge badge-primary">
+															{stream.status || "Streaming"}
+														</span>
+													</div>
+												</div>
+												{mode?.detail && (
+													<div className="dashboard-line-clamp mt-2 text-base-content/50 text-xs">
+														{mode.detail}
+													</div>
+												)}
+												<progress
+													className="progress progress-primary mt-3 h-2 w-full"
+													value={playbackProgress}
+													max={100}
+												/>
+												<div className="mt-2 flex justify-between text-base-content/50 text-xs">
+													<span>Playback {formatDuration(playbackPosition)}</span>
+													<span>
+														{playbackDuration > 0
+															? `/ ${formatDuration(playbackDuration)}`
+															: "elapsed"}
+													</span>
+												</div>
+											</div>
+										);
+									})
+								) : (
+									<div className="rounded-md border border-base-300 border-dashed p-4 text-base-content/60 text-sm">
+										No active streams.
 									</div>
-									<span
-										className={`badge ${provider.state === "connected" ? "badge-success" : "badge-warning"}`}
-									>
-										{provider.state || "unknown"}
-									</span>
-								</div>
-							))
-						) : (
-							<div className="text-base-content/60 text-sm">No provider metrics available.</div>
-						)}
-					</div>
-				</Panel>
-
-				<Panel title="Health" icon={Zap}>
-					<div className="grid gap-3 sm:grid-cols-2">
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Healthy</div>
-							<div className="font-semibold">{healthStats.healthy ?? 0}</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Checking</div>
-							<div className="font-semibold">{healthStats.checking ?? 0}</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">Degraded</div>
-							<div className="font-semibold">{healthStats.degraded ?? 0}</div>
-						</div>
-						<div>
-							<div className="text-base-content/50 text-xs uppercase tracking-widest">
-								Corrupted
+								)}
 							</div>
-							<div className="font-semibold">{healthStats.corrupted ?? 0}</div>
+						</Panel>
+					</section>
+
+					{manage && (
+						<div className="grid items-start gap-4 lg:grid-cols-2">
+							<ProcessingNodes />
+							<LibraryCleanupSummary />
 						</div>
-					</div>
-				</Panel>
-			</section>
+					)}
 
-			<section className="space-y-3">
-				<div className="flex items-center gap-2">
-					<Activity className="h-4 w-4 text-primary" />
-					<h2 className="font-semibold text-base-content text-lg tracking-tight">System Summary</h2>
-				</div>
-				<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-					<StatTile
-						icon={Users}
-						label="Players Online"
-						value={`${onlinePlayers.length}/${players.length}`}
-						detail="paired players seen in the last five minutes"
-					/>
-					<StatTile
-						icon={Activity}
-						label="Now Playing"
-						value={String(activeStreams.length)}
-						detail={`${formatRate(poolMetrics?.download_speed_bytes_per_sec)} current server pull`}
-					/>
-					<StatTile
-						icon={Radio}
-						label="NNTP Providers"
-						value={String(providerCount)}
-						detail={`${providerMetrics.filter((provider) => provider.state === "connected").length} connected`}
-					/>
-					<StatTile
-						icon={List}
-						label="Queue"
-						value={`${activeQueueCount} active`}
-						detail={`${queueStats?.total_failed ?? 0} failed items`}
-					/>
-				</div>
-			</section>
+					<section className="grid gap-4 xl:grid-cols-3">
+						<Panel title="Server Specs" icon={Server}>
+							<div className="grid gap-3 sm:grid-cols-2">
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">Host</div>
+									<div className="truncate font-semibold">{systemInfo.hostname || "unknown"}</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Runtime
+									</div>
+									<div className="font-semibold">
+										{systemInfo.os || "?"}/{systemInfo.arch || "?"}
+									</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">CPU</div>
+									<div className="font-semibold">{systemInfo.cpus ?? 0} cores</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Memory
+									</div>
+									<div className="font-semibold">{formatBytes(systemInfo.mem_sys)} reserved</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Version
+									</div>
+									<div className="truncate font-semibold">{systemInfo.version || "dev"}</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Uptime
+									</div>
+									<div className="truncate font-semibold">{systemInfo.uptime || "unknown"}</div>
+								</div>
+							</div>
+						</Panel>
 
-			<section className="min-w-0">
-				<Panel title="Tater Tube Players" icon={Tv}>
-					<div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-						{players.length > 0 ? (
-							players.map((player) => {
-								const playerKey = playerNameKey(player.name);
-								const canUseLegacyName = uniquePlayerNames.has(playerKey);
-								const stream =
-									streamByPlayerID.get(player.id) ||
-									(canUseLegacyName ? streamByPlayerName.get(playerKey) : undefined);
-								const lastStream =
-									lastStreamByPlayerID.get(player.id) ||
-									(canUseLegacyName ? lastStreamByPlayerName.get(playerKey) : undefined);
-								const mode = playbackMode(stream);
-								const playerOnline = Boolean(stream) || isOnline(player.last_seen_at);
-								return (
+						<Panel title="Transcoding" icon={Cpu}>
+							<div className="flex items-start justify-between gap-3">
+								<div className="min-w-0">
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Configured encoder
+									</div>
+									<div className="font-semibold">
+										{transcoding
+											? hardwareSettingName(transcoding.current)
+											: isTranscodingPending
+												? "Loading"
+												: "Unavailable"}
+									</div>
+									{transcoding && (
+										<div className="break-words text-base-content/60 text-sm">
+											{transcoding.current_device || transcoding.ffmpeg_path}
+										</div>
+									)}
+								</div>
+								{transcoding && (
 									<div
-										key={player.id}
-										className="min-w-0 overflow-hidden rounded-lg border border-base-300 bg-base-100/70 p-4"
+										className={`badge shrink-0 ${transcoding.ffmpeg_available ? "badge-success" : "badge-warning"}`}
 									>
-										<div className="flex min-w-0 items-start justify-between gap-3">
-											<div className="min-w-0 flex-1">
-												<div className="dashboard-line-clamp font-semibold">
-													{player.name || "Tater Tube Player"}
+										{transcoding.ffmpeg_available ? "FFmpeg found" : "No FFmpeg"}
+									</div>
+								)}
+							</div>
+						</Panel>
+
+						<Panel title="Local Library" icon={HardDrive}>
+							<div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Status
+									</div>
+									<div className="font-semibold">
+										{config?.local_media?.enabled ? "Enabled" : "Disabled"}
+									</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Categories
+									</div>
+									<div className="font-semibold">{localCategories.length}</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Folders
+									</div>
+									<div className="font-semibold">{localPaths}</div>
+								</div>
+							</div>
+							<div className="mt-4 flex flex-wrap gap-2">
+								{Object.entries(localTypeCounts).length > 0 ? (
+									Object.entries(localTypeCounts).map(([type, count]) => (
+										<span key={type} className="badge badge-outline">
+											{type}: {count}
+										</span>
+									))
+								) : (
+									<span className="text-base-content/60 text-sm">
+										No local media categories configured.
+									</span>
+								)}
+							</div>
+						</Panel>
+					</section>
+
+					<section className="grid gap-4 md:grid-cols-2">
+						<Panel title="Provider Load" icon={Database}>
+							<div className="space-y-3">
+								{providerMetrics.length ? (
+									providerMetrics.map((provider) => (
+										<div
+											key={provider.id || provider.name}
+											className="flex items-center justify-between gap-3"
+										>
+											<div className="min-w-0">
+												<div className="truncate font-semibold">
+													{provider.name || provider.host}
 												</div>
-												<div className="mt-0.5 text-base-content/45 text-xs uppercase tracking-wide">
-													Device {player.id.slice(0, 8)}
-												</div>
-												<div className="mt-1 text-base-content/60 text-sm">
-													Last seen {timeAgo(player.last_seen_at)}
+												<div className="text-base-content/60 text-sm">
+													{formatBytes(provider.byte_count_24h)} today
 												</div>
 											</div>
 											<span
-												className={`badge ${stream ? "badge-primary" : playerOnline ? "badge-success" : "badge-ghost"}`}
+												className={`badge ${provider.state === "connected" ? "badge-success" : "badge-warning"}`}
 											>
-												{stream ? "Playing" : playerOnline ? "Online" : "Idle"}
+												{provider.state || "unknown"}
 											</span>
 										</div>
-										<div className="mt-3 border-base-300 border-t pt-3 text-base-content/70 text-sm">
-											{stream ? (
-												<div className="flex min-w-0 flex-wrap items-center gap-2">
-													<span className="dashboard-line-clamp min-w-0 flex-1">
-														Playing {fileLabel(stream.file_path)}
-													</span>
-													<PlaybackProcessingBadges stream={stream} compact />
-												</div>
-											) : lastStream ? (
-												<div className="min-w-0">
-													<div className="dashboard-line-clamp">
-														Last played {fileLabel(lastStream.file_path)}
-													</div>
-													<div className="mt-1 text-base-content/50 text-xs">
-														Finished {timeAgo(streamActivityTime(lastStream))}
-													</div>
-												</div>
-											) : (
-												"No playback yet"
-											)}
-											{mode?.detail && (
-												<div className="dashboard-line-clamp mt-1 text-base-content/50 text-xs">
-													{mode.detail}
-												</div>
-											)}
-										</div>
-									</div>
-								);
-							})
-						) : (
-							<div className="rounded-md border border-base-300 border-dashed p-4 text-base-content/60 text-sm md:col-span-2 2xl:col-span-3">
-								No paired Tater Tube players yet.
+									))
+								) : (
+									<div className="text-base-content/60 text-sm">No provider metrics available.</div>
+								)}
 							</div>
-						)}
-					</div>
-				</Panel>
-			</section>
+						</Panel>
+
+						<Panel title="Health" icon={Zap}>
+							<div className="grid gap-3 sm:grid-cols-2">
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Healthy
+									</div>
+									<div className="font-semibold">{healthStats.healthy ?? 0}</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Checking
+									</div>
+									<div className="font-semibold">{healthStats.checking ?? 0}</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Degraded
+									</div>
+									<div className="font-semibold">{healthStats.degraded ?? 0}</div>
+								</div>
+								<div>
+									<div className="text-base-content/50 text-xs uppercase tracking-widest">
+										Corrupted
+									</div>
+									<div className="font-semibold">{healthStats.corrupted ?? 0}</div>
+								</div>
+							</div>
+						</Panel>
+					</section>
+
+					<section className="space-y-3">
+						<div className="flex items-center gap-2">
+							<Activity className="h-4 w-4 text-primary" />
+							<h2 className="font-semibold text-base-content text-lg tracking-tight">
+								System Summary
+							</h2>
+						</div>
+						<div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+							<StatTile
+								icon={Users}
+								label="Players Online"
+								value={`${onlinePlayers.length}/${players.length}`}
+								detail="paired players seen in the last five minutes"
+							/>
+							<StatTile
+								icon={Activity}
+								label="Now Playing"
+								value={String(activeStreams.length)}
+								detail={`${formatRate(poolMetrics?.download_speed_bytes_per_sec)} current server pull`}
+							/>
+							<StatTile
+								icon={Radio}
+								label="NNTP Providers"
+								value={String(providerCount)}
+								detail={`${providerMetrics.filter((provider) => provider.state === "connected").length} connected`}
+							/>
+							<StatTile
+								icon={List}
+								label="Queue"
+								value={`${activeQueueCount} active`}
+								detail={`${queueStats?.total_failed ?? 0} failed items`}
+							/>
+						</div>
+					</section>
+
+					<section className="min-w-0">
+						<Panel title="Tater Tube Players" icon={Tv}>
+							<div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+								{players.length > 0 ? (
+									players.map((player) => {
+										const playerKey = playerNameKey(player.name);
+										const canUseLegacyName = uniquePlayerNames.has(playerKey);
+										const stream =
+											streamByPlayerID.get(player.id) ||
+											(canUseLegacyName ? streamByPlayerName.get(playerKey) : undefined);
+										const lastStream =
+											lastStreamByPlayerID.get(player.id) ||
+											(canUseLegacyName ? lastStreamByPlayerName.get(playerKey) : undefined);
+										const mode = playbackMode(stream);
+										const playerOnline = Boolean(stream) || isOnline(player.last_seen_at);
+										return (
+											<div
+												key={player.id}
+												className="min-w-0 overflow-hidden rounded-lg border border-base-300 bg-base-100/70 p-4"
+											>
+												<div className="flex min-w-0 items-start justify-between gap-3">
+													<div className="min-w-0 flex-1">
+														<div className="dashboard-line-clamp font-semibold">
+															{player.name || "Tater Tube Player"}
+														</div>
+														<div className="mt-0.5 text-base-content/45 text-xs uppercase tracking-wide">
+															Device {player.id.slice(0, 8)}
+														</div>
+														<div className="mt-1 text-base-content/60 text-sm">
+															Last seen {timeAgo(player.last_seen_at)}
+														</div>
+													</div>
+													<span
+														className={`badge ${stream ? "badge-primary" : playerOnline ? "badge-success" : "badge-ghost"}`}
+													>
+														{stream ? "Playing" : playerOnline ? "Online" : "Idle"}
+													</span>
+												</div>
+												<div className="mt-3 border-base-300 border-t pt-3 text-base-content/70 text-sm">
+													{stream ? (
+														<div className="flex min-w-0 flex-wrap items-center gap-2">
+															<span className="dashboard-line-clamp min-w-0 flex-1">
+																Playing {fileLabel(stream.file_path)}
+															</span>
+															<PlaybackProcessingBadges stream={stream} compact />
+														</div>
+													) : lastStream ? (
+														<div className="min-w-0">
+															<div className="dashboard-line-clamp">
+																Last played {fileLabel(lastStream.file_path)}
+															</div>
+															<div className="mt-1 text-base-content/50 text-xs">
+																Finished {timeAgo(streamActivityTime(lastStream))}
+															</div>
+														</div>
+													) : (
+														"No playback yet"
+													)}
+													{mode?.detail && (
+														<div className="dashboard-line-clamp mt-1 text-base-content/50 text-xs">
+															{mode.detail}
+														</div>
+													)}
+												</div>
+											</div>
+										);
+									})
+								) : (
+									<div className="rounded-md border border-base-300 border-dashed p-4 text-base-content/60 text-sm md:col-span-2 2xl:col-span-3">
+										No paired Tater Tube players yet.
+									</div>
+								)}
+							</div>
+						</Panel>
+					</section>
+				</div>
+			</details>
 		</div>
 	);
 }

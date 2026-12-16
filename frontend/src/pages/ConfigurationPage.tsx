@@ -1,34 +1,40 @@
 import {
 	Activity,
 	AlertTriangle,
+	ArrowLeft,
 	Cog,
 	Cpu,
 	Download,
 	Film,
 	Folder,
+	Gamepad2,
 	HardDrive,
-	Link,
+	Link as LinkIcon,
 	Network,
 	Radio,
 	RefreshCw,
 	ScanSearch,
 	Server,
-	Settings,
 	Shield,
-	ShieldAlert,
 	Sparkles,
 	Sun,
 	Tv,
 	Wrench,
+	Users,
+	ChevronRight,
+	type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useState } from "react";
+import { Link, Navigate, useParams } from "react-router-dom";
+import { WorkspaceHeading, WorkspacePanel } from "../components/ui/WorkspacePanel";
+import { TubeTabs } from "../components/config/TubeTabs";
 import { ArrsConfigSection } from "../components/config/ArrsConfigSection";
 import { AuthConfigSection } from "../components/config/AuthConfigSection";
 import { ComingSoonSection } from "../components/config/ComingSoonSection";
 import { HDREnhancementConfigSection } from "../components/config/HDREnhancementConfigSection";
 import { HealthConfigSection } from "../components/config/HealthConfigSection";
 import { LibraryOptimizerConfigSection } from "../components/config/LibraryOptimizerConfigSection";
+import { GameLibrary } from "../components/config/GameLibrary";
 import { LocalMediaConfigSection } from "../components/config/LocalMediaConfigSection";
 import { MediaMarkersConfigSection } from "../components/config/MediaMarkersConfigSection";
 import { MetadataConfigSection } from "../components/config/MetadataConfigSection";
@@ -61,6 +67,7 @@ import type {
 	ArrsConfig,
 	AuthConfig,
 	ConfigSection,
+	ConfigResponse,
 	HDREnhancementConfig,
 	HealthConfig,
 	ImportConfig,
@@ -82,72 +89,178 @@ import type {
 } from "../types/config";
 import { CONFIG_SECTIONS } from "../types/config";
 
-// Helper function to get icon component
-const getIconComponent = (iconName: string) => {
-	const iconMap = {
-		Folder,
-		Download,
-		Shield,
-		Cog,
-		Cpu,
-		Radio,
-		HardDrive,
-		ShieldAlert,
-		Activity,
-		Wrench,
-		Server,
-		Tv,
-		Link,
-		Network,
-		Sparkles,
-		Sun,
-		ScanSearch,
-		Film,
-	};
-	return iconMap[iconName as keyof typeof iconMap] || Settings;
-};
-
-// Define section groups for modern organization
-const SECTION_GROUPS = [
+type Page = { name: ConfigSection | "system"; label: string; hint: string; icon: LucideIcon };
+const mainPages: Page[] = [
 	{
-		title: "Streamer",
-		sections: ["players", "tube_tv", "local_media", "newznab", "providers", "tater_bumpers"],
+		name: "players",
+		label: "Players",
+		hint: "Pair a device or manage its companion display.",
+		icon: Users,
 	},
 	{
-		title: "Tater",
-		sections: ["tater"],
+		name: "tube_tv",
+		label: "Tube TV",
+		hint: "Choose what plays on your channels and when.",
+		icon: Tv,
 	},
 	{
-		title: "Processing",
-		sections: [
-			"transcoding",
-			"upscaling",
-			"hdr_enhancement",
-			"library_optimizer",
-			"media_markers",
-			"seek_previews",
-			"import",
-			"streaming",
-			"metadata",
-		],
+		name: "tater_bumpers",
+		label: "Tube TV",
+		hint: "Choose where players show Tater Tube bumpers.",
+		icon: Film,
 	},
 	{
-		title: "Integrations",
-		sections: ["processing_nodes", "arrs"],
+		name: "local_media",
+		label: "Media libraries",
+		hint: "Choose the folders players can browse in The Tube and Tape Deck.",
+		icon: Folder,
 	},
 	{
-		title: "Access",
-		sections: ["auth"],
-	},
-	{
-		title: "System",
-		sections: ["system"],
+		name: "game_library",
+		label: "Game library",
+		hint: "Share ROMs with Game Center and match each folder to a system.",
+		icon: Gamepad2,
 	},
 ];
-
-const STREAMER_CONFIG_SECTIONS = new Set<ConfigSection | "system">(
-	SECTION_GROUPS.flatMap((group) => group.sections) as (ConfigSection | "system")[],
-);
+const groups: Record<string, Page[]> = {
+	Playback: [
+		{
+			name: "transcoding",
+			label: "Video conversion",
+			hint: "Hardware transcoding, quality and compatibility",
+			icon: Cpu,
+		},
+		{
+			name: "streaming",
+			label: "Streaming",
+			hint: "Buffering, prefetch and disk cache",
+			icon: Download,
+		},
+		{
+			name: "upscaling",
+			label: "Upscaling",
+			hint: "Improve lower-resolution video",
+			icon: Sparkles,
+		},
+		{
+			name: "hdr_enhancement",
+			label: "HDR enhancement",
+			hint: "Adjust brightness, color and contrast",
+			icon: Sun,
+		},
+	],
+	"Background jobs": [
+		{
+			name: "library_optimizer",
+			label: "Library optimization",
+			hint: "Prepare files for smoother playback",
+			icon: Wrench,
+		},
+		{
+			name: "media_markers",
+			label: "Breaks & credits",
+			hint: "Detect intros, breaks and credits",
+			icon: Film,
+		},
+		{
+			name: "seek_previews",
+			label: "Seek previews",
+			hint: "Generate thumbnails for the timeline",
+			icon: ScanSearch,
+		},
+		{
+			name: "import",
+			label: "NZB processing",
+			hint: "Control how many releases are prepared at once",
+			icon: Activity,
+		},
+	],
+	Connections: [
+		{
+			name: "tater",
+			label: "Tater",
+			hint: "Connect Tater Core and manage recommendations",
+			icon: LinkIcon,
+		},
+		{
+			name: "processing_nodes",
+			label: "Processing nodes",
+			hint: "Pair and monitor other computers",
+			icon: Network,
+		},
+		{
+			name: "arrs",
+			label: "Media managers",
+			hint: "Connect Sonarr and Radarr for replacements",
+			icon: Server,
+		},
+		{
+			name: "providers",
+			label: "Usenet providers",
+			hint: "Add and test NNTP connections",
+			icon: HardDrive,
+		},
+		{
+			name: "newznab",
+			label: "Stream catalog",
+			hint: "Choose what Newznab shows on players",
+			icon: Radio,
+		},
+	],
+	Administration: [
+		{
+			name: "auth",
+			label: "Dashboard access",
+			hint: "Set or change the dashboard password",
+			icon: Shield,
+		},
+		{ name: "system", label: "Server & logs", hint: "Logging, diagnostics and API key", icon: Cog },
+		{
+			name: "metadata",
+			label: "Stream metadata",
+			hint: "Choose where NZB data and cache state are stored",
+			icon: Folder,
+		},
+	],
+};
+function SettingsDirectory({ config }: { config: ConfigResponse }) {
+	const status: Partial<Record<Page["name"], boolean>> = {
+		hdr_enhancement: config.hdr_enhancement?.enabled ?? undefined,
+		upscaling: config.upscaling?.mode ? config.upscaling.mode !== "off" : undefined,
+		library_optimizer: config.library_optimizer?.enabled,
+		media_markers: config.media_markers?.enabled,
+		seek_previews: config.seek_previews?.enabled,
+		newznab: config.newznab?.enabled,
+		auth: config.auth?.login_required,
+	};
+	return (
+		<div className="grid items-start gap-4 md:grid-cols-2">
+			{Object.entries(groups).map(([title, pages]) => (
+				<WorkspacePanel title={title} key={title} className="tube-directory">
+					{pages.map(({ name, label, hint, icon: Icon }) => (
+						<Link className="tube-item" to={`/config/${name}`} key={name}>
+							<span
+								className={`tube-symbol ${title === "Connections" ? "blue" : title === "Background jobs" ? "purple" : ""}`}
+							>
+								<Icon />
+							</span>
+							<span className="flex-1">
+								<strong>{label}</strong>
+								<small>{hint}</small>
+							</span>
+							{status[name] !== undefined && (
+								<span className={`tube-state ${status[name] ? "positive" : ""}`}>
+									{status[name] ? "On" : "Off"}
+								</span>
+							)}
+							<ChevronRight size={16} />
+						</Link>
+					))}
+				</WorkspacePanel>
+			))}
+		</div>
+	);
+}
 
 export function ConfigurationPage() {
 	const { data: config, isLoading, error, refetch } = useConfig();
@@ -156,25 +269,16 @@ export function ConfigurationPage() {
 	const updateConfigSection = useUpdateConfigSection();
 	const { recheckAuth } = useAuth();
 	const { confirmAction } = useConfirm();
-	const navigate = useNavigate();
+
 	const { section } = useParams<{ section: string }>();
 
-	// Get active section from URL parameter, default to player setup.
-	const activeSection = (() => {
-		if (!section) return "players";
-		return STREAMER_CONFIG_SECTIONS.has(section as ConfigSection | "system")
-			? (section as ConfigSection | "system")
-			: "players";
-	})();
-
-	// Redirect to default section if no section is specified, or hidden legacy paths are requested.
-	useEffect(() => {
-		if (!section) {
-			navigate("/config/players", { replace: true });
-		} else if (!STREAMER_CONFIG_SECTIONS.has(section as ConfigSection | "system")) {
-			navigate("/config/players", { replace: true });
-		}
-	}, [section, navigate]);
+	const main = mainPages.find((page) => page.name === section);
+	const page =
+		main ??
+		Object.values(groups)
+			.flat()
+			.find((page) => page.name === section);
+	const activeSection = page?.name;
 
 	const [restartRequiredConfigs, setRestartRequiredConfigs] = useState<string[]>([]);
 	const [isRestartBannerDismissed, setIsRestartBannerDismissed] = useState(() => {
@@ -368,7 +472,7 @@ export function ConfigurationPage() {
 	if (error) {
 		return (
 			<div className="space-y-4">
-				<h1 className="font-bold text-3xl">Configuration</h1>
+				<h1 className="workspace-title">Settings</h1>
 				<ErrorAlert error={error as Error} onRetry={() => refetch()} />
 			</div>
 		);
@@ -377,7 +481,7 @@ export function ConfigurationPage() {
 	if (!config) {
 		return (
 			<div className="space-y-4">
-				<h1 className="font-bold text-3xl">Configuration</h1>
+				<h1 className="workspace-title">Settings</h1>
 				<div className="alert alert-warning">
 					<AlertTriangle className="h-6 w-6" />
 					<div>
@@ -389,314 +493,238 @@ export function ConfigurationPage() {
 		);
 	}
 
+	if (section && !page) return <Navigate to="/config" replace />;
+
 	return (
-		<div className="space-y-6">
-			{/* Header */}
-			<div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-				<div className="flex items-center space-x-3">
-					<div className="shrink-0 rounded-xl bg-primary/10 p-2 shadow-inner">
-						<Settings className="h-8 w-8 text-primary" />
+		<div className="space-y-5">
+			{page && !main && (
+				<Link className="tube-link" to="/config">
+					<ArrowLeft size={14} /> All settings
+				</Link>
+			)}
+			<WorkspaceHeading title={page?.label ?? "Settings"} description={page?.hint}>
+				{(!page || activeSection === "system") && (
+					<div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+						<button
+							type="button"
+							className="btn btn-ghost btn-sm border-base-300 bg-base-100 hover:bg-base-200"
+							onClick={handleReloadConfig}
+							disabled={reloadConfig.isPending}
+						>
+							{reloadConfig.isPending ? (
+								<LoadingSpinner size="sm" />
+							) : (
+								<RefreshCw className="h-4 w-4" />
+							)}
+							Reload
+						</button>
+
+						<button
+							type="button"
+							className="btn btn-error btn-outline btn-sm"
+							onClick={handleRestartServer}
+							disabled={restartServer.isPending}
+						>
+							{restartServer.isPending ? (
+								<LoadingSpinner size="sm" />
+							) : (
+								<Radio className="h-4 w-4" />
+							)}
+							Restart
+						</button>
 					</div>
-					<div className="min-w-0">
-						<h1 className="workspace-title">Configuration</h1>
-						<p className="text-base-content/60 text-xs sm:text-sm">
-							Manage playback, libraries, processing, and integrations.
-						</p>
-					</div>
-				</div>
-
-				<div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-					<button
-						type="button"
-						className="btn btn-ghost btn-sm border-base-300 bg-base-100 hover:bg-base-200"
-						onClick={handleReloadConfig}
-						disabled={reloadConfig.isPending}
-					>
-						{reloadConfig.isPending ? (
-							<LoadingSpinner size="sm" />
-						) : (
-							<RefreshCw className="h-4 w-4" />
-						)}
-						Reload
-					</button>
-
-					<button
-						type="button"
-						className="btn btn-error btn-outline btn-sm"
-						onClick={handleRestartServer}
-						disabled={restartServer.isPending}
-					>
-						{restartServer.isPending ? <LoadingSpinner size="sm" /> : <Radio className="h-4 w-4" />}
-						Restart
-					</button>
-				</div>
-			</div>
-
+				)}
+			</WorkspaceHeading>
 			<RestartRequiredBanner
 				restartRequiredConfigs={restartRequiredConfigs}
 				onDismiss={handleDismissRestartBanner}
 				isDismissed={isRestartBannerDismissed}
 			/>
 
-			<div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(205px,230px)_minmax(0,1fr)]">
-				{/* Modern Sidebar (Stacks on mobile, exactly like Import) */}
-				<div className="min-w-0">
-					{" "}
-					<div className="card border border-base-300 bg-base-100 lg:sticky lg:top-24">
-						<div className="card-body max-h-[calc(100dvh-7rem)] overflow-y-auto p-2.5">
-							{SECTION_GROUPS.map((group) => (
-								<div key={group.title} className="mb-4 last:mb-0">
-									<h3 className="mb-2 px-4 font-bold text-base-content/40 text-xs uppercase tracking-widest">
-										{group.title}
-									</h3>
-									<ul className="menu menu-md gap-1 p-0">
-										{group.sections.map((key) => {
-											const s = CONFIG_SECTIONS[key as ConfigSection | "system"];
-											if (s.hidden) return null;
-											const Icon = getIconComponent(s.icon);
-											const isActive = activeSection === key;
-											return (
-												<li key={key}>
-													<button
-														type="button"
-														aria-current={isActive ? "page" : undefined}
-														className={`flex min-w-0 items-center gap-2 rounded-lg px-3 py-2.5 transition-colors ${
-															isActive
-																? "bg-primary/15 font-semibold text-primary"
-																: "text-base-content/70 hover:bg-base-200"
-														}`}
-														onClick={() => navigate(`/config/${key}`)}
-													>
-														<Icon
-															className={`h-[18px] w-[18px] shrink-0 ${isActive ? "" : "text-base-content/40"}`}
-														/>
-														<div className="min-w-0 flex-1 text-left">
-															<div className="whitespace-normal break-words text-sm">{s.title}</div>
-														</div>
-														{!s.canEdit && (
-															<span className="badge badge-ghost badge-xs text-base-content/70">
-																🔒
-															</span>
-														)}
-													</button>
-												</li>
-											);
-										})}
-									</ul>
-								</div>
-							))}
-						</div>
-					</div>
+			{activeSection === "tater_bumpers" && <TubeTabs />}
+			{!activeSection ? (
+				<SettingsDirectory config={config} />
+			) : (
+				<div key={activeSection} className="tube-settings min-w-0">
+					{activeSection === "auth" && (
+						<AuthConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "import" && (
+						<ImportConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "metadata" && (
+						<MetadataConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "streaming" && (
+						<StreamingConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "transcoding" && (
+						<TranscodingConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "upscaling" && (
+						<UpscalingConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "hdr_enhancement" && (
+						<HDREnhancementConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "library_optimizer" && (
+						<LibraryOptimizerConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "media_markers" && (
+						<MediaMarkersConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "system" && (
+						<SystemConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							onRefresh={async () => {
+								await refetch();
+							}}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "seek_previews" && (
+						<SeekPreviewsConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "providers" && (
+						<ProvidersConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "sabnzbd" && (
+						<SABnzbdConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "arrs" && (
+						<ArrsConfigSection
+							cleanupOnly
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "health" && (
+						<HealthConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "newznab" && (
+						<NewznabConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "game_library" && <GameLibrary />}
+					{activeSection === "local_media" && (
+						<LocalMediaConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "tube_tv" && (
+						<TubeTVConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "tater_bumpers" && (
+						<TaterBumpersConfigSection
+							config={config}
+							onUpdate={handleConfigUpdate}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
+					{activeSection === "players" && (
+						<TaterPlayersConfigSection
+							config={config}
+							onRefresh={async () => {
+								await refetch();
+							}}
+						/>
+					)}
+					{activeSection === "processing_nodes" && <ProcessingNodes configure />}
+					{activeSection === "tater" && <TaterConfigSection />}
+					{![
+						"auth",
+						"import",
+						"metadata",
+						"streaming",
+						"transcoding",
+						"upscaling",
+						"hdr_enhancement",
+						"library_optimizer",
+						"media_markers",
+						"seek_previews",
+						"system",
+						"providers",
+						"sabnzbd",
+						"arrs",
+						"processing_nodes",
+						"health",
+						"newznab",
+						"local_media",
+						"game_library",
+						"tube_tv",
+						"tater_bumpers",
+						"players",
+						"tater",
+					].includes(activeSection) && (
+						<ComingSoonSection
+							sectionName={CONFIG_SECTIONS[activeSection]?.title || activeSection}
+						/>
+					)}
 				</div>
-
-				{/* Modern Content Card — min-w-0 lets grid column shrink so long inputs don’t overflow on narrow viewports */}
-				<div className="min-w-0">
-					{" "}
-					<div className="card overflow-hidden rounded-2xl border border-base-300 bg-base-100">
-						<div className="card-body min-w-0 p-4 sm:p-6">
-							{/* Modern Section Header */}
-							<div className="mb-10 border-base-200 border-b pb-8">
-								<div className="mb-2 flex items-start space-x-5 sm:items-center">
-									<div className="shrink-0 rounded-2xl bg-primary/10 p-4 shadow-inner">
-										{(() => {
-											const Icon = getIconComponent(CONFIG_SECTIONS[activeSection].icon);
-											return <Icon className="h-8 w-8 text-primary" />;
-										})()}
-									</div>
-									<div className="min-w-0 flex-1">
-										<h2 className="break-words font-bold text-3xl text-base-content tracking-tight">
-											{CONFIG_SECTIONS[activeSection].title}
-										</h2>
-										<p className="mt-1 max-w-2xl break-words text-base-content/60 text-sm leading-relaxed">
-											{CONFIG_SECTIONS[activeSection].description}
-										</p>
-									</div>
-								</div>
-							</div>
-
-							<div
-								className={`mx-auto w-full min-w-0 ${activeSection === "providers" ? "max-w-none" : "max-w-4xl"}`}
-							>
-								{activeSection === "auth" && (
-									<AuthConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "import" && (
-									<ImportConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "metadata" && (
-									<MetadataConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "streaming" && (
-									<StreamingConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "transcoding" && (
-									<TranscodingConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "upscaling" && (
-									<UpscalingConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "hdr_enhancement" && (
-									<HDREnhancementConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "library_optimizer" && (
-									<LibraryOptimizerConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "media_markers" && (
-									<MediaMarkersConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "system" && (
-									<SystemConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										onRefresh={async () => {
-											await refetch();
-										}}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "seek_previews" && (
-									<SeekPreviewsConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "providers" && (
-									<ProvidersConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "sabnzbd" && (
-									<SABnzbdConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "arrs" && (
-									<ArrsConfigSection
-										cleanupOnly
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "health" && (
-									<HealthConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "newznab" && (
-									<NewznabConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "local_media" && (
-									<LocalMediaConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "tube_tv" && (
-									<TubeTVConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "tater_bumpers" && (
-									<TaterBumpersConfigSection
-										config={config}
-										onUpdate={handleConfigUpdate}
-										isUpdating={updateConfigSection.isPending}
-									/>
-								)}
-								{activeSection === "players" && (
-									<TaterPlayersConfigSection
-										config={config}
-										onRefresh={async () => {
-											await refetch();
-										}}
-									/>
-								)}
-								{activeSection === "processing_nodes" && <ProcessingNodes configure />}
-								{activeSection === "tater" && <TaterConfigSection />}
-								{![
-									"auth",
-									"import",
-									"metadata",
-									"streaming",
-									"transcoding",
-									"upscaling",
-									"hdr_enhancement",
-									"library_optimizer",
-									"media_markers",
-									"seek_previews",
-									"system",
-									"providers",
-									"sabnzbd",
-									"arrs",
-									"processing_nodes",
-									"health",
-									"newznab",
-									"local_media",
-									"tube_tv",
-									"tater_bumpers",
-									"players",
-									"tater",
-								].includes(activeSection) && (
-									<ComingSoonSection
-										sectionName={CONFIG_SECTIONS[activeSection]?.title || activeSection}
-									/>
-								)}
-							</div>
-						</div>
-					</div>
-				</div>
-			</div>
+			)}
 		</div>
 	);
 }
