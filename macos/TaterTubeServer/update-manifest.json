@@ -1,7 +1,7 @@
 {
-  "version": "2.4.2",
-  "build": 180,
-  "url": "https://github.com/TaterTotterson/tater-tube-server/releases/download/v2.4.2/Tater-Tube-Server-v2.4.2.zip",
-  "sha256": "a57f3b50028f2e09a03e886b1cac35d0e63ebf2c017801ac039bdbb6c5bc3a51",
-  "notes": "Tater Tube Server macOS update v2.4.2."
+  "version": "2.6.0",
+  "build": 182,
+  "url": "https://github.com/TaterTotterson/tater-tube-server/releases/download/v2.6.0/Tater-Tube-Server-v2.6.0.zip",
+  "sha256": "1d4ddc33bed56418a8db1617b9fad1578fe5ff0a3ec909d9df5bd968788fd0cb",
+  "notes": "Tater Tube Server macOS update v2.6.0."
 }
