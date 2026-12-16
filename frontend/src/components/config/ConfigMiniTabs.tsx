@@ -10,6 +10,7 @@ export interface ConfigMiniTab {
 interface ConfigMiniTabsProps<T extends string> {
 	tabs: Array<ConfigMiniTab & { id: T }>;
 	activeTab: T;
+	label?: string;
 	onChange: (tab: T) => void;
 }
 
@@ -17,9 +18,10 @@ export function ConfigMiniTabs<T extends string>({
 	tabs,
 	activeTab,
 	onChange,
+	label = "Sections",
 }: ConfigMiniTabsProps<T>) {
 	return (
-		<div className="tube-tabs">
+		<fieldset className="tube-tabs" aria-label={label}>
 			{tabs.map((tab) => {
 				const isActive = tab.id === activeTab;
 				return (
@@ -39,6 +41,6 @@ export function ConfigMiniTabs<T extends string>({
 					</button>
 				);
 			})}
-		</div>
+		</fieldset>
 	);
 }

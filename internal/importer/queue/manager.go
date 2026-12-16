@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 )
@@ -316,6 +317,14 @@ func (m *Manager) workerLoop(workerID int, loopCtx context.Context) {
 			return
 		}
 	}
+}
+
+// SetPlaybackSignal applies to future claims, independently of manual pause
+// and without interrupting an import already updating the library.
+func (m *Manager) SetPlaybackSignal(playback background.Playback) {
+	m.claimMu.Lock()
+	defer m.claimMu.Unlock()
+	m.claimer.playback = playback
 }
 
 // processNextItem claims and processes the next queue item

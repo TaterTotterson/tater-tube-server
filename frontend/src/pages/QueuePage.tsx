@@ -405,6 +405,23 @@ function PlaybackActivity() {
 				</div>
 			</section>
 
+			<div className="mb-4">
+				<ConfigMiniTabs<SourceFilter>
+					label="Playback source"
+					tabs={[
+						{ id: "all", label: "All Sources" },
+						{ id: "tube-tv", label: "Tube TV" },
+						{ id: "local", label: "Local" },
+						{ id: "nzb", label: "NZB Stream" },
+						{ id: "other", label: "Other" },
+					]}
+					activeTab={source}
+					onChange={(value) => {
+						setSource(value);
+						setPage(1);
+					}}
+				/>
+			</div>
 			<div className="flex flex-col gap-3 sm:flex-row">
 				<label className="input input-bordered flex min-w-0 flex-1 items-center gap-2">
 					<Search className="h-4 w-4 shrink-0 text-base-content/40" />
@@ -419,21 +436,7 @@ function PlaybackActivity() {
 						}}
 					/>
 				</label>
-				<select
-					className="select select-bordered w-full sm:w-44"
-					value={source}
-					onChange={(event) => {
-						setSource(event.target.value as SourceFilter);
-						setPage(1);
-					}}
-					aria-label="Filter playback source"
-				>
-					<option value="all">All Sources</option>
-					<option value="tube-tv">Tube TV</option>
-					<option value="local">Local</option>
-					<option value="nzb">NZB Stream</option>
-					<option value="other">Other</option>
-				</select>
+
 				<select
 					className="select select-bordered w-full sm:w-36"
 					value={pageSize}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/TaterTotterson/tater-tube-server/internal/metadata"
@@ -15,6 +16,7 @@ import (
 // StremioCleanupService periodically removes expired Stremio-originated queue items
 // along with their associated .meta files, storage directory, and persistent NZB files.
 type StremioCleanupService struct {
+	Playback        background.Playback
 	queueRepo       *database.Repository
 	metadataService *metadata.MetadataService
 	configGetter    config.ConfigGetter
@@ -44,6 +46,9 @@ func (s *StremioCleanupService) StartCleanup(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if s.Playback.Wait(ctx) != nil {
+					return
+				}
 				s.cleanupExpired(ctx)
 			}
 		}
@@ -64,6 +69,9 @@ func (s *StremioCleanupService) cleanupExpired(ctx context.Context) {
 	}
 
 	for _, item := range items {
+		if ctx.Err() != nil || s.Playback.Active() {
+			return
+		}
 		s.deleteItem(ctx, item)
 	}
 

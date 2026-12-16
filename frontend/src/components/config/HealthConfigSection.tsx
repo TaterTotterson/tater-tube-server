@@ -430,12 +430,11 @@ export function HealthConfigSection({
 
 				{/* Advanced Performance & Logic */}
 				{activeTab === "advanced" && (
-					<div className="collapse-arrow collapse rounded-2xl border-2 border-base-300/80 bg-base-200/60">
-						<input type="checkbox" />
-						<div className="collapse-title font-bold text-base-content/80 text-sm uppercase tracking-widest">
+					<div className="workspace-panel">
+						<div className="font-bold text-base-content/80 text-sm uppercase tracking-widest">
 							Performance & Deep Validation
 						</div>
-						<div className="collapse-content space-y-8">
+						<div className="space-y-8">
 							{/* Sub-group A: Validation */}
 							<div className="pt-4">
 								<h5 className="font-bold text-base-content/70 text-xs uppercase tracking-widest">

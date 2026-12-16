@@ -1,6 +1,7 @@
 package gamelibrary
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 )
 
 type Library struct {
@@ -85,6 +88,14 @@ func store(file string, v any) error {
 
 // One immutable snapshot serves readers while a replacement is built.
 func (l *Library) Start(dir string, requested *Settings) bool {
+	return l.start(context.Background(), dir, requested, nil)
+}
+
+func (l *Library) StartAutomatic(ctx context.Context, dir string, playback background.Playback) bool {
+	return l.start(ctx, dir, nil, playback)
+}
+
+func (l *Library) start(ctx context.Context, dir string, requested *Settings, playback background.Playback) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.running {
@@ -113,13 +124,16 @@ func (l *Library) Start(dir string, requested *Settings) bool {
 	l.running = true
 	l.failure = ""
 	go func() {
-		idx, err := Scan(cfg)
+		idx, err := scan(cfg, playback.Checkpoint(ctx))
 		if err == nil && requested != nil {
 			err = store(filepath.Join(dir, "settings.json"), cfg)
 		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		l.running = false
+		if ctx.Err() != nil {
+			return
+		}
 		if err != nil {
 			l.failure = err.Error()
 			if l.idx == nil && requested == nil {

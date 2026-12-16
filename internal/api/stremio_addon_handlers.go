@@ -383,7 +383,9 @@ func (s *Server) handleStremioAddonPlay(c *fiber.Ctx) error {
 		if items, e := s.queueRepo.ListQueueItems(ctx, nil, safeFilename, "", 1, 0, "updated_at", "desc"); e == nil && len(items) > 0 {
 			it := items[0]
 			switch it.Status {
-			case database.QueueStatusPending, database.QueueStatusProcessing, database.QueueStatusPaused:
+			case database.QueueStatusPending:
+				return s.prioritizePlaybackImport(ctx, it)
+			case database.QueueStatusProcessing, database.QueueStatusPaused:
 				return it.ID, nil
 			case database.QueueStatusCompleted:
 				reusable := it.StoragePath != nil && *it.StoragePath != ""

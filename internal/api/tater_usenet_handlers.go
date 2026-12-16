@@ -542,7 +542,9 @@ func (s *Server) handleTaterUsenetPlay(c *fiber.Ctx) error {
 		if activeItems, e := s.queueRepo.ListQueueItems(workCtx, nil, safeFilename, "", 1, 0, "updated_at", "desc"); e == nil && len(activeItems) > 0 {
 			it := activeItems[0]
 			switch it.Status {
-			case database.QueueStatusPending, database.QueueStatusProcessing, database.QueueStatusPaused:
+			case database.QueueStatusPending:
+				return s.prioritizePlaybackImport(workCtx, it)
+			case database.QueueStatusProcessing, database.QueueStatusPaused:
 				return it.ID, nil
 			}
 		}
@@ -3316,4 +3318,15 @@ func formatTaterBytes(bytes int64) string {
 		return fmt.Sprintf("%.1f %s", value, units[unit])
 	}
 	return fmt.Sprintf("%.0f %s", value, units[unit])
+}
+
+// A play request can join a regular import which would otherwise wait for
+// the other viewers to stop. Never unpause a manually held item.
+func (s *Server) prioritizePlaybackImport(ctx context.Context, item *database.ImportQueueItem) (int64, error) {
+	if item.Status == database.QueueStatusPending && item.Priority != database.QueuePriorityHigh {
+		if err := s.queueRepo.UpdateQueueItemPriority(ctx, item.ID, database.QueuePriorityHigh); err != nil {
+			return 0, fmt.Errorf("prioritize playback import: %w", err)
+		}
+	}
+	return item.ID, nil
 }

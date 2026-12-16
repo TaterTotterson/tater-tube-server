@@ -1,3 +1,4 @@
+import { ConfigMiniTabs } from "../components/config/ConfigMiniTabs";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Archive, ChevronLeft, ChevronRight, Search, ShieldAlert, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -101,6 +102,24 @@ export function LibraryCleanupPage() {
 					)
 				}
 			>
+				<div className="mb-4">
+					<ConfigMiniTabs
+						label="Finding status"
+						tabs={[
+							{ id: "review", label: "Needs review" },
+							{ id: "all", label: "All findings" },
+							{ id: "quarantined", label: "Quarantined" },
+							{ id: "replacement requested", label: "Replacement requested" },
+							{ id: "deleted", label: "Deleted" },
+							{ id: "dismissed", label: "Dismissed" },
+						]}
+						activeTab={status}
+						onChange={(value) => {
+							setStatus(value);
+							setOffset(0);
+						}}
+					/>
+				</div>
 				<div className="mb-4 flex flex-wrap gap-2">
 					<label className="input min-w-0 grow">
 						<Search size={16} aria-hidden="true" />
@@ -115,22 +134,6 @@ export function LibraryCleanupPage() {
 							}}
 						/>
 					</label>
-					<select
-						className="select w-auto"
-						aria-label="Filter by status"
-						value={status}
-						onChange={(event) => {
-							setStatus(event.target.value);
-							setOffset(0);
-						}}
-					>
-						<option value="review">Needs review</option>
-						<option value="all">All findings</option>
-						<option value="quarantined">Quarantined</option>
-						<option value="replacement requested">Replacement requested</option>
-						<option value="deleted">Deleted</option>
-						<option value="dismissed">Dismissed</option>
-					</select>
 				</div>
 				{notice && (
 					<p
@@ -166,14 +169,14 @@ export function LibraryCleanupPage() {
 							<p className="mt-3 text-sm">
 								{row.task} · {workspaceBytes(row.size)} · {workspaceDate(row.detected_at)}
 							</p>
-							<details className="mt-2 text-sm">
-								<summary className="cursor-pointer text-base-content/70">
-									Diagnostic evidence
-								</summary>
-								<p className="mt-2 break-words whitespace-pre-wrap text-base-content/65">
-									{row.evidence}
-								</p>
-							</details>
+							{row.evidence && (
+								<div className="mt-2 text-sm">
+									<strong className="text-base-content/70">Diagnostic evidence</strong>
+									<p className="mt-2 break-words whitespace-pre-wrap text-base-content/65">
+										{row.evidence}
+									</p>
+								</div>
+							)}
 							{row.manager && <p className="mt-2 text-xs text-base-content/70">{row.manager}</p>}
 							{row.quarantine_path && (
 								<p className="mt-1 break-all text-xs text-base-content/65">

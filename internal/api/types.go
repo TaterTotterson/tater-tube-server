@@ -383,10 +383,11 @@ type APIError struct {
 
 // APIMeta represents metadata for paginated responses
 type APIMeta struct {
-	Total  int `json:"total"`
-	Limit  int `json:"limit"`
-	Offset int `json:"offset"`
-	Count  int `json:"count"`
+	PlaybackActive bool `json:"playback_active,omitempty"`
+	Total          int  `json:"total"`
+	Limit          int  `json:"limit"`
+	Offset         int  `json:"offset"`
+	Count          int  `json:"count"`
 }
 
 // Pagination represents pagination parameters

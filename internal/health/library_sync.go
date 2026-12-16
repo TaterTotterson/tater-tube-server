@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/TaterTotterson/tater-tube-server/internal/metadata"
@@ -62,6 +63,7 @@ type UsedFiles struct {
 
 // LibrarySyncWorker manages automatic health check library synchronization
 type LibrarySyncWorker struct {
+	Playback        background.Playback
 	metadataService *metadata.MetadataService
 	healthRepo      *database.HealthRepository
 	configGetter    config.ConfigGetter
@@ -247,6 +249,12 @@ func (lsw *LibrarySyncWorker) run(ctx context.Context) {
 			slog.InfoContext(ctx, "Library sync worker stopped by context")
 			return
 		case <-ticker.C:
+			// Keep listening for manual requests while automatic sync waits.
+			if lsw.Playback.Active() {
+				ticker.Reset(min(interval, 5*time.Second))
+				continue
+			}
+			ticker.Reset(interval)
 			lsw.safeSyncLibrary(ctx, false)
 		case <-lsw.manualTrigger:
 			slog.InfoContext(ctx, "Manual library sync trigger received")

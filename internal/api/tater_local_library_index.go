@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/gofiber/fiber/v2"
 )
@@ -198,6 +199,7 @@ type taterMusicArtworkStore struct {
 }
 
 type taterLocalLibraryScanStatus struct {
+	automatic             bool
 	Running               bool                            `json:"running"`
 	Phase                 string                          `json:"phase"`
 	Message               string                          `json:"message,omitempty"`
@@ -247,6 +249,7 @@ type taterLocalLibraryScanRequest struct {
 }
 
 type taterLocalLibraryScanOptions struct {
+	Playback        background.Playback
 	Incremental     bool
 	CategoryIDs     map[string]struct{}
 	RefreshMetadata bool
@@ -476,7 +479,7 @@ func taterLocalLibraryEnabled(cat config.LocalMediaCategory) bool {
 	return cat.Enabled == nil || *cat.Enabled
 }
 
-func countTaterLocalLibraryFiles(ctx context.Context, cfg *config.Config) (int, error) {
+func countTaterLocalLibraryFiles(cfg *config.Config, checkpoint func() error) (int, error) {
 	if cfg == nil {
 		return 0, fmt.Errorf("configuration is unavailable")
 	}
@@ -493,7 +496,7 @@ func countTaterLocalLibraryFiles(ctx context.Context, cfg *config.Config) (int, 
 				continue
 			}
 			err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-				if err := ctx.Err(); err != nil {
+				if err := checkpoint(); err != nil {
 					return err
 				}
 				if walkErr != nil {
@@ -547,6 +550,10 @@ func scanTaterLocalLibraryWithOptions(
 	if cfg == nil {
 		return index, fmt.Errorf("configuration is unavailable")
 	}
+	checkpoint := options.Playback.Checkpoint(ctx)
+	if err := checkpoint(); err != nil {
+		return index, err
+	}
 	totalFiles := 0
 	if !options.Incremental {
 		if progress != nil {
@@ -555,7 +562,7 @@ func scanTaterLocalLibraryWithOptions(
 			})
 		}
 		var err error
-		totalFiles, err = countTaterLocalLibraryFiles(ctx, cfg)
+		totalFiles, err = countTaterLocalLibraryFiles(cfg, checkpoint)
 		if err != nil {
 			return index, err
 		}
@@ -611,7 +618,7 @@ func scanTaterLocalLibraryWithOptions(
 				continue
 			}
 			err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-				if err := ctx.Err(); err != nil {
+				if err := checkpoint(); err != nil {
 					return err
 				}
 				if walkErr != nil {
@@ -741,7 +748,7 @@ func scanTaterLocalLibraryWithOptions(
 		index.Categories = append(index.Categories, category)
 	}
 	if err := probeTaterLocalLibraryDurations(
-		ctx, cfg, &index, durationJobs, filesScanned, totalFiles, progress,
+		ctx, cfg, &index, durationJobs, filesScanned, totalFiles, progress, options.Playback,
 	); err != nil {
 		return index, err
 	}
@@ -763,6 +770,7 @@ func probeTaterLocalLibraryDurations(
 	filesScanned int,
 	filesTotal int,
 	progress func(taterLocalLibraryScanProgress),
+	playback background.Playback,
 ) error {
 	if len(jobs) == 0 || index == nil {
 		return ctx.Err()
@@ -777,6 +785,9 @@ func probeTaterLocalLibraryDurations(
 		go func() {
 			defer workers.Done()
 			for job := range jobQueue {
+				if playback.Wait(ctx) != nil {
+					return
+				}
 				mediaInfo, err := probeTaterPlaybackMedia(ctx, cfg, job.Path)
 				select {
 				case results <- taterLocalDurationProbeResult{
@@ -1210,6 +1221,10 @@ func taterLocalVideoNeedsAttention(video taterLocalVideoIndex) bool {
 
 func (s *Server) getTaterLocalLibraryScanStatusWithMonitor(cfg *config.Config) taterLocalLibraryScanStatus {
 	status := getTaterLocalLibraryScanStatus(cfg)
+	if status.Running && status.automatic && s.processingPlaybackActive() {
+		status.Phase = "waiting"
+		status.Message = "Paused while someone is watching"
+	}
 	monitor := s.getTaterLocalLibraryMonitorStatus()
 	status.Monitor = &monitor
 	return status
@@ -1373,8 +1388,12 @@ func runTaterLocalLibraryScan(
 	cfg *config.Config,
 	request taterLocalLibraryScanRequest,
 ) (taterLocalLibraryIndex, error) {
-	if request.ScanMediaMarkers {
-		return runTaterMediaMarkerScan(cfg)
+	return runLocalScan(context.Background(), cfg, request, nil)
+}
+
+func runLocalScan(ctx context.Context, cfg *config.Config, request taterLocalLibraryScanRequest, playback background.Playback) (taterLocalLibraryIndex, error) {
+	if playback != nil {
+		updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) { status.automatic = true })
 	}
 	previous, _ := readTaterLocalLibraryIndex(cfg)
 	categoryIDs := make(map[string]struct{}, len(request.CategoryIDs))
@@ -1383,7 +1402,7 @@ func runTaterLocalLibraryScan(
 			categoryIDs[categoryID] = struct{}{}
 		}
 	}
-	index, err := scanTaterLocalLibraryWithOptions(context.Background(), cfg, previous, func(progress taterLocalLibraryScanProgress) {
+	index, err := scanTaterLocalLibraryWithOptions(ctx, cfg, previous, func(progress taterLocalLibraryScanProgress) {
 		updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
 			status.Phase = progress.Phase
 			status.FilesScanned = progress.FilesScanned
@@ -1392,7 +1411,7 @@ func runTaterLocalLibraryScan(
 			setTaterLocalLibraryProgress(status, progress.Current, progress.Total)
 		})
 	}, taterLocalLibraryScanOptions{
-		Incremental: request.Incremental, CategoryIDs: categoryIDs,
+		Playback: playback, Incremental: request.Incremental, CategoryIDs: categoryIDs,
 		RefreshMetadata: request.RefreshMetadata,
 	})
 	if err == nil && request.ScrapeMissingArtwork {
@@ -1408,7 +1427,7 @@ func runTaterLocalLibraryScan(
 				status.Message = "Finding album artwork, genres, and NFO metadata"
 				setTaterLocalLibraryProgress(status, 0, 0)
 			})
-			err = scrapeTaterMissingAlbumArtwork(context.Background(), cfg, &index, func(progress taterMusicEnrichmentProgress) {
+			err = scrapeTaterMissingAlbumArtwork(ctx, cfg, &index, func(progress taterMusicEnrichmentProgress) {
 				musicArtworkFound = progress.ArtworkFound
 				musicMetadataFound = progress.MetadataFound
 				updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
@@ -1431,7 +1450,7 @@ func runTaterLocalLibraryScan(
 				status.Message = "Finding movie and TV artwork and metadata"
 				setTaterLocalLibraryProgress(status, 0, 0)
 			})
-			err = scrapeTaterMissingVideoArtwork(context.Background(), cfg, &index, artworkType, func(progress taterVideoArtworkProgress) {
+			err = scrapeTaterMissingVideoArtwork(ctx, cfg, &index, artworkType, func(progress taterVideoArtworkProgress) {
 				updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
 					status.VideosProcessed = progress.VideosProcessed
 					status.VideosTotal = progress.VideosTotal
@@ -1444,6 +1463,9 @@ func runTaterLocalLibraryScan(
 				})
 			})
 		}
+	}
+	if err == nil {
+		err = playback.Wait(ctx)
 	}
 	if err == nil {
 		index.GeneratedAt = time.Now().UTC()
@@ -1503,7 +1525,14 @@ func (s *Server) handleLocalMediaScan(c *fiber.Ctx) error {
 		return RespondConflict(c, "A local media scan is already running", status.Message)
 	}
 	go func() {
-		if index, err := runTaterLocalLibraryScan(cfg, request); err == nil {
+		var index taterLocalLibraryIndex
+		var err error
+		if request.ScanMediaMarkers {
+			index, err = s.runTaterMediaMarkerScan(cfg)
+		} else {
+			index, err = runTaterLocalLibraryScan(cfg, request)
+		}
+		if err == nil {
 			if s.config == nil || !s.config.Processor {
 				taterTVRefreshGuideAfterLibraryChange(cfg)
 			}

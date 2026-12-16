@@ -17,7 +17,10 @@ func (s *Server) runGameLibrary(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Minute)
 	defer ticker.Stop()
 	for {
-		s.games.Start(s.gameDir(), nil)
+		if s.BackgroundPlayback().Wait(ctx) != nil {
+			return
+		}
+		s.games.StartAutomatic(ctx, s.gameDir(), s.BackgroundPlayback())
 		select {
 		case <-ctx.Done():
 			return

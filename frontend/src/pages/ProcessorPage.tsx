@@ -46,7 +46,9 @@ function JobProgress({ job }: { job: ProcessorJob }) {
 				<WorkStatus state={job.state} />
 			</div>
 			{(job.file || job.message) && (
-				<p className="mt-2 break-all text-sm text-base-content/70">{job.file || job.message}</p>
+				<p className="mt-2 break-all text-sm text-base-content/70">
+					{job.state === "waiting" && job.message ? job.message : job.file || job.message}
+				</p>
 			)}
 			{job.running && (
 				<progress

@@ -281,7 +281,9 @@ func (s *Server) handleNzbStreams(c *fiber.Ctx) error {
 		if activeItems, e := s.queueRepo.ListQueueItems(workCtx, nil, safeFilename, "", 1, 0, "updated_at", "desc"); e == nil && len(activeItems) > 0 {
 			it := activeItems[0]
 			switch it.Status {
-			case database.QueueStatusPending, database.QueueStatusProcessing, database.QueueStatusPaused:
+			case database.QueueStatusPending:
+				return s.prioritizePlaybackImport(workCtx, it)
+			case database.QueueStatusProcessing, database.QueueStatusPaused:
 				return it.ID, nil
 			}
 		}

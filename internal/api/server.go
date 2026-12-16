@@ -153,6 +153,10 @@ func NewServer(
 		taterDisplayWake:               make(chan taterDisplayWork, 64),
 	}
 
+	if importService != nil {
+		importService.SetPlaybackSignal(server.BackgroundPlayback())
+	}
+
 	// Wire stream-activity ↔ pool admission. Streams notify the pool when they
 	// start/stop; the pool reads the active stream count to pick its
 	// adaptive import cap.
@@ -457,6 +461,7 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 
 	api.Get("/files/info", s.handleGetFileMetadata)
 	api.Get("/files/active-streams", s.handleGetActiveStreams)
+	api.Get(dashboardArtworkPath+":key", s.handleDashboardPoster)
 	api.Delete("/files/active-streams/:id", s.handleKillStream)
 	api.Get("/files/streams/history", s.handleGetStreamHistory)
 	api.Get("/files/export-nzb", s.handleExportMetadataToNZB)
@@ -655,14 +660,19 @@ func (s *Server) runTVGuidePlanner(ctx context.Context) {
 		// Retain Tube TV's index-maintenance fallback for guide safety. Normal
 		// new/changed media discovery belongs to the independent local-library
 		// scanner and does not depend on Tube TV being enabled.
-		if needed, message := taterLocalLibraryIndexNeedsMaintenance(cfg); needed {
+		var needed bool
+		var message string
+		if !s.processingPlaybackActive() {
+			needed, message = taterLocalLibraryIndexNeedsMaintenance(cfg)
+		}
+		if needed {
 			scanCfg := cfg.DeepCopy()
 			previous, _ := readTaterLocalLibraryIndex(scanCfg)
 			if !beginTaterLocalLibraryScan(scanCfg, message) {
 				return
 			}
 			slog.InfoContext(ctx, "Maintaining local media index before refreshing Tube TV guide", "reason", message)
-			index, err := runTaterLocalLibraryScan(scanCfg, taterLocalLibraryScanRequest{})
+			index, err := runLocalScan(ctx, scanCfg, taterLocalLibraryScanRequest{}, s.BackgroundPlayback())
 			if err != nil {
 				slog.WarnContext(ctx, "Failed to maintain local media index", "error", err)
 				return
@@ -721,6 +731,9 @@ func (s *Server) handleGetActiveStreams(c *fiber.Ctx) error {
 		streams = filteredStreams
 	}
 
+	if c.Query("artwork") == "dashboard" {
+		streams = dashboardStreams(streams)
+	}
 	return RespondSuccess(c, streams)
 }
 

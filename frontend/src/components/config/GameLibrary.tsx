@@ -1,3 +1,4 @@
+import { ConfigMiniTabs } from "./ConfigMiniTabs";
 import { Link, useSearchParams } from "react-router-dom";
 import { useGameLibrary } from "../../hooks/useWorkspace";
 import { useConfirm } from "../../contexts/ModalContext";
@@ -10,6 +11,7 @@ import { FolderPickerModal } from "./FolderPickerModal";
 
 export function GameLibrary() {
 	const client = useQueryClient();
+	const [tab, setTab] = useState<"systems" | "folders" | "options">();
 	const [draft, setDraft] = useState<GameSettings>();
 	const [picker, setPicker] = useState<"root" | "bios">();
 	const [params] = useSearchParams();
@@ -26,11 +28,13 @@ export function GameLibrary() {
 	useEffect(() => {
 		if (save.isSuccess && !data?.running && !data?.failure) {
 			setDraft(undefined);
+			setTab(undefined);
 			setReview(false);
 			save.reset();
 		}
 	}, [save.isSuccess, data?.running, data?.failure, save.reset]);
 	if (!data) return <output>{query.error?.message || "Loading game library…"}</output>;
+	const view = tab ?? (data.settings.root ? "systems" : "folders");
 	const cfg = draft ?? data.settings;
 	const busy = save.isPending || data.running;
 	const rootChanged = cfg.root !== data.settings.root;
@@ -51,16 +55,19 @@ export function GameLibrary() {
 					Pair player
 				</Link>
 			</div>
+			<ConfigMiniTabs
+				label="Game library sections"
+				tabs={[
+					{ id: "systems", label: "Systems", count: unresolved || undefined },
+					{ id: "folders", label: "ROM & BIOS folders" },
+					{ id: "options", label: "Scanning & covers" },
+				]}
+				activeTab={view}
+				onChange={setTab}
+			/>
 			<fieldset className="space-y-4" disabled={busy}>
-				<details
-					className="workspace-panel tube-disclosure"
-					open={!data.settings.root || rootChanged || undefined}
-				>
-					<summary>
-						Library folders &amp; options{" "}
-						<span className="tube-muted ml-2 break-all">{cfg.root || "Choose a ROM folder"}</span>
-					</summary>
-					<div className="space-y-4">
+				{view === "folders" && (
+					<section className="workspace-panel space-y-4">
 						<p className="tube-muted">
 							Files stay in place. In Docker, use the folder path inside the container.
 						</p>
@@ -83,6 +90,10 @@ export function GameLibrary() {
 								</div>
 							</div>
 						))}
+					</section>
+				)}
+				{view === "options" && (
+					<section className="workspace-panel space-y-4">
 						<label className="flex items-center gap-3 text-sm">
 							<input
 								type="checkbox"
@@ -107,8 +118,16 @@ export function GameLibrary() {
 								</span>
 							</span>
 						</label>
-					</div>
-				</details>
+					</section>
+				)}
+				{view === "systems" && !cfg.root && !rootChanged && (
+					<section className="workspace-panel space-y-3">
+						<p>Choose a ROM folder to match your games to systems.</p>
+						<button type="button" className="btn btn-outline" onClick={() => setTab("folders")}>
+							Choose a folder
+						</button>
+					</section>
+				)}
 				{rootChanged && (
 					<p className="text-sm">
 						{cfg.root
@@ -117,7 +136,7 @@ export function GameLibrary() {
 					</p>
 				)}
 
-				{!rootChanged && data.settings.root && (
+				{view === "systems" && !rootChanged && data.settings.root && (
 					<>
 						<div className="grid grid-cols-3 gap-3">
 							{[

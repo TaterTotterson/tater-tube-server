@@ -248,6 +248,13 @@ func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]stri
 }
 
 func Scan(cfg Settings) (*Index, error) {
+	return scan(cfg, func() error { return nil })
+}
+
+func scan(cfg Settings, checkpoint func() error) (*Index, error) {
+	if err := checkpoint(); err != nil {
+		return nil, err
+	}
 	idx := &Index{Settings: cfg, covers: map[string]string{}, files: map[string]entry{}, games: map[string]bool{}, Folders: []Folder{}, Catalog: Catalog{Games: []Game{}, BIOS: map[string][]File{}}}
 	if cfg.Root == "" {
 		return idx, nil
@@ -280,6 +287,9 @@ func Scan(cfg Settings) (*Index, error) {
 		}
 	}
 	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		if err := checkpoint(); err != nil {
+			return err
+		}
 		if err != nil {
 			return err
 		}
@@ -361,6 +371,9 @@ func Scan(cfg Settings) (*Index, error) {
 	// ambiguous formats alone never select a system.
 	possible := map[string]map[string]bool{}
 	for _, rel := range candidates {
+		if err := checkpoint(); err != nil {
+			return nil, err
+		}
 		key := parents[path.Dir(rel)]
 		if folders[key].Match != "" {
 			continue
@@ -392,6 +405,9 @@ func Scan(cfg Settings) (*Index, error) {
 	sort.Slice(idx.Folders, func(i, j int) bool { return idx.Folders[i].Path < idx.Folders[j].Path })
 	tracks := map[string]bool{}
 	for _, rel := range candidates {
+		if err := checkpoint(); err != nil {
+			return nil, err
+		}
 		key := parents[path.Dir(rel)]
 		id := cfg.Mappings[key]
 		if id == "" {
@@ -440,6 +456,9 @@ func Scan(cfg Settings) (*Index, error) {
 		}
 		defer b.Close()
 		err = fs.WalkDir(b.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+			if err := checkpoint(); err != nil {
+				return err
+			}
 			if err != nil {
 				return err
 			}

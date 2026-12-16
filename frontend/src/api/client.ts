@@ -682,7 +682,7 @@ class APIClient {
 	}
 
 	async getActiveStreams() {
-		return this.request<ActiveStream[]>("/files/active-streams");
+		return this.request<ActiveStream[]>("/files/active-streams?artwork=dashboard");
 	}
 
 	async getStreamHistory() {

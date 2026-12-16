@@ -680,7 +680,7 @@ export function LibraryOptimizerConfigSection({
 						<div className="grid gap-3 lg:grid-cols-2">
 							<ToggleRow
 								label="Pause for playback"
-								description="Finish the current FFmpeg step, then wait while anyone is streaming."
+								description="Pause while anyone is watching. Linux and macOS can suspend an active conversion and resume it in place."
 								checked={data.pause_during_playback}
 								disabled={isReadOnly}
 								onChange={(pause_during_playback) => updateData({ ...data, pause_during_playback })}
@@ -949,7 +949,9 @@ export function LibraryOptimizerConfigSection({
 							<div className="mt-5 rounded-2xl border border-base-300 bg-base-100/55 p-4">
 								<div className="flex flex-wrap items-center justify-between gap-2">
 									<div className="flex items-center gap-2">
-										{status.running ? (
+										{status.running && (status.state === "waiting" || status.state === "paused") ? (
+											<Clock3 className="h-5 w-5 text-warning" />
+										) : status.running ? (
 											<span className="loading loading-spinner loading-sm text-primary" />
 										) : (
 											<CheckCircle2 className="h-5 w-5 text-success" />
@@ -959,7 +961,7 @@ export function LibraryOptimizerConfigSection({
 									{status.waiting_for_playback && (
 										<span className="badge badge-warning badge-outline">
 											<Clock3 className="mr-1 h-3.5 w-3.5" />
-											Waiting for playback
+											Paused for playback
 										</span>
 									)}
 									{status.waiting_for_media_markers && (

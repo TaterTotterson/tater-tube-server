@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs"
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/TaterTotterson/tater-tube-server/internal/httpclient"
@@ -372,6 +373,10 @@ func (s *Service) HandleFailure(ctx context.Context, item *database.ImportQueueI
 		s.cleanupWrittenPaths(ctx, item.ID, paths.([]string))
 	}
 	s.handleProcessingFailure(ctx, item, err)
+}
+
+func (s *Service) SetPlaybackSignal(playback background.Playback) {
+	s.queueManager.SetPlaybackSignal(playback)
 }
 
 // Pause pauses the queue processing

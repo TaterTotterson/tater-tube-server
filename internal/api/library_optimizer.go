@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -894,11 +895,9 @@ func (service *libraryOptimizerService) prepareAndRun(
 		service.finish("cancelled", "Library optimization stopped", nil)
 		return
 	}
-	if service.server.processingQueuePaused() {
-		if err := service.waitUntilRunnable(ctx, cfg); err != nil {
-			service.finish("cancelled", "Library optimization stopped", nil)
-			return
-		}
+	if err := service.waitUntilRunnable(ctx, cfg); err != nil {
+		service.finish("cancelled", "Library optimization stopped", nil)
+		return
 	}
 	service.setStatus(func(status *libraryOptimizerStatus) {
 		status.State = "preparing"
@@ -951,13 +950,24 @@ func (service *libraryOptimizerService) stop() error {
 	return nil
 }
 
+func (service *libraryOptimizerService) pauseForPlayback(cfg *config.Config) bool {
+	// Only the pause preference is live. Keep the encoder settings for this
+	// run fixed even if another setting changes during a long conversion.
+	if service.server.configManager != nil {
+		if current := service.server.configManager.GetConfig(); current != nil {
+			cfg = current
+		}
+	}
+	return boolValue(cfg.LibraryOptimizer.PauseDuringPlayback, true) && service.server.processingPlaybackActive()
+}
+
 func (service *libraryOptimizerService) waitUntilRunnable(ctx context.Context, cfg *config.Config) error {
 	for {
 		service.mu.RLock()
 		paused := service.status.Paused
 		service.mu.RUnlock()
 		queuePaused := service.server.processingQueuePaused()
-		playback := boolValue(cfg.LibraryOptimizer.PauseDuringPlayback, true) && service.server.processingPlaybackActive()
+		playback := service.pauseForPlayback(cfg)
 		if !paused && !queuePaused && !playback {
 			service.setStatus(func(status *libraryOptimizerStatus) {
 				status.WaitingPlayback = false
@@ -968,12 +978,16 @@ func (service *libraryOptimizerService) waitUntilRunnable(ctx context.Context, c
 		}
 		service.setStatus(func(status *libraryOptimizerStatus) {
 			status.WaitingPlayback = playback
+			status.WaitingMarkers = false
 			if queuePaused {
 				status.State = "waiting"
 				status.Message = "The Processor queue is paused"
 			} else if playback {
 				status.State = "waiting"
 				status.Message = "Paused while Tater Tube playback is active"
+			} else {
+				status.State = "paused"
+				status.Message = "Library optimization is paused"
 			}
 		})
 		select {
@@ -1106,7 +1120,7 @@ func (service *libraryOptimizerService) runAutomatic(ctx context.Context) {
 		case <-ticker.C:
 		}
 		cfg := service.server.configManager.GetConfig()
-		if cfg != nil && boolValue(cfg.LibraryOptimizer.Enabled, false) {
+		if cfg != nil && boolValue(cfg.LibraryOptimizer.Enabled, false) && !service.pauseForPlayback(cfg) {
 			service.cleanupQuarantine(cfg)
 		}
 		service.tryAutomatic(ctx)
@@ -1120,7 +1134,7 @@ func (service *libraryOptimizerService) tryAutomatic(ctx context.Context) {
 		return
 	}
 	cfg := service.server.configManager.GetConfig()
-	if cfg == nil || !boolValue(cfg.LibraryOptimizer.Enabled, false) || !boolValue(cfg.LibraryOptimizer.Automatic, false) {
+	if cfg == nil || !boolValue(cfg.LibraryOptimizer.Enabled, false) || !boolValue(cfg.LibraryOptimizer.Automatic, false) || service.pauseForPlayback(cfg) {
 		return
 	}
 	service.mu.RLock()
@@ -1610,6 +1624,54 @@ func replaceOptimizerSource(source, output string, quarantineDays int) (string, 
 	return backup, nil
 }
 
+// Suspend only the optimizer's own FFmpeg child, preserving a partially
+// encoded movie. On platforms without process suspension the current step
+// finishes, and the caller waits before validation or replacing the source.
+func (service *libraryOptimizerService) runEncoder(ctx context.Context, cfg *config.Config, args []string) ([]byte, error) {
+	if err := service.waitUntilRunnable(ctx, cfg); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, effectiveFFmpegPath(cfg.Transcoding.FFmpegPath), args...)
+	if !taterProcessSuspensionSupported() {
+		return cmd.CombinedOutput()
+	}
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	ticker := time.NewTicker(libraryOptimizerPollDelay)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-done:
+			return output.Bytes(), err
+		case <-ticker.C:
+			if !service.pauseForPlayback(cfg) {
+				continue
+			}
+			if err := taterSuspendProcess(cmd.Process); err != nil {
+				if !errors.Is(err, os.ErrProcessDone) {
+					slog.WarnContext(ctx, "Unable to pause the optimizer encoder", "error", err)
+				}
+				continue
+			}
+			if err := service.waitUntilRunnable(ctx, cfg); err != nil {
+				// CommandContext terminates a suspended child on cancellation.
+				<-done
+				return nil, err
+			}
+			if err := taterResumeProcess(cmd.Process); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				_ = cmd.Process.Kill()
+				<-done
+				return nil, fmt.Errorf("resume optimizer encoder: %w", err)
+			}
+		}
+	}
+}
+
 func (service *libraryOptimizerService) processCandidate(ctx context.Context, cfg *config.Config, encoder string, candidate libraryOptimizerCandidate) libraryOptimizerRecord {
 	record := libraryOptimizerRecord{
 		Path: candidate.AbsolutePath, Fingerprint: candidate.Fingerprint, Action: candidate.Action,
@@ -1673,15 +1735,21 @@ func (service *libraryOptimizerService) processCandidate(ctx context.Context, cf
 		record.Status, record.Message = "failed", err.Error()
 		return record
 	}
-	output, err := exec.CommandContext(ctx, effectiveFFmpegPath(cfg.Transcoding.FFmpegPath), args...).CombinedOutput()
+	output, err := service.runEncoder(ctx, cfg, args)
 	if err != nil {
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if ctx.Err() != nil {
 			record.Status, record.Message = "failed", "Cancelled"
 		} else {
 			record.Status, record.Message = "failed", compactOptimizerError(output, err)
 			service.server.recordLibraryCleanupFailure(cfg, candidate.File, candidate.AbsolutePath, "Library Optimization", record.Message, info)
 		}
 		return record
+	}
+	if service.pauseForPlayback(cfg) {
+		if err := service.waitUntilRunnable(ctx, cfg); err != nil {
+			record.Status, record.Message = "failed", "Cancelled"
+			return record
+		}
 	}
 	outputInfo, err := os.Stat(tempPath)
 	if err != nil {
@@ -1710,6 +1778,12 @@ func (service *libraryOptimizerService) processCandidate(ctx context.Context, cf
 		if savingsPercent < intValue(cfg.LibraryOptimizer.MinimumSavingsPercent, 15) {
 			record.Status = "skipped"
 			record.Message = fmt.Sprintf("Only %d%% smaller; the original was kept", savingsPercent)
+			return record
+		}
+	}
+	if service.pauseForPlayback(cfg) {
+		if err := service.waitUntilRunnable(ctx, cfg); err != nil {
+			record.Status, record.Message = "failed", "Cancelled"
 			return record
 		}
 	}

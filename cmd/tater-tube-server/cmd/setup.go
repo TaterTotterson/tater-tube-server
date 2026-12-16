@@ -11,6 +11,7 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/api"
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs"
 	"github.com/TaterTotterson/tater-tube-server/internal/auth"
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/TaterTotterson/tater-tube-server/internal/health"
@@ -290,6 +291,7 @@ func startHealthWorker(
 	arrsService *arrs.Service,
 	importerService importer.ImportService,
 	broadcaster *progress.ProgressBroadcaster,
+	playback background.Playback,
 ) (*health.HealthWorker, *health.LibrarySyncWorker, error) {
 	// Create metadata service for health worker
 	metadataService := metadata.NewMetadataService(cfg.Metadata.RootPath)
@@ -319,6 +321,9 @@ func startHealthWorker(
 		configManager.GetConfigGetter(),
 		configManager,
 	)
+
+	healthWorker.Playback = playback
+	librarySyncWorker.Playback = playback
 
 	// Only start health system if enabled
 	if cfg.Health.Enabled != nil && *cfg.Health.Enabled {

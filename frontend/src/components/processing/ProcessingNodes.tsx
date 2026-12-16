@@ -147,7 +147,14 @@ export function ProcessingNodes({ configure = false }: { configure?: boolean }) 
 									<div className="flex flex-wrap items-center gap-2">
 										<WorkStatus state={job?.state || "idle"} />
 										<span className="break-all">
-											{[job?.name, job?.file || job?.message].filter(Boolean).join(" · ")}
+											{[
+												job?.name,
+												job?.state === "waiting" && job.message
+													? job.message
+													: job?.file || job?.message,
+											]
+												.filter(Boolean)
+												.join(" · ")}
 										</span>
 									</div>
 									{job && (

@@ -10,6 +10,7 @@ export interface APIResponse<T = unknown> {
 				details: string;
 		  };
 	meta?: {
+		playback_active?: boolean;
 		count: number;
 		limit: number;
 		offset: number;
@@ -400,6 +401,9 @@ export interface ProviderStatus {
 }
 
 export interface ActiveStream {
+	media_title?: string;
+	series_title?: string;
+	poster?: string;
 	id: string;
 	file_path: string;
 	started_at: string;

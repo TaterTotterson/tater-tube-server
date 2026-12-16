@@ -1,7 +1,6 @@
 import {
 	ArrowLeft,
 	Check,
-	ChevronDown,
 	Film,
 	Flag,
 	Folder,
@@ -1196,111 +1195,107 @@ export function TubeTVConfigSection({
 									</label>
 									<div className="form-control min-w-0 xl:col-span-9">
 										<span className="label-text font-bold text-base-content text-sm">Bumpers</span>
-										<details className="dropdown dropdown-end mt-2 w-full">
-											<summary className="select select-bordered flex w-full cursor-pointer list-none items-center justify-between gap-2 pr-3 [&::-webkit-details-marker]:hidden">
-												<span className="truncate">
-													{bumperGroupSelectionLabel(channel, bumperLibrary)}
+										<div className="tube-muted mt-1">
+											{bumperGroupSelectionLabel(channel, bumperLibrary)}
+										</div>
+										<div className="mt-2 grid w-full min-w-0 gap-1 rounded-xl border border-base-300 bg-base-100 p-2 sm:grid-cols-2">
+											<button
+												aria-pressed={channel.bumpers_enabled === false}
+												type="button"
+												className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition ${
+													channel.bumpers_enabled === false ? "bg-primary/10" : "hover:bg-base-200"
+												}`}
+												disabled={isReadOnly}
+												onClick={() =>
+													updateChannel(channelIndex, {
+														bumpers_enabled: false,
+														bumper_groups: [],
+													})
+												}
+											>
+												<span className="flex h-5 w-5 items-center justify-center">
+													{channel.bumpers_enabled === false && <Check className="h-4 w-4" />}
 												</span>
-												<ChevronDown className="h-4 w-4 shrink-0 text-base-content/50" />
-											</summary>
-											<div className="dropdown-content z-[70] mt-2 max-h-80 w-full min-w-0 overflow-y-auto rounded-xl border border-base-300 bg-base-100 p-2 shadow-2xl">
-												<button
-													type="button"
-													className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition ${
-														channel.bumpers_enabled === false
-															? "bg-primary/10"
-															: "hover:bg-base-200"
-													}`}
-													disabled={isReadOnly}
-													onClick={() =>
-														updateChannel(channelIndex, {
-															bumpers_enabled: false,
-															bumper_groups: [],
-														})
-													}
-												>
-													<span className="flex h-5 w-5 items-center justify-center">
-														{channel.bumpers_enabled === false && <Check className="h-4 w-4" />}
+												<span>
+													<span className="block font-bold text-sm">No bumpers</span>
+													<span className="block text-base-content/50 text-xs">
+														Play programming back to back
 													</span>
-													<span>
-														<span className="block font-bold text-sm">No bumpers</span>
-														<span className="block text-base-content/50 text-xs">
-															Play programming back to back
-														</span>
+												</span>
+											</button>
+											<button
+												aria-pressed={
+													channel.bumpers_enabled !== false &&
+													(channel.bumper_groups ?? []).length === 0
+												}
+												type="button"
+												className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition ${
+													channel.bumpers_enabled !== false &&
+													(channel.bumper_groups ?? []).length === 0
+														? "bg-primary/10"
+														: "hover:bg-base-200"
+												}`}
+												disabled={isReadOnly}
+												onClick={() =>
+													updateChannel(channelIndex, {
+														bumpers_enabled: true,
+														bumper_groups: [],
+													})
+												}
+											>
+												<span className="flex h-5 w-5 items-center justify-center">
+													{channel.bumpers_enabled !== false &&
+														(channel.bumper_groups ?? []).length === 0 && (
+															<Check className="h-4 w-4" />
+														)}
+												</span>
+												<span>
+													<span className="block font-bold text-sm">Tater bumpers only</span>
+													<span className="block text-base-content/50 text-xs">
+														Use the built-in channel bumpers
 													</span>
-												</button>
-												<button
-													type="button"
-													className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition ${
-														channel.bumpers_enabled !== false &&
-														(channel.bumper_groups ?? []).length === 0
-															? "bg-primary/10"
-															: "hover:bg-base-200"
-													}`}
-													disabled={isReadOnly}
-													onClick={() =>
-														updateChannel(channelIndex, {
-															bumpers_enabled: true,
-															bumper_groups: [],
-														})
-													}
-												>
-													<span className="flex h-5 w-5 items-center justify-center">
-														{channel.bumpers_enabled !== false &&
-															(channel.bumper_groups ?? []).length === 0 && (
-																<Check className="h-4 w-4" />
-															)}
-													</span>
-													<span>
-														<span className="block font-bold text-sm">Tater bumpers only</span>
-														<span className="block text-base-content/50 text-xs">
-															Use the built-in channel bumpers
-														</span>
-													</span>
-												</button>
-												<div className="my-1 border-base-300 border-t" />
-												{(bumperLibrary?.groups ?? []).length === 0 ? (
-													<div className="p-3 text-base-content/50 text-xs">
-														Create bumper groups in the Bumpers tab first.
-													</div>
-												) : (
-													<>
-														{(bumperLibrary?.groups ?? []).map((group) => {
-															const selected = (channel.bumper_groups ?? []).includes(group.id);
-															return (
-																<label
-																	key={`${channelIndex}-${group.placement}-${group.id}`}
-																	className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 transition ${
-																		selected ? "bg-primary/10" : "hover:bg-base-200"
-																	}`}
-																>
-																	<input
-																		type="checkbox"
-																		className="checkbox checkbox-primary checkbox-sm"
-																		checked={selected}
-																		disabled={isReadOnly}
-																		onChange={() =>
-																			toggleChannelBumperGroup(channelIndex, group.id)
-																		}
-																	/>
-																	<span className="min-w-0 flex-1">
-																		<span className="block truncate font-bold text-sm">
-																			{group.title}
-																		</span>
-																		<span className="block truncate text-base-content/50 text-xs">
-																			{group.placementLabel} · {group.count} videos
-																		</span>
+												</span>
+											</button>
+											<div className="col-span-full my-1 border-base-300 border-t" />
+											{(bumperLibrary?.groups ?? []).length === 0 ? (
+												<div className="col-span-full p-3 text-base-content/50 text-xs">
+													Create bumper groups in the Bumpers tab first.
+												</div>
+											) : (
+												<>
+													{(bumperLibrary?.groups ?? []).map((group) => {
+														const selected = (channel.bumper_groups ?? []).includes(group.id);
+														return (
+															<label
+																key={`${channelIndex}-${group.placement}-${group.id}`}
+																className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 transition ${
+																	selected ? "bg-primary/10" : "hover:bg-base-200"
+																}`}
+															>
+																<input
+																	type="checkbox"
+																	className="checkbox checkbox-primary checkbox-sm"
+																	checked={selected}
+																	disabled={isReadOnly}
+																	onChange={() => toggleChannelBumperGroup(channelIndex, group.id)}
+																/>
+																<span className="min-w-0 flex-1">
+																	<span className="block truncate font-bold text-sm">
+																		{group.title}
 																	</span>
-																</label>
-															);
-														})}
-														<div className="mt-1 border-base-300 border-t px-3 pt-2 text-[11px] text-base-content/45">
-															One bumper from each selected group plays at its labeled position.
-														</div>
-													</>
-												)}
-											</div>
-										</details>
+																	<span className="block truncate text-base-content/50 text-xs">
+																		{group.placementLabel} · {group.count} videos
+																	</span>
+																</span>
+															</label>
+														);
+													})}
+													<div className="col-span-full mt-1 border-base-300 border-t px-3 pt-2 text-[11px] text-base-content/45">
+														One bumper from each selected group plays at its labeled position.
+													</div>
+												</>
+											)}
+										</div>
 									</div>
 									<button
 										type="button"

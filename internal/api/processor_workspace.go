@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/auth"
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/version"
 	"github.com/gofiber/fiber/v2"
@@ -244,8 +245,12 @@ func (s *Server) handleUpdateProcessorLink(c *fiber.Ctx) error {
 	return RespondSuccess(c, fiber.Map{"linked": link.URL != ""})
 }
 
+// BackgroundPlayback supplies the same local and linked player signal to
+// scheduled services outside the API package.
+func (s *Server) BackgroundPlayback() background.Playback { return s.processingPlaybackActive }
+
 func (s *Server) processingPlaybackActive() bool {
-	if s.streamTracker != nil && s.streamTracker.ActiveStreams() > 0 {
+	if s.streamTracker.hasPlayback() {
 		return true
 	}
 	if s.config == nil || !s.config.Processor {
@@ -543,7 +548,7 @@ func (s *Server) handleProcessingNodeReport(c *fiber.Ctx) error {
 				slog.Warn("Unable to save processor check-ins", "error", err)
 			}
 		}
-		return RespondSuccess(c, fiber.Map{"playback_active": s.streamTracker != nil && s.streamTracker.ActiveStreams() > 0})
+		return RespondSuccess(c, fiber.Map{"playback_active": s.streamTracker.hasPlayback()})
 	}
 	return RespondUnauthorized(c, "Processor pairing token is invalid", "")
 }

@@ -14,7 +14,7 @@ import {
 	Trash2,
 	Tv,
 } from "lucide-react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useGameLibrary, useLibraryCleanup, useLibraryTotals } from "../../hooks/useWorkspace";
 import { workspaceBytes } from "../ui/WorkspacePanel";
 
@@ -90,7 +90,7 @@ export function Sidebar({
 	onToggleCollapsed: () => void;
 }) {
 	const { pathname } = useLocation();
-	const navigate = useNavigate();
+
 	const groups = Object.entries(processor ? worker : server)
 		.map(([title, items]) => ({ title, items: items.filter((item) => manage || !item.admin) }))
 		.filter((g) => g.items.length);
@@ -140,25 +140,23 @@ export function Sidebar({
 					</button>
 				</div>
 			</aside>
-			<div className="tube-mobile">
-				<select
-					className="select w-full"
-					aria-label="Go to page"
-					value={active}
-					onChange={(ev) => navigate(ev.target.value)}
-				>
-					{groups.map(({ title, items }) => (
-						<optgroup key={title} label={title}>
-							{items.map((i) => (
-								<option key={i.href} value={i.href}>
-									{i.name}
-								</option>
-							))}
-						</optgroup>
-					))}
-					{manage && <option value="/setup">Setup guide</option>}
-				</select>
-			</div>
+			<nav className="tube-mobile" aria-label="Main navigation">
+				{groups.flatMap(({ items }) =>
+					items.map(({ name, href, icon: Icon }) => (
+						<Link
+							key={href}
+							to={href}
+							aria-label={name}
+							aria-current={active === href ? "page" : undefined}
+						>
+							<Icon aria-hidden="true" size={15} />
+							<span>
+								{name === "Media libraries" ? "Media" : name === "Game library" ? "Games" : name}
+							</span>
+						</Link>
+					)),
+				)}
+			</nav>
 		</>
 	);
 }

@@ -151,10 +151,11 @@ func (s *Server) handleListQueue(c *fiber.Ctx) error {
 
 	// Create metadata
 	meta := &APIMeta{
-		Total:  totalCount,
-		Count:  len(response),
-		Limit:  pagination.Limit,
-		Offset: pagination.Offset,
+		PlaybackActive: s.processingPlaybackActive(),
+		Total:          totalCount,
+		Count:          len(response),
+		Limit:          pagination.Limit,
+		Offset:         pagination.Offset,
 	}
 
 	return RespondSuccessWithMeta(c, response, meta)

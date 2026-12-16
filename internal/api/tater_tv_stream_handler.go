@@ -121,6 +121,7 @@ func (h *TaterTVStreamHandler) serveItem(w http.ResponseWriter, r *http.Request)
 		)
 		h.streamTracker.SetPlayerID(stream.ID, player.ID)
 		h.streamTracker.SetCancelFunc(stream.ID, cancel)
+		h.streamTracker.setTVProgram(stream.ID, item.program)
 		h.streamTracker.SetMediaInfo(stream.ID, item.FullDuration, item.StartSeconds)
 		defer h.streamTracker.Remove(stream.ID)
 	}
@@ -399,6 +400,7 @@ func (h *TaterTVStreamHandler) serveChannel(w http.ResponseWriter, r *http.Reque
 }
 
 type taterTVStreamItem struct {
+	program         tvProgram
 	Title           string
 	Kind            string
 	Path            string
@@ -425,6 +427,7 @@ func runTaterTVChannelSegments(ctx context.Context, ffmpegPath string, cfg confi
 			return err
 		}
 		if tracker != nil && stream != nil {
+			tracker.setTVProgram(stream.ID, item.program)
 			tracker.SetMediaInfo(stream.ID, item.FullDuration, item.StartSeconds)
 		}
 		args := buildTaterTVChannelTranscodeArgsWithCodec(cfg, profile, accel, preferredCodec, item.Path, item.StartSeconds, item.DurationSeconds, taterTVLogoForItem(item, logoFile), channel.LogoPosition)
@@ -656,6 +659,7 @@ func taterTVResolveStreamItem(cfg *config.Config, row map[string]any, startOffse
 		duration = fullDuration
 	}
 	return taterTVStreamItem{
+		program:         dashboardProgram(row),
 		Title:           title,
 		Kind:            kind,
 		Path:            path,

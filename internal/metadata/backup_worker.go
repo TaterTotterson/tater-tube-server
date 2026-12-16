@@ -13,11 +13,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/robfig/cron/v3"
 )
 
 type BackupWorker struct {
+	Playback      background.Playback
+	catchup       sync.WaitGroup
+	backupMu      sync.Mutex
 	configGetter  config.ConfigGetter
 	cronRunner    *cron.Cron
 	workerCtx     context.Context
@@ -47,15 +51,14 @@ func (w *BackupWorker) Start(ctx context.Context) error {
 
 	w.workerCtx, w.workerCancel = context.WithCancel(ctx)
 
-	// Catch-up logic
-	if w.shouldTriggerImmediateBackup(cfg.Metadata.Backup.Path) {
-		go w.performBackup()
-	}
-
 	w.cronRunner = cron.New(cron.WithLocation(time.UTC))
 	if _, err := w.cronRunner.AddFunc(cfg.Metadata.Backup.Schedule, w.performBackup); err != nil {
 		w.workerCancel()
 		return fmt.Errorf("invalid backup schedule %q: %w", cfg.Metadata.Backup.Schedule, err)
+	}
+	// Start catch-up only once the schedule is valid.
+	if w.shouldTriggerImmediateBackup(cfg.Metadata.Backup.Path) {
+		w.catchup.Go(w.performBackup)
 	}
 	w.cronRunner.Start()
 	w.workerRunning = true
@@ -99,12 +102,26 @@ func (w *BackupWorker) Stop(ctx context.Context) {
 	w.workerCancel()
 	cronCtx := w.cronRunner.Stop()
 	<-cronCtx.Done()
+	w.catchup.Wait()
 	w.cronRunner = nil
 	w.workerRunning = false
 	slog.InfoContext(ctx, "Metadata backup worker stopped")
 }
 
 func (w *BackupWorker) performBackup() {
+	// Coalesce scheduled runs and startup catch-up across long sessions.
+	if !w.backupMu.TryLock() {
+		return
+	}
+	defer w.backupMu.Unlock()
+	ctx := w.workerCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if w.Playback.Wait(ctx) != nil {
+		return
+	}
+	checkpoint := w.Playback.Checkpoint(ctx)
 	cfg := w.configGetter()
 	backupRoot := cfg.Metadata.Backup.Path
 	metadataDir := cfg.Metadata.RootPath
@@ -129,12 +146,8 @@ func (w *BackupWorker) performBackup() {
 
 	for _, root := range pathsToBackup {
 		err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-			if w.workerCtx != nil {
-				select {
-				case <-w.workerCtx.Done():
-					return w.workerCtx.Err()
-				default:
-				}
+			if err := checkpoint(); err != nil {
+				return err
 			}
 
 			if err != nil {

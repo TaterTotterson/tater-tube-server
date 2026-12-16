@@ -105,6 +105,11 @@ func (s *Server) runLocalLibraryScanner(ctx context.Context) {
 			}
 		}
 
+		// Keep wakeups and category IDs pending. Re-read settings after a
+		// long playback session before deciding which roots still need work.
+		if s.BackgroundPlayback().Wait(ctx) != nil {
+			return
+		}
 		delay := taterLocalLibraryAutoScanRetryDelay
 		cfg := s.configManager.GetConfig()
 		realtimeScan := pendingRealtime && taterLocalLibraryRealtimeMonitoringEnabled(cfg)
@@ -155,7 +160,7 @@ func (s *Server) runLocalLibraryScanner(ctx context.Context) {
 		}
 		slog.InfoContext(ctx, "Starting automatic local media scan",
 			"real_time", realtimeScan, "categories", request.CategoryIDs)
-		index, err := runTaterLocalLibraryScan(scanCfg, request)
+		index, err := runLocalScan(ctx, scanCfg, request, s.BackgroundPlayback())
 		if err != nil {
 			slog.WarnContext(ctx, "Automatic local media scan failed", "error", err)
 			if realtimeScan {

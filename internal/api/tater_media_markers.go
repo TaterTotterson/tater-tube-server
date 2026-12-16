@@ -280,7 +280,8 @@ func taterMediaMarkerLibraryInventory(
 	cfg *config.Config,
 	index taterLocalLibraryIndex,
 	excluded map[string]struct{},
-) taterMediaMarkerInventory {
+	beforeRead func() error,
+) (taterMediaMarkerInventory, error) {
 	inventory := taterMediaMarkerInventory{}
 	for _, file := range index.Files {
 		if strings.EqualFold(file.LibraryType, "music") {
@@ -289,6 +290,9 @@ func taterMediaMarkerLibraryInventory(
 		inventory.Total++
 		if _, skip := excluded[file.Key]; skip {
 			continue
+		}
+		if err := beforeRead(); err != nil {
+			return inventory, err
 		}
 		mediaPath, err := taterMediaMarkerAbsolutePath(cfg, file)
 		if err != nil {
@@ -304,7 +308,7 @@ func taterMediaMarkerLibraryInventory(
 			inventory.Credits++
 		}
 	}
-	return inventory
+	return inventory, nil
 }
 
 var (
@@ -664,6 +668,7 @@ func appendTaterMediaMarkerError(progress *taterMediaMarkerScanProgress, path st
 type taterMediaMarkerScanOptions struct {
 	Workers            int
 	PlaybackActive     func() bool
+	QueuePaused        func() bool
 	PlaybackWaiting    func(bool)
 	TryStartProcessing func() bool
 	FinishProcessing   func()
@@ -676,6 +681,83 @@ type taterMediaMarkerScanJob struct {
 	MediaPath   string
 	SidecarPath string
 	Info        os.FileInfo
+}
+
+func (s *Server) pauseMarkersForPlayback() bool {
+	return taterMediaMarkersPauseDuringPlayback(s.configManager.GetConfig()) && s.processingPlaybackActive()
+}
+
+func (o taterMediaMarkerScanOptions) blocked() bool {
+	return (o.QueuePaused != nil && o.QueuePaused()) || (o.PlaybackActive != nil && o.PlaybackActive())
+}
+
+// Recheck playback after waiting for another job. Do not hold a processing
+// slot while waiting, including during the sidecar and fingerprint pass.
+func (o taterMediaMarkerScanOptions) acquire(ctx context.Context) error {
+	var playback, processing bool
+	set := func(flag *bool, next bool, notify func(bool)) {
+		if *flag != next && notify != nil {
+			notify(next)
+		}
+		*flag = next
+	}
+	defer set(&playback, false, o.PlaybackWaiting)
+	defer set(&processing, false, o.ProcessingWaiting)
+	for ctx.Err() == nil {
+		blocked := o.blocked()
+		set(&playback, blocked, o.PlaybackWaiting)
+		if !blocked && (o.TryStartProcessing == nil || o.TryStartProcessing()) {
+			return nil
+		}
+		set(&processing, !blocked, o.ProcessingWaiting)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(taterMediaMarkerPlaybackPollDelay):
+		}
+	}
+	return ctx.Err()
+}
+
+func (o taterMediaMarkerScanOptions) release() {
+	if o.TryStartProcessing != nil && o.FinishProcessing != nil {
+		o.FinishProcessing()
+	}
+}
+
+// Cancel only this file's probe/decoder when viewing starts. The caller
+// retains the job and retries it without recording a failure or a sidecar.
+var errMarkerPlayback = errors.New("media marker analysis interrupted by playback")
+
+func (o taterMediaMarkerScanOptions) analyze(ctx context.Context, cfg *config.Config, job taterMediaMarkerScanJob) (taterMediaMarkerSidecar, error) {
+	if o.PlaybackActive == nil {
+		return scanTaterMediaMarkerFile(ctx, cfg, job.MediaPath, job.Info, job.File.DurationSeconds)
+	}
+	if o.PlaybackActive() {
+		return taterMediaMarkerSidecar{}, errMarkerPlayback
+	}
+	work, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-work.Done():
+				return
+			case <-ticker.C:
+				if o.PlaybackActive() {
+					cancel(errMarkerPlayback)
+					return
+				}
+			}
+		}
+	}()
+	sidecar, err := scanTaterMediaMarkerFile(work, cfg, job.MediaPath, job.Info, job.File.DurationSeconds)
+	if errors.Is(context.Cause(work), errMarkerPlayback) {
+		return taterMediaMarkerSidecar{}, errMarkerPlayback
+	}
+	return sidecar, err
 }
 
 func scanTaterMediaMarkers(
@@ -698,29 +780,13 @@ func scanTaterMediaMarkersWithOptions(
 	if cfg == nil || index == nil {
 		return progress, fmt.Errorf("local media index is unavailable")
 	}
-	preparationSlot := false
-	if options.TryStartProcessing != nil {
-		for !options.TryStartProcessing() {
-			if options.ProcessingWaiting != nil {
-				options.ProcessingWaiting(true)
-			}
-			select {
-			case <-ctx.Done():
-				if options.ProcessingWaiting != nil {
-					options.ProcessingWaiting(false)
-				}
-				return progress, ctx.Err()
-			case <-time.After(taterMediaMarkerPlaybackPollDelay):
-			}
-		}
-		preparationSlot = true
-		if options.ProcessingWaiting != nil {
-			options.ProcessingWaiting(false)
-		}
+	if err := options.acquire(ctx); err != nil {
+		return progress, err
 	}
+	preparationSlot := true
 	defer func() {
-		if preparationSlot && options.FinishProcessing != nil {
-			options.FinishProcessing()
+		if preparationSlot {
+			options.release()
 		}
 	}()
 	var progressMu sync.Mutex
@@ -746,6 +812,14 @@ func scanTaterMediaMarkersWithOptions(
 	for fileIndex := range index.Files {
 		if err := ctx.Err(); err != nil {
 			return progress, err
+		}
+		if options.blocked() {
+			options.release()
+			preparationSlot = false
+			if err := options.acquire(ctx); err != nil {
+				return progress, err
+			}
+			preparationSlot = true
 		}
 		file := &index.Files[fileIndex]
 		if strings.EqualFold(file.LibraryType, "music") {
@@ -814,10 +888,8 @@ func scanTaterMediaMarkersWithOptions(
 			File: *file, MediaPath: mediaPath, SidecarPath: sidecarPath, Info: info,
 		})
 	}
-	if preparationSlot && options.FinishProcessing != nil {
-		options.FinishProcessing()
-		preparationSlot = false
-	}
+	options.release()
+	preparationSlot = false
 
 	workers := options.Workers
 	if workers <= 0 {
@@ -836,11 +908,6 @@ func scanTaterMediaMarkersWithOptions(
 		nextJob++
 		return job, true
 	}
-	jobsRemaining := func() bool {
-		jobsMu.Lock()
-		defer jobsMu.Unlock()
-		return nextJob < len(jobs)
-	}
 	newWaitTracker := func(callback func(bool)) func(*bool, bool) {
 		var waitingMu sync.Mutex
 		waitingWorkers := 0
@@ -857,10 +924,10 @@ func scanTaterMediaMarkersWithOptions(
 			}
 			isWaiting := waitingWorkers > 0
 			*waiting = next
-			waitingMu.Unlock()
 			if wasWaiting != isWaiting && callback != nil {
 				callback(isWaiting)
 			}
+			waitingMu.Unlock()
 		}
 	}
 	setPlaybackWaiting := newWaitTracker(options.PlaybackWaiting)
@@ -873,64 +940,35 @@ func scanTaterMediaMarkersWithOptions(
 			defer workersGroup.Done()
 			playbackWaiting := false
 			processingWaiting := false
-			defer setPlaybackWaiting(&playbackWaiting, false)
-			defer setProcessingWaiting(&processingWaiting, false)
-			for {
-				// Match Library Optimization: finish any file already being analyzed,
-				// then keep every worker between files until playback stops.
-				if options.PlaybackActive != nil {
-					for jobsRemaining() && options.PlaybackActive() {
-						setPlaybackWaiting(&playbackWaiting, true)
-						select {
-						case <-ctx.Done():
-							return
-						case <-time.After(taterMediaMarkerPlaybackPollDelay):
-						}
+			worker := options
+			worker.PlaybackWaiting = func(waiting bool) { setPlaybackWaiting(&playbackWaiting, waiting) }
+			worker.ProcessingWaiting = func(waiting bool) { setProcessingWaiting(&processingWaiting, waiting) }
+			for job, ok := takeJob(); ok; job, ok = takeJob() {
+				var sidecar taterMediaMarkerSidecar
+				var scanErr error
+				for {
+					if worker.acquire(ctx) != nil {
+						return
 					}
-				}
-				setPlaybackWaiting(&playbackWaiting, false)
-
-				processingStarted := options.TryStartProcessing == nil
-				for jobsRemaining() && !processingStarted {
-					processingStarted = options.TryStartProcessing()
-					if processingStarted {
+					report(func(progress *taterMediaMarkerScanProgress) {
+						progress.Message = "Analyzing " + filepath.Base(job.MediaPath)
+					})
+					sidecar, scanErr = worker.analyze(ctx, cfg, job)
+					if !errors.Is(scanErr, errMarkerPlayback) {
 						break
 					}
-					setProcessingWaiting(&processingWaiting, true)
-					select {
-					case <-ctx.Done():
-						return
-					case <-time.After(taterMediaMarkerPlaybackPollDelay):
-					}
-				}
-				setProcessingWaiting(&processingWaiting, false)
-				job, ok := takeJob()
-				if !ok {
-					if processingStarted && options.FinishProcessing != nil {
-						options.FinishProcessing()
-					}
-					return
+					worker.release()
 				}
 				if ctx.Err() != nil {
-					if processingStarted && options.FinishProcessing != nil {
-						options.FinishProcessing()
-					}
+					worker.release()
 					return
 				}
-				report(func(progress *taterMediaMarkerScanProgress) {
-					progress.Message = "Analyzing " + filepath.Base(job.MediaPath)
-				})
-				sidecar, scanErr := scanTaterMediaMarkerFile(
-					ctx, cfg, job.MediaPath, job.Info, job.File.DurationSeconds,
-				)
 				if scanErr == nil {
 					scanErr = writeTaterJSON(job.SidecarPath, sidecar)
 				} else if ctx.Err() == nil && options.RecordFailure != nil {
 					options.RecordFailure(job, scanErr)
 				}
-				if processingStarted && options.FinishProcessing != nil {
-					options.FinishProcessing()
-				}
+				worker.release()
 				if ctx.Err() != nil {
 					return
 				}
@@ -1031,7 +1069,46 @@ func (service *taterMediaMarkerService) scan(
 			return !libraryProcessingAllowed(cfg, file.CategoryID, "markers")
 		})
 	}
-	inventory := taterMediaMarkerLibraryInventory(cfg, index, excluded)
+	scanCtx, cancel := context.WithCancel(parent)
+	defer cancel()
+	service.mu.Lock()
+	service.currentCancel = cancel
+	service.status = taterMediaMarkerStatus{Enabled: taterMediaMarkersEnabled(cfg), Running: true, State: "scanning", Message: "Checking queued videos", StartedAt: time.Now().UTC(), Queued: len(batch.Files), Errors: []string{}}
+	service.mu.Unlock()
+	defer func() {
+		service.mu.Lock()
+		service.currentCancel = nil
+		service.mu.Unlock()
+	}()
+	options := taterMediaMarkerScanOptions{
+		PlaybackActive: service.server.pauseMarkersForPlayback,
+		QueuePaused:    service.server.processingQueuePaused,
+		PlaybackWaiting: func(waiting bool) {
+			service.mu.Lock()
+			service.status.WaitingPlayback = waiting
+			if waiting {
+				service.status.State = "waiting"
+				service.status.Message = service.pauseMessage()
+				service.status.CurrentFile = ""
+			} else if service.status.Running && !service.status.WaitingOptimizer {
+				service.status.State = "scanning"
+				service.status.Message = "Resuming media marker scanning"
+			}
+			service.mu.Unlock()
+		},
+	}
+	inventory, err := taterMediaMarkerLibraryInventory(cfg, index, excluded, func() error {
+		if options.blocked() {
+			return options.acquire(scanCtx)
+		}
+		return scanCtx.Err()
+	})
+	if err != nil {
+		service.mu.Lock()
+		service.status = taterMediaMarkerStatus{Enabled: taterMediaMarkersEnabled(service.server.configManager.GetConfig()), State: "idle", Message: "Media marker scan stopped", FinishedAt: time.Now().UTC()}
+		service.mu.Unlock()
+		return
+	}
 	if len(batch.Files) == 0 {
 		service.mu.Lock()
 		service.status = taterMediaMarkerStatus{
@@ -1045,72 +1122,37 @@ func (service *taterMediaMarkerService) scan(
 		return
 	}
 
-	scanCtx, cancel := context.WithCancel(parent)
 	service.mu.Lock()
-	service.currentCancel = cancel
-	service.status = taterMediaMarkerStatus{
-		Enabled: taterMediaMarkersEnabled(cfg), Running: true, State: "scanning",
-		Message: "Checking queued videos", StartedAt: time.Now().UTC(),
-		LibraryVideos: inventory.Total, Completed: inventory.Completed,
-		Queued: len(batch.Files), CommercialBreaks: inventory.CommercialBreaks,
-		Credits: inventory.Credits, Errors: []string{},
-	}
+	service.status.LibraryVideos = inventory.Total
+	service.status.Completed = inventory.Completed
+	service.status.CommercialBreaks = inventory.CommercialBreaks
+	service.status.Credits = inventory.Credits
 	service.mu.Unlock()
 
 	workers := taterMediaMarkerMaxWorkers
 	if service.server.config != nil && service.server.config.Processor {
 		workers = service.server.processorPolicy().MarkerJobs
 	}
-	summary, scanErr := scanTaterMediaMarkersWithOptions(
-		scanCtx,
-		cfg,
-		&batch,
-		taterMediaMarkerScanOptions{
-			Workers: workers,
-			RecordFailure: func(job taterMediaMarkerScanJob, err error) {
-				service.server.recordLibraryCleanupFailure(cfg, job.File, job.MediaPath, "Breaks & Credits", err.Error(), job.Info)
-			},
-			PlaybackActive: func() bool {
-				return service.server.processingQueuePaused() ||
-					(taterMediaMarkersPauseDuringPlayback(service.server.configManager.GetConfig()) &&
-						service.server.processingPlaybackActive())
-			},
-			PlaybackWaiting: func(waiting bool) {
-				service.mu.Lock()
-				service.status.WaitingPlayback = waiting
-				if waiting {
-					service.status.State = "waiting"
-					service.status.Message = service.pauseMessage()
-					service.status.CurrentFile = ""
-				} else if service.status.Running && !service.status.WaitingOptimizer {
-					service.status.State = "scanning"
-					service.status.Message = "Resuming media marker scanning"
-				}
-				service.mu.Unlock()
-			},
-			TryStartProcessing: func() bool {
-				return service.server == nil || service.server.processingCoordinator == nil ||
-					service.server.processingCoordinator.tryStartMarker()
-			},
-			FinishProcessing: func() {
-				if service.server != nil && service.server.processingCoordinator != nil {
-					service.server.processingCoordinator.finishMarker()
-				}
-			},
-			ProcessingWaiting: func(waiting bool) {
-				service.mu.Lock()
-				service.status.WaitingOptimizer = waiting
-				if waiting {
-					service.status.State = "waiting"
-					service.status.Message = "Paused while Library Optimization is running"
-					service.status.CurrentFile = ""
-				} else if service.status.Running && !service.status.WaitingPlayback {
-					service.status.State = "scanning"
-					service.status.Message = "Resuming media marker scanning"
-				}
-				service.mu.Unlock()
-			},
-		},
+	options.Workers = workers
+	options.RecordFailure = func(job taterMediaMarkerScanJob, err error) {
+		service.server.recordLibraryCleanupFailure(cfg, job.File, job.MediaPath, "Breaks & Credits", err.Error(), job.Info)
+	}
+	options.TryStartProcessing = service.server.processingCoordinator.tryStartMarker
+	options.FinishProcessing = service.server.processingCoordinator.finishMarker
+	options.ProcessingWaiting = func(waiting bool) {
+		service.mu.Lock()
+		service.status.WaitingOptimizer = waiting
+		if waiting {
+			service.status.State = "waiting"
+			service.status.Message = "Paused while Library Optimization is running"
+			service.status.CurrentFile = ""
+		} else if service.status.Running && !service.status.WaitingPlayback {
+			service.status.State = "scanning"
+			service.status.Message = "Resuming media marker scanning"
+		}
+		service.mu.Unlock()
+	}
+	summary, scanErr := scanTaterMediaMarkersWithOptions(scanCtx, cfg, &batch, options,
 		func(progress taterMediaMarkerScanProgress) {
 			service.mu.Lock()
 			service.status.Checked = progress.Processed
@@ -1138,10 +1180,7 @@ func (service *taterMediaMarkerService) scan(
 			service.mu.Unlock()
 		},
 	)
-	cancel()
-
 	service.mu.Lock()
-	service.currentCancel = nil
 	service.status.Running = false
 	service.status.WaitingPlayback = false
 	service.status.WaitingOptimizer = false
@@ -1191,7 +1230,7 @@ func (s *Server) handleMediaMarkerScan(c *fiber.Ctx) error {
 	return RespondSuccess(c, s.mediaMarkers.snapshot())
 }
 
-func runTaterMediaMarkerScan(cfg *config.Config) (taterLocalLibraryIndex, error) {
+func (s *Server) runTaterMediaMarkerScan(cfg *config.Config) (taterLocalLibraryIndex, error) {
 	index, err := readTaterLocalLibraryIndex(cfg)
 	if err != nil {
 		err = fmt.Errorf("scan the local library before finding media markers: %w", err)
@@ -1209,7 +1248,23 @@ func runTaterMediaMarkerScan(cfg *config.Config) (taterLocalLibraryIndex, error)
 		status.Message = "Checking sidecars before analyzing media"
 		setTaterLocalLibraryProgress(status, 0, 0)
 	})
-	summary, err := scanTaterMediaMarkers(context.Background(), cfg, &index, func(progress taterMediaMarkerScanProgress) {
+	options := taterMediaMarkerScanOptions{
+		Workers: 1, PlaybackActive: s.pauseMarkersForPlayback, QueuePaused: s.processingQueuePaused,
+		TryStartProcessing: s.processingCoordinator.tryStartMarker,
+		FinishProcessing:   s.processingCoordinator.finishMarker,
+		PlaybackWaiting: func(waiting bool) {
+			if !waiting {
+				return
+			}
+			updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
+				status.Message = "Paused while Tater Tube playback is active"
+				if s.processingQueuePaused() {
+					status.Message = "The Processor queue is paused"
+				}
+			})
+		},
+	}
+	summary, err := scanTaterMediaMarkersWithOptions(context.Background(), cfg, &index, options, func(progress taterMediaMarkerScanProgress) {
 		updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
 			status.MarkersProcessed = progress.Processed
 			status.MarkersTotal = progress.Total

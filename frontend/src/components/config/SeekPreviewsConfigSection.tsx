@@ -98,8 +98,10 @@ export function SeekPreviewsConfigSection({
 						disabled={!status?.enabled || status.running || scan.isPending}
 						onClick={() => scan.mutate()}
 					>
-						<RefreshCw className={`h-4 w-4 ${status?.running ? "animate-spin" : ""}`} /> Scan
-						missing now
+						<RefreshCw
+							className={`h-4 w-4 ${status?.running && status.state !== "waiting" ? "animate-spin" : ""}`}
+						/>{" "}
+						Scan missing now
 					</button>
 				</div>
 				<dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">

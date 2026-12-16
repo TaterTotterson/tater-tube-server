@@ -432,7 +432,7 @@ func (h *TaterTVStreamHandler) recordHLSPlayback(r *http.Request, session *tater
 	if position < 0 || math.IsNaN(position) || math.IsInf(position, 0) {
 		position = 0
 	}
-	h.streamTracker.RecordPlayback(nzbfilesystem.ActiveStream{
+	record := nzbfilesystem.ActiveStream{
 		ID:               "tube-tv-" + session.key + "-" + player.ID,
 		FilePath:         "Tube TV CH " + session.channel.Number + " - " + session.channel.Title,
 		StartedAt:        startedAt,
@@ -460,7 +460,11 @@ func (h *TaterTVStreamHandler) recordHLSPlayback(r *http.Request, session *tater
 		OutputHeight:     session.profile.MaxHeight,
 		OutputVideoRange: session.outputVideoRange,
 		HardwareActive:   session.effectiveAccel != "" && session.effectiveAccel != "none",
-	})
+	}
+	if i, _, _ := taterTVCurrentSchedulePosition(session.channel, session.guideStartedAt, now); i >= 0 {
+		dashboardProgram(session.channel.Schedule[i]).apply(&record)
+	}
+	h.streamTracker.RecordPlayback(record)
 }
 
 func (h *TaterTVStreamHandler) requestedHLSAccel(cfg *config.Config, r *http.Request) string {

@@ -1,3 +1,4 @@
+import { ConfigMiniTabs } from "../config/ConfigMiniTabs";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Film, Folder, HardDrive, ScanSearch } from "lucide-react";
 import { useState } from "react";
@@ -36,7 +37,10 @@ export function BackgroundQueue() {
 			icon: HardDrive,
 			query: optimizer,
 			state: optimizer.data?.state,
-			detail: optimizer.data?.current_file || optimizer.data?.message,
+			detail:
+				optimizer.data?.state === "waiting"
+					? optimizer.data.message
+					: optimizer.data?.current_file || optimizer.data?.message,
 		},
 		{
 			title: "Breaks & credits",
@@ -62,6 +66,12 @@ export function BackgroundQueue() {
 	const items = queue.data?.data ?? [];
 	return (
 		<div className="space-y-4">
+			{queue.data?.meta?.playback_active && (
+				<output className="tube-muted block">
+					Someone is watching. Automatic scans and routine imports wait until playback ends.
+					High-priority imports can still start.
+				</output>
+			)}
 			<WorkspacePanel title="Background work" className="tube-directory">
 				{jobs.map(({ title, name, icon: Icon, query, state, detail }) => (
 					<Link key={name} className="tube-item" to={`/config/${name}`}>
@@ -79,26 +89,24 @@ export function BackgroundQueue() {
 					</Link>
 				))}
 			</WorkspacePanel>
-			<WorkspacePanel
-				title="NZB queue"
-				action={
-					<select
-						className="select select-sm w-auto"
-						value={status}
-						aria-label="Queue status"
-						onChange={(ev) => {
-							setStatus(ev.target.value);
+			<WorkspacePanel title="NZB queue">
+				<div className="mb-3">
+					<ConfigMiniTabs
+						label="Queue status"
+						tabs={[
+							{ id: "", label: "All jobs" },
+							{ id: "pending", label: "Waiting" },
+							{ id: "processing", label: "Processing" },
+							{ id: "completed", label: "Completed" },
+							{ id: "failed", label: "Failed" },
+						]}
+						activeTab={status}
+						onChange={(value) => {
+							setStatus(value);
 							setPage(1);
 						}}
-					>
-						<option value="">All jobs</option>
-						<option value="pending">Waiting</option>
-						<option value="processing">Processing</option>
-						<option value="completed">Completed</option>
-						<option value="failed">Failed</option>
-					</select>
-				}
-			>
+					/>
+				</div>
 				{queue.error ? (
 					<p role="alert" className="text-error">
 						{workError(queue.error)}

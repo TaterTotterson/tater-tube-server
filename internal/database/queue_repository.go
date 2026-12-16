@@ -257,20 +257,31 @@ func (r *QueueRepository) IsFileInQueue(ctx context.Context, filePath string) (b
 
 // ClaimNextQueueItem atomically claims and returns the next available queue item
 func (r *QueueRepository) ClaimNextQueueItem(ctx context.Context) (*ImportQueueItem, error) {
+	return r.claimNext(ctx, false)
+}
+
+// ClaimHighPriorityItem leaves background imports pending for the entire
+// transaction. No retries, timestamps or queue state change for skipped work.
+func (r *QueueRepository) ClaimHighPriorityItem(ctx context.Context) (*ImportQueueItem, error) {
+	return r.claimNext(ctx, true)
+}
+
+func (r *QueueRepository) claimNext(ctx context.Context, highOnly bool) (*ImportQueueItem, error) {
 	// Use immediate transaction to atomically claim an item
 	var claimedItem *ImportQueueItem
 
 	err := r.withQueueTransaction(ctx, func(txRepo *QueueRepository) error {
 		// First, get the next available item ID within the transaction
 		var itemID int64
-		selectQuery := `
-			SELECT id FROM import_queue
-			WHERE status = 'pending'
-			ORDER BY priority ASC, created_at ASC
-			LIMIT 1
-		`
+		selectQuery := `SELECT id FROM import_queue WHERE status = 'pending'`
+		var args []any
+		if highOnly {
+			selectQuery += ` AND priority = ?`
+			args = append(args, QueuePriorityHigh)
+		}
+		selectQuery += ` ORDER BY priority ASC, created_at ASC LIMIT 1`
 
-		err := txRepo.db.QueryRowContext(ctx, selectQuery).Scan(&itemID)
+		err := txRepo.db.QueryRowContext(ctx, selectQuery, args...).Scan(&itemID)
 		if err != nil {
 			if err == sql.ErrNoRows {
 				// No items available

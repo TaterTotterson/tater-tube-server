@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
+	"github.com/TaterTotterson/tater-tube-server/internal/nzbfilesystem"
 	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,7 +55,20 @@ func TestProcessingNodePairReportAndRevoke(t *testing.T) {
 	report := processorReport{Jobs: []processorJobSummary{{Name: "Seek Previews", State: "scanning", Queued: 4}}}
 	workspaceRequest(t, app, "POST", "/reports", report, nil, 401)
 	headers := map[string]string{"Authorization": "Bearer " + paired.Data.Token}
-	workspaceRequest(t, app, "POST", "/reports", report, headers, 200)
+	server.streamTracker = NewStreamTracker(nil)
+	defer server.streamTracker.Stop()
+	player := nzbfilesystem.ActiveStream{PlayerID: "buffered"}
+	for _, playing := range []bool{true, false} {
+		server.streamTracker.SetPlayerPlaybackPresence(player, playing)
+		var reply struct {
+			Data struct {
+				Active bool `json:"playback_active"`
+			}
+		}
+		response := workspaceRequest(t, app, "POST", "/reports", report, headers, 200)
+		require.NoError(t, json.Unmarshal(response, &reply))
+		require.Equal(t, playing, reply.Data.Active)
+	}
 	var list struct{ Data []processingNode }
 	body = workspaceRequest(t, app, "GET", "/nodes", nil, nil, 200)
 	require.NoError(t, json.Unmarshal(body, &list))

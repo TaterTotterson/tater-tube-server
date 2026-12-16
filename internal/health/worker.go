@@ -14,6 +14,7 @@ import (
 
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs"
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs/model"
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/TaterTotterson/tater-tube-server/internal/holes"
@@ -59,6 +60,7 @@ type WorkerStats struct {
 
 // HealthWorker manages continuous health monitoring and manual check requests
 type HealthWorker struct {
+	Playback            background.Playback
 	healthChecker       *HealthChecker
 	healthRepo          *database.HealthRepository
 	metadataService     *metadata.MetadataService
@@ -266,6 +268,13 @@ func (hw *HealthWorker) run(ctx context.Context) {
 			slog.InfoContext(ctx, "Health worker stopped by stop signal")
 			return
 		case <-ticker.C:
+			// A batch commits checking states and repair results together. Once
+			// started, allow it to finish before deferring the next batch.
+			if hw.Playback.Active() {
+				ticker.Reset(min(hw.getCheckInterval(), 5*time.Second))
+				continue
+			}
+			ticker.Reset(hw.getCheckInterval())
 			// Check if a cycle is already running
 			hw.mu.RLock()
 			isCycleRunning := hw.cycleRunning

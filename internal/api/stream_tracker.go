@@ -69,6 +69,7 @@ type streamSample struct {
 }
 
 type streamInternal struct {
+	program atomic.Pointer[tvProgram]
 	*nzbfilesystem.ActiveStream
 	lastBytesSent int64
 	lastSnapshot  time.Time
@@ -389,6 +390,40 @@ func (t *StreamTracker) SetChangeNotifier(n StreamChangeNotifier) {
 func (t *StreamTracker) ActiveStreams() int {
 	return int(t.activeCount.Load())
 }
+
+// hasPlayback includes buffered players and recent HLS segments, just like
+// GetActive. Pool admission still counts open transfers only. Avoid building,
+// sorting or mutating a dashboard snapshot on every processing check.
+func (t *StreamTracker) hasPlayback() bool {
+	if t == nil {
+		return false
+	}
+	if t.ActiveStreams() > 0 {
+		return true
+	}
+	active := false
+	t.playbackPresences.Range(func(_, value any) bool {
+		if p, ok := value.(nzbfilesystem.ActiveStream); ok {
+			active = playbackWithin(time.Since(p.LastActivity), playerPlaybackPresenceWindow)
+		}
+		return !active
+	})
+	if active {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	for i := len(t.history) - 1; i >= 0; i-- {
+		record := &t.history[i]
+		if playbackWithin(now.Sub(streamSortTime(*record)), recentPlaybackActivityWindow) && playbackStatusIsLive(record.Status) {
+			return true
+		}
+	}
+	return false
+}
+
+func playbackWithin(age, window time.Duration) bool { return age >= 0 && age < window }
 
 func (t *StreamTracker) notifyChange() {
 	if t.notifier != nil {
@@ -752,6 +787,9 @@ func mergePlaybackRecord(existing *nzbfilesystem.ActiveStream, next nzbfilesyste
 	if existing == nil {
 		return
 	}
+	if next.Source == "Tube TV" && !next.LastActivity.Before(existing.LastActivity) {
+		existing.MediaTitle, existing.CategoryID, existing.SourceIndex, existing.MediaPath = next.MediaTitle, next.CategoryID, next.SourceIndex, next.MediaPath
+	}
 	if existing.StartedAt.IsZero() || (!next.StartedAt.IsZero() && next.StartedAt.Before(existing.StartedAt)) {
 		existing.StartedAt = next.StartedAt
 	}
@@ -903,7 +941,7 @@ func (t *StreamTracker) GetHistory() []nzbfilesystem.ActiveStream {
 			continue
 		}
 		liveStatus := playbackStatusIsLive(streams[i].Status)
-		streams[i].IsActive = age >= 0 && age < recentPlaybackActivityWindow && liveStatus
+		streams[i].IsActive = playbackWithin(age, recentPlaybackActivityWindow) && liveStatus
 		if liveStatus && !streams[i].IsActive {
 			streams[i].Status = "Completed"
 		}
@@ -1086,6 +1124,9 @@ func (t *StreamTracker) GetAll() []nzbfilesystem.ActiveStream {
 			// Use the current offset from the most recently active connection
 			// This handles seek-back scenarios better than taking the max
 			if internal.lastReadAt.After(existing.LastActivity) {
+				if program := internal.program.Load(); program != nil {
+					program.apply(existing)
+				}
 				existing.LastActivity = internal.lastReadAt
 				existing.CurrentOffset = atomic.LoadInt64(&s.CurrentOffset)
 				existing.BufferedOffset = atomic.LoadInt64(&s.BufferedOffset)
@@ -1161,6 +1202,9 @@ func (t *StreamTracker) GetAll() []nzbfilesystem.ActiveStream {
 		} else {
 			// Initialize new group with this stream
 			streamCopy := *s
+			if program := internal.program.Load(); program != nil {
+				program.apply(&streamCopy)
+			}
 			// Load current atomic value
 			streamCopy.BytesSent = atomic.LoadInt64(&s.BytesSent)
 			streamCopy.BytesDownloaded = atomic.LoadInt64(&s.BytesDownloaded)

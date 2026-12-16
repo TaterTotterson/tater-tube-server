@@ -13,12 +13,14 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs/clients"
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs/failures"
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs/instances"
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"golift.io/starr"
 )
 
 type Worker struct {
+	Playback     background.Playback
 	configGetter config.ConfigGetter
 	instances    *instances.Manager
 	clients      *clients.Manager
@@ -157,6 +159,9 @@ func (w *Worker) runWorker(interval time.Duration) {
 }
 
 func (w *Worker) safeCleanup() {
+	if w.Playback.Active() {
+		return
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("Panic in queue cleanup", "panic", r)

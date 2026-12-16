@@ -141,9 +141,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 	streamTracker.StartCleanup(ctx) // Periodic cleanup of stale streams
 
 	stremioCleanup := stremio.NewStremioCleanupService(repos.MainRepo, metadataService, configManager.GetConfigGetter())
-	stremioCleanup.StartCleanup(ctx)
 
 	apiServer := setupAPIServer(app, repos, authService, configManager, metadataReader, metadataService, fs, poolManager, importerService, arrsService, progressBroadcaster, streamTracker, cacheSource)
+	playback := apiServer.BackgroundPlayback()
+	stremioCleanup.Playback = playback
+	stremioCleanup.StartCleanup(ctx)
 	apiServer.SetLogFilePath(slogutil.GetLogFilePath(cfg.Log))
 	apiServer.SetMigrationRepo(db.MigrationRepo)
 
@@ -180,7 +182,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 	})
 
-	healthWorker, librarySyncWorker, err := startHealthWorker(ctx, cfg, repos.HealthRepo, poolManager, configManager, arrsService, importerService, progressBroadcaster)
+	healthWorker, librarySyncWorker, err := startHealthWorker(ctx, cfg, repos.HealthRepo, poolManager, configManager, arrsService, importerService, progressBroadcaster, playback)
 	if err != nil {
 		logger.Warn("Health worker initialization failed", "err", err)
 	}
@@ -203,6 +205,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	// Start ARRs queue cleanup worker
+	arrsService.SetPlaybackSignal(playback)
 	if err := arrsService.StartWorker(ctx); err != nil {
 		logger.ErrorContext(ctx, "Failed to start ARR queue cleanup worker", "error", err)
 	}
@@ -210,6 +213,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	// Start metadata backup worker
 	metadataBackupWorker := metadata.NewBackupWorker(configManager.GetConfigGetter())
+	metadataBackupWorker.Playback = playback
 	if err := metadataBackupWorker.Start(ctx); err != nil {
 		logger.ErrorContext(ctx, "Failed to start metadata backup worker", "error", err)
 	}

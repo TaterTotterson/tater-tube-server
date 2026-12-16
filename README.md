@@ -93,10 +93,16 @@ Docker and Unraid store it in the folder you map to `/config`.
 
 ### Find your way around
 
-**Overview** shows current playback and library totals. Choose **Details**
-for stream diagnostics, provider status and system information. Open
-**Queue** for playback history or **Background work** for jobs and NZB
-processing. **Cleanup** keeps flagged files separate for review.
+**Overview → At a glance** shows all active streams in player order, with
+movie or series posters when available. Choose **Playback** for stream
+details, **Player status** to check devices, or **Server health** for
+providers and system information. **Queue** has playback history by source
+and a **Background work** tab for jobs and NZB processing. In **Cleanup**,
+choose a status tab to review flagged files.
+
+In **Media libraries**, switch between **Libraries**, **Automatic scans**,
+**Artwork & metadata**, **Statistics**, and **Library IDs**. Changes stay
+in the form while you switch tabs. Save before leaving the page.
 
 **Setup guide** in the top bar links directly to each setup step. The sun
 or moon switches the dashboard theme on this browser. Open the account
@@ -130,12 +136,13 @@ only indexes and delivers files. Game Library runs in Server mode.
 1. Give the server read access to your collection. Docker users can add
    `/path/to/roms:/media/roms:ro` and optionally `/path/to/bios:/media/bios:ro`
    to the volumes in the example above.
-2. Browse to the ROM folder and choose **Save and scan**. A folder can be
+2. In **ROM & BIOS folders**, choose a ROM folder and select **Save and scan**. A folder can be
    named for a system, such as `SNES`, or nested, such as `Nintendo/N64`.
-3. Check **Needs review only** for folders the server couldn't identify.
+3. Under **Systems**, check **Needs review only** for unidentified folders.
    Choose the correct system or **Ignore** in the dropdown. You can assign
    multiple folders to one system. Save and scan again. Manual choices
-   survive rescans of the same root. Automatic scans run every ten minutes.
+   survive rescans of the same root. Use **Scanning & covers** to set up
+   automatic scans and box art.
 4. On the player, choose **Tater Tube Server** under **Settings → Features →
    Game Center → Game library**. If prompted, use **Players → Pair player →
    Create code** on the server. The Tube, Tape Deck and Game Center share
@@ -258,6 +265,34 @@ native Processor configuration defaults to port `8090`.
 Use **Overview** to see indexed files, queued jobs, flagged files, and lifetime
 optimization savings. **Pause queue** holds new jobs while the current file
 finishes.
+
+### Keep playback smooth
+
+In **Settings → Breaks & credits**, turn on **Pause for playback** to
+pause scans while anyone is watching. This includes Tube TV and players
+watching buffered video. Finished results stay saved. The interrupted video
+is retried after the last player stops.
+
+**Library optimization** has its own **Pause for playback** switch. On
+Linux and macOS a conversion pauses in place. Other platforms finish
+the current conversion step before waiting. The original file stays in
+place until playback ends and the output passes validation.
+
+Automatic media and game scans, seek previews, scheduled health checks,
+library sync, metadata backups and queue cleanup share the same playback
+signal. Scans and backups wait between files. Health checks finish the
+current batch, and scheduled syncs finish the current run. Changes from
+watched folders stay queued. Manual library scans remain available when
+the scanner is free.
+
+While anyone is watching, normal and low-priority NZB imports stay queued.
+Running imports can finish. High-priority work, including a new play
+request, can still start. The server leaves manual pauses in place.
+
+Check **Queue → Background work** for the pause reason. A linked Processor
+needs playback pausing enabled under **Settings → Server link** too.
+It checks in every 10 seconds. If a player disappears without reporting
+a stop, its last signal can keep the queue paused briefly.
 
 ## Local Media
 

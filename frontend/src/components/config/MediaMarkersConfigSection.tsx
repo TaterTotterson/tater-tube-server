@@ -127,15 +127,15 @@ export function MediaMarkersConfigSection({
 				<div>
 					<div className="font-bold text-base">Pause for playback</div>
 					<p className="mt-1 max-w-2xl text-base-content/55 text-sm leading-relaxed">
-						Finish marker analyses already in progress, then pause the queue while anyone is
-						watching. Scanning resumes automatically when playback stops.
+						Pause scans while anyone is watching, including Tube TV. When the last player stops, the
+						scanner retries the interrupted video and keeps finished results.
 					</p>
 				</div>
 				<input
 					type="checkbox"
 					className="toggle toggle-primary mt-1 shrink-0"
 					checked={data.pause_during_playback}
-					disabled={isReadOnly || !data.enabled}
+					disabled={isReadOnly}
 					onChange={(event) => updateData({ ...data, pause_during_playback: event.target.checked })}
 				/>
 			</label>
@@ -149,7 +149,7 @@ export function MediaMarkersConfigSection({
 								className={`badge badge-sm ${status?.waiting_for_playback || status?.waiting_for_library_optimizer ? "badge-warning" : status?.running ? "badge-primary" : status?.failed ? "badge-warning" : data.enabled ? "badge-success" : "badge-ghost"}`}
 							>
 								{status?.waiting_for_playback
-									? "Waiting for playback"
+									? "Paused"
 									: status?.waiting_for_library_optimizer
 										? "Waiting for Library Optimization"
 										: status?.running
@@ -171,7 +171,9 @@ export function MediaMarkersConfigSection({
 						}
 						onClick={() => scan.mutate()}
 					>
-						<RefreshCw className={`h-4 w-4 ${status?.running ? "animate-spin" : ""}`} />
+						<RefreshCw
+							className={`h-4 w-4 ${status?.running && status.state === "scanning" ? "animate-spin" : ""}`}
+						/>
 						Scan missing now
 					</button>
 				</div>
@@ -210,7 +212,7 @@ export function MediaMarkersConfigSection({
 						<div className="flex items-center justify-between gap-3 text-sm">
 							<span className="min-w-0 truncate font-semibold">
 								{status.waiting_for_playback
-									? "Paused until active playback stops"
+									? status.message || "Paused until playback stops"
 									: status.waiting_for_library_optimizer
 										? "Paused until Library Optimization finishes"
 										: status.current_file || "Analyzing queued video"}

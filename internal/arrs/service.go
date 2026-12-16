@@ -16,6 +16,7 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs/registrar"
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs/scanner"
 	"github.com/TaterTotterson/tater-tube-server/internal/arrs/worker"
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/TaterTotterson/tater-tube-server/internal/httpclient"
@@ -242,6 +243,11 @@ func (s *Service) GetFirstAdminAPIKey(ctx context.Context) string {
 // worker.HandleImportFailure.
 func (s *Service) NoteImportFailure(ctx context.Context, downloadID, category string) {
 	s.worker.HandleImportFailure(ctx, downloadID, category)
+}
+
+// SetPlaybackSignal configures scheduled cleanup before the worker starts.
+func (s *Service) SetPlaybackSignal(playback background.Playback) {
+	s.worker.Playback = playback
 }
 
 // StartWorker starts the queue cleanup worker

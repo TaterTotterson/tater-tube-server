@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/avast/retry-go/v4"
 )
@@ -16,12 +17,14 @@ import (
 // QueueRepository defines the interface for queue database operations
 type QueueRepository interface {
 	ClaimNextQueueItem(ctx context.Context) (*database.ImportQueueItem, error)
+	ClaimHighPriorityItem(ctx context.Context) (*database.ImportQueueItem, error)
 }
 
 // Claimer handles claiming queue items with retry logic
 type Claimer struct {
-	repo QueueRepository
-	log  *slog.Logger
+	repo     QueueRepository
+	playback background.Playback
+	log      *slog.Logger
 }
 
 // NewClaimer creates a new Claimer
@@ -38,7 +41,11 @@ func (c *Claimer) ClaimWithRetry(ctx context.Context, workerID int) (*database.I
 
 	err := retry.Do(
 		func() error {
-			claimedItem, err := c.repo.ClaimNextQueueItem(ctx)
+			claim := c.repo.ClaimNextQueueItem
+			if c.playback.Active() {
+				claim = c.repo.ClaimHighPriorityItem
+			}
+			claimedItem, err := claim(ctx)
 			if err != nil {
 				return err
 			}
