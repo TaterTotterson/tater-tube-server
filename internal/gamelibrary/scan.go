@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -69,7 +70,23 @@ type Index struct {
 	Scanned  time.Time
 	Skipped  int
 	files    map[string]entry
-	games    map[string]bool
+	games    map[string]*Game
+}
+
+// GameInfo returns metadata for a known game without exposing the file list.
+func (idx *Index) GameInfo(id string) (Game, bool) {
+	if game := idx.games[id]; game != nil {
+		return Game{ID: game.ID, System: game.System, Title: game.Title, Genre: game.Genre, Description: game.Description}, true
+	}
+	return Game{}, false
+}
+
+// GameTitle resolves an opaque player selection in this scan only.
+func (idx *Index) GameTitle(id string) string {
+	if game := idx.games[id]; game != nil {
+		return game.Title
+	}
+	return ""
 }
 
 func hash(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
@@ -199,7 +216,10 @@ func (idx *Index) describe(game *Game, systemDir, rel string, m metadata, images
 
 var cueTrack = regexp.MustCompile(`(?i)^\s*FILE\s+(?:"([^"]+)"|(\S+))`)
 
-// Keep the relative layout of playlists and CUE tracks. Never follow a
+// A GDI track lists number, LBA, type, sector size, filename, byte offset.
+var gdiTrack = regexp.MustCompile(`^\d+\s+\d+\s+\d+\s+\d+\s+(?:"([^"]+)"|(\S+))\s+\d+$`)
+
+// Keep the relative layout of playlists and CUE/GDI tracks. Never follow a
 // reference outside the game's own directory or into an ignored folder.
 func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]string, error) {
 	dir := path.Dir(rel)
@@ -208,7 +228,7 @@ func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]stri
 	for i := 0; i < len(result); i++ {
 		file := result[i]
 		kind := ext(file)
-		if kind != "m3u" && kind != "cue" {
+		if kind != "m3u" && kind != "cue" && kind != "gdi" {
 			continue
 		}
 		if available[file].Size() > 1<<20 {
@@ -219,12 +239,30 @@ func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]stri
 			return nil, err
 		}
 		scanner := bufio.NewScanner(io.LimitReader(f, 1<<20))
+		remaining := -1
 		for scanner.Scan() {
 			line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\ufeff"))
 			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
-			if kind == "cue" {
+			if kind == "gdi" {
+				if remaining == -1 {
+					count, err := strconv.Atoi(line)
+					if err != nil || count < 1 || count > 99 {
+						f.Close()
+						return nil, errors.New("invalid GDI track count")
+					}
+					remaining = count
+					continue
+				}
+				m := gdiTrack.FindStringSubmatch(line)
+				if remaining == 0 || m == nil || !slices.Contains([]string{"bin", "raw"}, ext(m[1]+m[2])) {
+					f.Close()
+					return nil, errors.New("invalid GDI track")
+				}
+				line = m[1] + m[2]
+				remaining--
+			} else if kind == "cue" {
 				m := cueTrack.FindStringSubmatch(line)
 				if m == nil {
 					continue
@@ -233,7 +271,7 @@ func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]stri
 			}
 			name := strings.TrimPrefix(line, "./")
 			ref := path.Join(path.Dir(file), name)
-			if !safe(name) || available[ref] == nil || !slices.Contains([]string{"cue", "chd", "bin", "wav", "ogg", "flac", "mp3", "iso", "pbp", "img", "raw", "ape"}, ext(ref)) || len(result) > 256 || (dir != "." && !strings.HasPrefix(ref, dir+"/")) {
+			if !safe(name) || available[ref] == nil || !slices.Contains([]string{"cue", "chd", "gdi", "cdi", "bin", "wav", "ogg", "flac", "mp3", "iso", "pbp", "img", "raw", "ape"}, ext(ref)) || len(result) > 256 || (dir != "." && !strings.HasPrefix(ref, dir+"/")) {
 				f.Close()
 				return nil, errors.New("missing or invalid track")
 			}
@@ -243,11 +281,29 @@ func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]stri
 			}
 		}
 		f.Close()
+		if kind == "gdi" && remaining != 0 {
+			return nil, errors.New("incomplete GDI")
+		}
 		if scanner.Err() != nil {
 			return nil, scanner.Err()
 		}
 	}
 	return result, nil
+}
+
+// An extension alone only identifies a system when the match is unique.
+func compatibleSystems(formats map[string]bool) []string {
+	var ids []string
+systems:
+	for _, system := range Systems {
+		for format := range formats {
+			if !slices.Contains(system.extensions, format) {
+				continue systems
+			}
+		}
+		ids = append(ids, system.ID)
+	}
+	return ids
 }
 
 func Scan(cfg Settings) (*Index, error) {
@@ -258,7 +314,7 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 	if err := checkpoint(); err != nil {
 		return nil, err
 	}
-	idx := &Index{Settings: cfg, covers: map[string]coverSource{}, files: map[string]entry{}, games: map[string]bool{}, Folders: []Folder{}, Catalog: Catalog{Games: []Game{}, BIOS: map[string][]File{}}}
+	idx := &Index{Settings: cfg, covers: map[string]coverSource{}, files: map[string]entry{}, games: map[string]*Game{}, Folders: []Folder{}, Catalog: Catalog{Games: []Game{}, BIOS: map[string][]File{}}}
 	if cfg.Root == "" {
 		return idx, nil
 	}
@@ -308,10 +364,16 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			if rel == "." {
 				name = filepath.Base(cfg.Root)
 			}
-			system := lookup(name)
-			_, manual := cfg.Mappings[rel]
+			manual := cfg.Mappings[rel] != ""
 			ignored := strings.EqualFold(name, "bios") || strings.EqualFold(name, "saves") || strings.EqualFold(name, "states")
-			if key == "" || manual || system != nil || ignored {
+			// Once a system is known, game names (including Doom and Quake)
+			// are ordinary subfolders. Explicit overrides still take precedence.
+			inherited := key != "" && (folders[key].Match != "" || cfg.Mappings[key] != "")
+			var system *System
+			if !inherited || manual {
+				system = lookup(name)
+			}
+			if key == "" || manual || ignored || system != nil || (key == "." && !inherited) {
 				key = rel
 			}
 			parents[rel] = key
@@ -354,50 +416,73 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 		if !known[x] {
 			return nil
 		}
-		dir := path.Dir(rel)
-		key := parents[dir]
-		if key == "." && folders[key].Match == "" && cfg.Mappings[key] == "" {
-			key = dir
-		}
-		if folders[key] == nil {
-			folders[key] = &Folder{Path: key}
-		}
-		folders[key].Count++
-		parents[dir] = key
 		candidates = append(candidates, rel)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	// Unique file types can identify a custom folder. ZIP, BIN and other
-	// ambiguous formats alone never select a system.
-	possible := map[string]map[string]bool{}
+	// For custom names, try one mapping per top-level folder. Keep evidence
+	// for its subtrees so genuinely mixed collections can still split by system.
+	formats := map[string]map[string]bool{}
 	for _, rel := range candidates {
 		if err := checkpoint(); err != nil {
 			return nil, err
 		}
-		key := parents[path.Dir(rel)]
+		dir := path.Dir(rel)
+		key := parents[dir]
 		if folders[key].Match != "" {
 			continue
 		}
-		if possible[key] == nil {
-			possible[key] = map[string]bool{}
-			for _, s := range Systems {
-				possible[key][s.ID] = true
-			}
+		if cfg.Mappings[key] != "" {
+			dir = key
 		}
-		for _, s := range Systems {
-			if !slices.Contains(s.extensions, ext(rel)) {
-				delete(possible[key], s.ID)
+		format := ext(rel)
+		for {
+			// The first occurrence already propagated to all ancestors.
+			if formats[dir][format] {
+				break
 			}
+			if formats[dir] == nil {
+				formats[dir] = map[string]bool{}
+			}
+			formats[dir][format] = true
+			if dir == key {
+				break
+			}
+			dir = path.Dir(dir)
 		}
 	}
-	for key, set := range possible {
-		if len(set) == 1 {
-			for id := range set {
-				folders[key].Match = id
+	possible := map[string][]string{}
+	for dir, extensions := range formats {
+		if err := checkpoint(); err != nil {
+			return nil, err
+		}
+		possible[dir] = compatibleSystems(extensions)
+	}
+	for dir, key := range parents {
+		if folders[key].Match != "" || cfg.Mappings[key] != "" || formats[dir] == nil {
+			continue
+		}
+		// Choose the highest compatible folder. An ambiguous group of disc
+		// images or archives gets one review row, even with a folder per game.
+		group := key
+		if len(possible[key]) == 0 && len(possible[dir]) != 0 {
+			group = dir
+			for group != key && len(possible[path.Dir(group)]) > 0 {
+				group = path.Dir(group)
 			}
+		}
+		parents[dir] = group
+		if folders[group] == nil {
+			folders[group] = &Folder{Path: group}
+		}
+	}
+	for _, rel := range candidates {
+		row := folders[parents[path.Dir(rel)]]
+		row.Count++
+		if ids := possible[row.Path]; len(ids) == 1 {
+			row.Match = ids[0]
 		}
 	}
 	for _, row := range folders {
@@ -447,7 +532,7 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 	idx.Catalog.Games = slices.DeleteFunc(idx.Catalog.Games, func(g Game) bool { return tracks[idx.files[g.Files[0].ID].rel] })
 	for i := range idx.Catalog.Games {
 		g := &idx.Catalog.Games[i]
-		idx.games[g.ID] = true
+		idx.games[g.ID] = g
 		if cfg.OnlineCovers && g.Art == "" {
 			rel := idx.files[g.Files[0].ID].rel
 			idx.onlineCover(g, parents[path.Dir(rel)], rel)
@@ -478,9 +563,18 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 				if s := lookup(first); s != nil {
 					id = s.ID
 					name = rest
+					// These cores expect a subdirectory inside the system directory.
+					// Accept either BIOS/dc/file or BIOS/Dreamcast/dc/file.
+					subdir := map[string]string{"dreamcast": "dc", "neogeocd": "neocd", "c64": "vice", "zxspectrum": "fuse"}[id]
+					if subdir != "" {
+						if prefix, tail, nested := strings.Cut(name, "/"); nested && strings.EqualFold(prefix, subdir) {
+							name = tail
+						}
+						name = path.Join(subdir, name)
+					}
 				}
 			}
-			if !slices.Contains([]string{"bin", "rom", "img", "bios", "zip", "pce", "dat", "fw", "nds", "sys"}, ext(name)) {
+			if !slices.Contains([]string{"bin", "rom", "img", "bios", "zip", "pce", "dat", "fw", "nds", "sys", "lo", "a500", "a600", "a1200", "a4000"}, ext(name)) {
 				return nil
 			}
 			fi, err := d.Info()

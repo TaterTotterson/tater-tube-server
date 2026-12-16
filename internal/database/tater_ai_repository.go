@@ -45,6 +45,7 @@ type TaterViewingEvent struct {
 }
 
 type TaterRecommendationBatch struct {
+	GamePicksJSON string    `json:"-"`
 	ID            string    `json:"id"`
 	ProfileID     string    `json:"profile_id"`
 	CoreID        string    `json:"core_id"`
@@ -285,8 +286,23 @@ func (r *Repository) ClearTaterViewingEvents(ctx context.Context, profileID stri
 	return err
 }
 
+func (r *Repository) ActiveTaterGamePicks(ctx context.Context, profile string, now time.Time) (string, string, error) {
+	var data, core string
+	err := r.db.QueryRowContext(ctx, `SELECT picks_json, core_id FROM tater_game_picks WHERE profile_id = ? AND expires_at > ?`, profile, now).Scan(&data, &core)
+	return data, core, err
+}
+
 func (r *Repository) SaveTaterRecommendations(ctx context.Context, batch TaterRecommendationBatch, items []TaterRecommendation) error {
 	return r.WithTransaction(ctx, func(tx *Repository) error {
+		if batch.GamePicksJSON != "" {
+			_, err := tx.db.ExecContext(ctx, `INSERT INTO tater_game_picks(profile_id,core_id,picks_json,expires_at)
+            VALUES(?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET
+            core_id=excluded.core_id,picks_json=excluded.picks_json,expires_at=excluded.expires_at`,
+				batch.ProfileID, batch.CoreID, batch.GamePicksJSON, batch.ExpiresAt)
+			if err != nil || len(items) == 0 {
+				return err
+			}
+		}
 		if _, err := tx.db.ExecContext(ctx, `
 			INSERT INTO tater_recommendation_batches
 				(id, profile_id, core_id, summary, picks_briefing, boot_summary, generated_at, expires_at)

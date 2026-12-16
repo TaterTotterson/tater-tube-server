@@ -19,7 +19,22 @@ import (
 // System repository names used by the optional Libretro thumbnail service.
 // Only a platform and the sanitized filename stem leave the server.
 var coverSystems = map[string]string{
-	"nes": "Nintendo_-_Nintendo_Entertainment_System", "snes": "Nintendo_-_Super_Nintendo_Entertainment_System",
+	"amiga":      "Commodore_-_Amiga",
+	"amstradcpc": "Amstrad_-_CPC",
+	"atari800":   "Atari_-_8-bit_Family",
+	"atarist":    "Atari_-_ST",
+	"jaguar":     "Atari_-_Jaguar",
+	"c64":        "Commodore_-_64",
+	"dreamcast":  "Sega_-_Dreamcast",
+	"neogeocd":   "SNK_-_Neo_Geo_CD",
+	"nds":        "Nintendo_-_Nintendo_DS",
+	"pcecd":      "NEC_-_PC_Engine_CD_-_TurboGrafx-CD",
+	"pcfx":       "NEC_-_PC-FX",
+	"saturn":     "Sega_-_Saturn",
+	"psp":        "Sony_-_PlayStation_Portable",
+	"zxspectrum": "Sinclair_-_ZX_Spectrum",
+	"3do":        "The_3DO_Company_-_3DO",
+	"nes":        "Nintendo_-_Nintendo_Entertainment_System", "snes": "Nintendo_-_Super_Nintendo_Entertainment_System",
 	"n64": "Nintendo_-_Nintendo_64", "gb": "Nintendo_-_Game_Boy", "gba": "Nintendo_-_Game_Boy_Advance",
 	"gbc": "Nintendo_-_Game_Boy_Color", "gamecube": "Nintendo_-_GameCube", "virtualboy": "Nintendo_-_Virtual_Boy",
 	"pokemonmini": "Nintendo_-_Pokemon_Mini", "psx": "Sony_-_PlayStation", "genesis": "Sega_-_Mega_Drive_-_Genesis",

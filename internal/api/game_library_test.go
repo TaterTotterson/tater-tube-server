@@ -69,6 +69,45 @@ func TestGamePlayerLibrary(t *testing.T) {
 		result, err := cmd.CombinedOutput()
 		t.Log(string(result))
 		require.NoError(t, err)
+
+		if os.Getenv("TATER_EXTENDED_CONSOLES") == "1" {
+			// Run the Retro-specific launch probes separately from the shared player suite.
+			put := func(dir, name, body string) {
+				dest := filepath.Join(dir, name)
+				require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0755))
+				require.NoError(t, os.WriteFile(dest, []byte(body), 0600))
+			}
+			for _, name := range []string{
+				"Commodore Amiga/Example/Game.adf",
+				"CPC/Example/Game.dsk",
+				"Atari 800/Example/Game.atr",
+				"Atari ST/Example/Game.st",
+				"Atari Jaguar/Example/Game.j64",
+				"C64/Example/Game.d64",
+				"NeoCD/Example/Game.chd",
+				"Nintendo DS/Example/Game.nds",
+				"TurboGrafx-CD/Example/Game.chd",
+				"PC-FX/Example/Game.chd",
+				"Saturn/Example/Game.chd",
+				"PlayStation Portable/Example/Game.cso",
+				"ZX Spectrum/Example/Game.tzx",
+				"3do/Example/track.bin", "Dreamcast/Example/track.bin",
+			} {
+				put(root, name, "game")
+			}
+			put(root, "3do/Example/Game.cue", "FILE \"track.bin\" BINARY\n")
+			put(root, "Dreamcast/Example/Game.gdi", "1\n1 0 4 2352 track.bin 0\n")
+			for _, name := range []string{"3DO/panafz10.bin", "PC Engine/syscard3.pce", "PC-FX/pcfx.rom", "Saturn/saturn_bios.bin", "Atari ST/tos.img", "NeoCD/neocd.bin", "DC/dc_boot.bin"} {
+				put(bios, name, "firmware")
+			}
+			require.True(t, server.games.Start(server.gameDir(), &gamelibrary.Settings{Root: root, BIOS: bios}))
+			require.Eventually(t, func() bool { return server.games.Dashboard().Games == 16 }, 3*time.Second, time.Millisecond)
+			probe := exec.Command(binary, "extendedSystems")
+			probe.Env = cmd.Env
+			log, err := probe.CombinedOutput()
+			t.Log(string(log))
+			require.NoError(t, err)
+		}
 	}
 	cfg.Players.Paired[0].RevokedAt = time.Now().Format(time.RFC3339)
 	get(route, "one", 401)

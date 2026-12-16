@@ -74,6 +74,7 @@ type taterRecommendationSelection struct {
 }
 
 type taterRecommendationRequest struct {
+	Games          []gamePick                     `json:"game_picks"`
 	ProfileID      string                         `json:"profile_id"`
 	AssistantName  string                         `json:"assistant_name"`
 	Summary        string                         `json:"summary"`
@@ -84,18 +85,20 @@ type taterRecommendationRequest struct {
 }
 
 type taterRecommendationResponse struct {
-	ID          string         `json:"id"`
-	Rank        int            `json:"rank"`
-	CandidateID string         `json:"candidate_id"`
-	Title       string         `json:"title"`
-	MediaType   string         `json:"media_type"`
-	Source      string         `json:"source"`
-	Reason      string         `json:"reason"`
-	Feedback    string         `json:"feedback,omitempty"`
-	Launch      map[string]any `json:"launch"`
+	WatchSuggestion string         `json:"watch_suggestion,omitempty"`
+	ID              string         `json:"id"`
+	Rank            int            `json:"rank"`
+	CandidateID     string         `json:"candidate_id"`
+	Title           string         `json:"title"`
+	MediaType       string         `json:"media_type"`
+	Source          string         `json:"source"`
+	Reason          string         `json:"reason"`
+	Feedback        string         `json:"feedback,omitempty"`
+	Launch          map[string]any `json:"launch"`
 }
 
 type taterTTSCreateRequest struct {
+	GameID           string `json:"game_id"`
 	ProfileID        string `json:"profile_id"`
 	RecommendationID string `json:"recommendation_id"`
 	BatchID          string `json:"batch_id"`
@@ -333,11 +336,19 @@ func (s *Server) handleTaterCoreCandidates(c *fiber.Ctx) error {
 	candidates = taterBalancedRecommendationCandidates(
 		candidates, limit, seed, excluded, weekendMorning,
 	)
-	return RespondSuccess(c, fiber.Map{
+	result := fiber.Map{
 		"candidates": candidates, "catalog_count": catalogCount,
 		"shortlist_count": len(candidates), "selection": "balanced_rotating",
 		"generated_at": time.Now().UTC(),
-	})
+	}
+	if c.Query("include_games") == "1" {
+		history, games := s.gamePickCandidates(profileID)
+		if games != nil {
+			result["game_history"] = history
+			result["game_candidates"] = games
+		}
+	}
+	return RespondSuccess(c, result)
 }
 
 func (s *Server) handleTaterCoreSaveRecommendations(c *fiber.Ctx) error {
@@ -353,11 +364,11 @@ func (s *Server) handleTaterCoreSaveRecommendations(c *fiber.Ctx) error {
 		core.AssistantName = assistantName
 		_ = s.queueRepo.TouchTaterCore(c.Context(), core.ID, assistantName, time.Now().UTC())
 	}
-	if len(req.Items) == 0 {
+	if len(req.Items) == 0 && len(req.Games) == 0 {
 		return RespondValidationError(c, "At least one recommendation is required", "")
 	}
 	picksBriefing := cleanTaterText(req.PicksBriefing)
-	if picksBriefing == "" {
+	if len(req.Items) > 0 && picksBriefing == "" {
 		return RespondValidationError(c, "Tater Picks group briefing is required", "")
 	}
 	cfg := s.configManager.GetConfig()
@@ -365,9 +376,10 @@ func (s *Server) handleTaterCoreSaveRecommendations(c *fiber.Ctx) error {
 		return RespondServiceUnavailable(c, "Configuration not available", "")
 	}
 	profileID := cleanTaterProfileID(req.ProfileID)
-	available := s.taterRecommendationCandidates(
-		c.Context(), cfg, resolveBaseURL(c, ""), profileID,
-	)
+	var available []taterCandidate
+	if len(req.Items) > 0 {
+		available = s.taterRecommendationCandidates(c.Context(), cfg, resolveBaseURL(c, ""), profileID)
+	}
 	byID := make(map[string]taterCandidate, len(available))
 	for _, candidate := range available {
 		byID[candidate.ID] = candidate
@@ -411,14 +423,24 @@ func (s *Server) handleTaterCoreSaveRecommendations(c *fiber.Ctx) error {
 			Reason: reason, LaunchJSON: string(launchJSON), CreatedAt: now,
 		})
 	}
-	if len(items) == 0 {
+	games := s.validGamePicks(profileID, req.Games)
+	if len(items) == 0 && len(games) == 0 {
 		return RespondValidationError(c, "No valid candidate IDs were supplied", "")
+	}
+	if req.Games != nil {
+		raw, _ := json.Marshal(games)
+		batch.GamePicksJSON = string(raw)
 	}
 	if err := s.queueRepo.SaveTaterRecommendations(c.Context(), batch, items); err != nil {
 		return RespondInternalError(c, "Failed to save recommendations", err.Error())
 	}
+	s.warmRetroBatch(c.Context(), profileID, core.ID, items, games)
+	if len(items) == 0 {
+		batch.ID = ""
+	}
 	return RespondSuccess(c, fiber.Map{
-		"batch_id": batch.ID, "count": len(items), "expires_at": batch.ExpiresAt,
+		"game_count": len(games),
+		"batch_id":   batch.ID, "count": len(items), "expires_at": batch.ExpiresAt,
 		"assistant_name": core.AssistantName,
 	})
 }
@@ -435,9 +457,15 @@ func (s *Server) handleTaterPlayerRecommendations(c *fiber.Ctx) error {
 		return RespondServiceUnavailable(c, "Database not available", "")
 	}
 	profileID := cleanTaterProfileID(c.Query("profile_id"))
+	response := fiber.Map{"profile_id": profileID, "items": []any{}}
+	if c.Query("retro") == "1" {
+		if games, owner := s.activeGamePicks(c.Context(), profileID); owner != "" {
+			response["game_picks"] = games
+		}
+	}
 	batch, items, err := s.queueRepo.GetActiveTaterRecommendations(c.Context(), profileID, time.Now().UTC())
 	if err == sql.ErrNoRows {
-		return RespondSuccess(c, fiber.Map{"profile_id": profileID, "items": []any{}})
+		return RespondSuccess(c, response)
 	}
 	if err != nil {
 		return RespondInternalError(c, "Failed to load recommendations", err.Error())
@@ -459,10 +487,12 @@ func (s *Server) handleTaterPlayerRecommendations(c *fiber.Ctx) error {
 		responseItems = append(responseItems, taterRecommendationResponse{
 			ID: item.ID, Rank: item.Rank, CandidateID: item.CandidateID, Title: item.Title,
 			MediaType: item.MediaType, Source: item.Source, Reason: item.Reason,
-			Feedback: item.Feedback, Launch: launchMap,
+			Feedback: item.Feedback, Launch: launchMap, WatchSuggestion: watchSuggestion(batch, item),
 		})
 	}
-	return RespondSuccess(c, fiber.Map{"batch": batch, "profile_id": profileID, "items": responseItems})
+	response["batch"] = batch
+	response["items"] = responseItems
+	return RespondSuccess(c, response)
 }
 
 func (s *Server) handleTaterRecommendationFeedback(c *fiber.Ctx) error {
@@ -487,6 +517,73 @@ func (s *Server) handleTaterRecommendationFeedback(c *fiber.Ctx) error {
 	return RespondSuccess(c, fiber.Map{"id": c.Params("id"), "feedback": feedback})
 }
 
+// Core opens its briefing with a short suggestion for the lead pick. Use the
+// same sentence on screen and in the voice job. Older briefings may cover the
+// whole batch, and a player can scroll to a different title before listening.
+func watchSuggestion(batch *database.TaterRecommendationBatch, item database.TaterRecommendation) string {
+	title := cleanTaterText(item.Title)
+	if title == "" {
+		return ""
+	}
+	if item.Rank == 1 {
+		intro := cleanTaterText(batch.PicksBriefing)
+		before, after, found := strings.Cut(intro, title)
+		if found && !strings.ContainsAny(before, ".!?") {
+			if end := strings.IndexAny(after, ".!?"); end >= 0 {
+				sentence := before + title + after[:end+1]
+				if len([]rune(sentence)) <= 68 {
+					return sentence
+				}
+			}
+		}
+	}
+	return fmt.Sprintf("How about watching %s?", title)
+}
+
+// Each player filters games by its available emulators and port engines.
+// Resolve only IDs from the current libraries. Players cannot supply TTS text.
+func (s *Server) watchPlayBriefing(ctx context.Context, profile, batchID, pickID, gameID string) (string, error) {
+	var watch, play string
+	if pickID != "" {
+		batch, items, err := s.queueRepo.GetActiveTaterRecommendations(ctx, profile, time.Now().UTC())
+		if err != nil {
+			return "", err
+		}
+		if batch.ID != batchID {
+			return "", sql.ErrNoRows
+		}
+		for _, item := range items {
+			if item.ID == pickID && item.Feedback != "dismissed" && item.Feedback != "not_for_me" {
+				watch = watchSuggestion(batch, item)
+				break
+			}
+		}
+		if watch == "" {
+			return "", sql.ErrNoRows
+		}
+	}
+	if gameID != "" {
+		idx, dir := s.games.Snapshot()
+		if idx == nil || dir != s.gameDir() {
+			return "", sql.ErrNoRows
+		}
+		play = cleanTaterText(idx.GameTitle(gameID))
+		if play == "" {
+			return "", sql.ErrNoRows
+		}
+	}
+	switch {
+	case watch != "" && play != "":
+		return fmt.Sprintf("%s Or you could play %s.", watch, play), nil
+	case watch != "":
+		return watch, nil
+	case play != "":
+		return fmt.Sprintf("How about playing %s?", play), nil
+	default:
+		return "", sql.ErrNoRows
+	}
+}
+
 func (s *Server) handleTaterPlayerCreateTTSRequest(c *fiber.Ctx) error {
 	cfg, token, ok := s.taterAuthorizedConfig(c)
 	if !ok {
@@ -508,7 +605,10 @@ func (s *Server) handleTaterPlayerCreateTTSRequest(c *fiber.Ctx) error {
 	batchID := strings.TrimSpace(req.BatchID)
 	var text string
 	var err error
-	if batchID != "" {
+	watchPlay := strings.EqualFold(strings.TrimSpace(req.BriefingKind), "watch_play")
+	if watchPlay {
+		text, err = s.watchPlayBriefing(c.Context(), profileID, batchID, recommendationID, strings.TrimSpace(req.GameID))
+	} else if batchID != "" {
 		if strings.EqualFold(strings.TrimSpace(req.BriefingKind), "boot") {
 			text, err = s.queueRepo.GetActiveTaterRecommendationBootSummary(
 				c.Context(), batchID, profileID, time.Now().UTC(),
@@ -545,7 +645,7 @@ func (s *Server) handleTaterPlayerCreateTTSRequest(c *fiber.Ctx) error {
 	if text == "" {
 		return RespondValidationError(c, "Recommendation briefing is empty", "")
 	}
-	if batchID != "" {
+	if batchID != "" && !watchPlay {
 		text = taterGreetingForHour(req.LocalHour) + ". " + text
 	}
 	runes := []rune(text)

@@ -46,6 +46,7 @@ func DefaultConfig() *Config {
 
 // Server represents the API server
 type Server struct {
+	retroArt            retroArtState
 	games               gamelibrary.Library
 	config              *Config
 	queueRepo           *database.Repository
@@ -339,6 +340,9 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Post("/tater/core/tts/requests/:id/complete", s.handleTaterCoreCompleteTTSRequest)
 	api.Post("/tater/viewing/events", s.handleTaterSaveViewingEvent)
 	api.Get("/tater/recommendations", s.handleTaterPlayerRecommendations)
+	api.Post("/tater/retro/pick-art", s.handleRetroPickArt)
+	api.Post("/tater/core/retro-art/claim", s.handleRetroArtClaim)
+	api.Post("/tater/core/retro-art/complete", s.handleRetroArtComplete)
 	api.Post("/tater/recommendations/:id/feedback", s.handleTaterRecommendationFeedback)
 	api.Post("/tater/tts/requests", s.handleTaterPlayerCreateTTSRequest)
 	api.Get("/tater/tts/requests/:id", s.handleTaterPlayerTTSRequest)

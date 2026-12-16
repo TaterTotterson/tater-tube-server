@@ -199,7 +199,7 @@ func (l *Library) Activity(events []Event) (map[string]Activity, error) {
 		if len(ev.ID) < 10 || len(ev.ID) > 64 || ev.Seconds < 0 || ev.Seconds > 31*86400 {
 			return nil, ErrInvalid
 		}
-		if seen[ev.ID] || !activityKey.MatchString(ev.Game) || !l.idx.games[ev.Game[:64]] {
+		if seen[ev.ID] || !activityKey.MatchString(ev.Game) || l.idx.games[ev.Game[:64]] == nil {
 			continue
 		}
 		seen[ev.ID] = true
@@ -234,7 +234,7 @@ func (l *Library) Blob(player, game, slot, base string, data []byte, put bool) (
 	if game == "controller" && slot == "profile" && player != "" {
 		file = filepath.Join(l.dir, "controllers", hash(player))
 		limit = 1 << 20
-	} else if validID.MatchString(game) && l.idx.games[game] && validSlot.MatchString(slot) {
+	} else if validID.MatchString(game) && l.idx.games[game] != nil && validSlot.MatchString(slot) {
 		file = filepath.Join(l.dir, "saves", game, slot)
 	} else {
 		return nil, "", ErrInvalid

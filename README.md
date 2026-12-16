@@ -138,6 +138,9 @@ only indexes and delivers files. Game Library runs in Server mode.
    to the volumes in the example above.
 2. In **ROM & BIOS folders**, choose a ROM folder and select **Save and scan**. A folder can be
    named for a system, such as `SNES`, or nested, such as `Nintendo/N64`.
+   Match the system folder once. For example, `3do/Game A/Game A.cue` and
+   `3do/Game B/Game B.chd` share a single **3DO** entry under **Systems**.
+   The games and their disc tracks can stay in their own folders.
 3. Under **Systems**, check **Needs review only** for unidentified folders.
    Choose the correct system or **Ignore** in the dropdown. You can assign
    multiple folders to one system. Save and scan again. Manual choices
@@ -149,6 +152,24 @@ only indexes and delivers files. Game Library runs in Server mode.
    one pairing. The player filters out missing emulator cores and incompatible
    ports.
 
+### Tater's Picks on Retro
+
+Tater Tube Core chooses **Watch** and **Play** in the same refresh. The
+movie and TV list keeps all its slots. For games, Core uses the household’s
+shared Game Center history, including favorites, recent games and time spent
+playing. Playing a port counts toward the same ROM. Each Retro player shows
+up to three games it can run from Core's ranked list of six.
+
+Update the server, Retro and Tater Tube Core together. Choose **Make Fresh
+Picks** in Core to refresh both lists now. Enable **Picks welcome** on Retro
+for spoken suggestions. Press **X** to hear the current pair again.
+
+With **Retro pixel art** enabled in Tater Tube Core and a **Generate** model
+selected in Tater’s Images settings, Core prepares pixel scenes when the
+picks are published. The server caches up to 512 thumbnails in
+`.tater-tube/local-media/retro-pick-art`. Regular players keep their original
+posters and movie and TV selections. The cache never overwrites library files.
+
 ### Covers, metadata and discs
 
 The scanner reads titles, descriptions, genres, release years and image
@@ -156,8 +177,8 @@ paths from EmulationStation `gamelist.xml`. It also recognizes images with
 the ROM's base name beside the game or in `images`, `covers`, `boxart` or
 `media/box2dfront`. PNG, JPEG and WebP work. Without a game list it uses
 the filename. The optional [Libretro box art lookup](https://docs.libretro.com/guides/roms-playlists-thumbnails/)
-requests a matching cover from GitHub when a player highlights a game without
-local art. This sends the system and filename stem. It is off by default.
+requests a matching cover from GitHub when Game Center or Tater's Picks
+displays a game without local art. This sends the system and filename stem. It is off by default.
 
 The server keeps downloaded covers in its cache. To keep a copy with your
 ROMs, open **Game library → Scanning & covers**, enable Libretro lookup and
@@ -178,12 +199,24 @@ covers available offline. Read-only libraries still use the server cache.
 For Docker, allow writes on the ROM mount (`/path/to/roms:/media/roms:rw`)
 if you want these copies. The BIOS mount can stay read-only.
 
-Keep all tracks referenced by a CUE or M3U in the same folder or its
+Keep all tracks referenced by a CUE, GDI or M3U in the same folder or its
 subfolders, with matching capitalization. Broken or unsafe references are
 skipped. Put your own firmware in a separate BIOS directory. For example,
 `/media/bios/PSX/scph5501.bin` is sent for PlayStation. Files directly in
 the BIOS directory are shared. Use system subfolders to avoid unnecessary
 downloads. Keep original BIOS filenames.
+
+The server recognizes 3DO, PC Engine CD, PC-FX, Neo Geo CD, Dreamcast,
+Saturn, PSP, Nintendo DS, Atari Jaguar, Atari 8-bit, Atari ST, Amiga,
+Amstrad CPC, Commodore 64 and ZX Spectrum folders. Use a system name for
+folders with common file types such as CHD, ISO and ZIP. If the match is
+unclear, choose the system once under **Systems** and scan again.
+
+For example, pair `3DO/Adventure/Game.cue` and its tracks in the ROM folder
+with `3DO/panafz1.bin` in the BIOS folder. Dreamcast and Neo Geo CD firmware
+can stay in `dc/` and `neocd/`. Game Center uses the emulator cores installed
+on each player. See the [Retro setup guide](https://github.com/TaterTotterson/Tater-Tube-Retro/blob/main/INSTALL.md#system-folders-and-firmware)
+for formats and additional firmware examples.
 
 ### Saves and privacy
 

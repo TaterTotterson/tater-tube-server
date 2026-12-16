@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,8 +14,72 @@ import (
 
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
+	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
 	"github.com/gofiber/fiber/v2"
+	"github.com/stretchr/testify/require"
 )
+
+func TestWatchPlaySpeech(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.DefaultConfig(dir)
+	cfg.Metadata.RootPath = dir
+	cfg.Players.Paired = []config.PlayerConfig{{ID: "retro", Name: "Retro", TokenHash: hashTaterSecret("paired")}}
+	db, err := database.NewDB(database.Config{Type: "sqlite", DatabasePath: filepath.Join(dir, "speech.db")})
+	require.NoError(t, err)
+	defer db.Close()
+	repo := database.NewRepository(db.Connection(), database.DialectSQLite)
+	server := &Server{configManager: &mockConfigManager{cfg: cfg}, queueRepo: repo}
+	app := fiber.New()
+	app.Post("/tts", server.handleTaterPlayerCreateTTSRequest)
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, "SNES"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "SNES", "Test Game.sfc"), []byte("test"), 0600))
+	require.True(t, server.games.Start(server.gameDir(), &gamelibrary.Settings{Root: root}))
+	require.Eventually(t, func() bool { return server.games.Dashboard().Games == 1 }, time.Second, time.Millisecond)
+	idx, _ := server.games.Snapshot()
+	game := idx.Catalog.Games[0].ID
+	check := func(batch, pick, gameID, want string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"profile_id": "household", "briefing_kind": "watch_play", "game_id": gameID, "batch_id": batch, "recommendation_id": pick, "text": "Do not speak user input"})
+		req := httptest.NewRequest(http.MethodPost, "/tts", strings.NewReader(string(body)))
+		req.Header.Set("Authorization", "Bearer paired")
+		req.Header.Set("Content-Type", "application/json")
+		res, err := app.Test(req)
+		require.NoError(t, err)
+		defer res.Body.Close()
+		if want == "" {
+			require.Equal(t, 404, res.StatusCode)
+			return
+		}
+		require.Equal(t, 201, res.StatusCode)
+		var response struct {
+			Data struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.NewDecoder(res.Body).Decode(&response))
+		job, err := repo.GetTaterTTSRequest(t.Context(), response.Data.ID, "retro")
+		require.NoError(t, err)
+		require.Equal(t, want, job.Text)
+	}
+	check("", "", game, "How about playing Test Game?")
+	check("", "", "missing", "")
+	now := time.Now().UTC()
+	batch := database.TaterRecommendationBatch{ID: "batch", ProfileID: "household", GeneratedAt: now, ExpiresAt: now.Add(time.Hour),
+		PicksBriefing: "Fancy watching A Series? Your picks include some great mysteries."}
+	require.NoError(t, repo.SaveTaterRecommendations(t.Context(), batch, []database.TaterRecommendation{
+		{ID: "show", BatchID: batch.ID, Rank: 1, Title: "A Series", MediaType: "show", CandidateID: "a", Source: "local_media", LaunchJSON: "{}", CreatedAt: now},
+		{ID: "movie", BatchID: batch.ID, Rank: 2, Title: "Test Movie", MediaType: "movie", CandidateID: "b", Source: "local_media", LaunchJSON: "{}", CreatedAt: now},
+	}))
+	check("batch", "show", "", "Fancy watching A Series?")
+	check("batch", "show", game, "Fancy watching A Series? Or you could play Test Game.")
+	require.Equal(t, "How about watching Other?", watchSuggestion(&batch, database.TaterRecommendation{Title: "Other", Rank: 1}))
+	check("batch", "movie", game, "How about watching Test Movie? Or you could play Test Game.")
+	check("other", "movie", game, "")
+	check("batch", "invalid", game, "")
+	require.NoError(t, repo.SetTaterRecommendationFeedback(t.Context(), "show", "not_for_me", now))
+	check("batch", "show", game, "")
+}
 
 func TestTaterPicksTTSUsesDedicatedGroupBriefing(t *testing.T) {
 	configDir := t.TempDir()

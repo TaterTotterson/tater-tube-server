@@ -1,12 +1,12 @@
-import { ConfigMiniTabs } from "./ConfigMiniTabs";
-import { Link, useSearchParams } from "react-router-dom";
-import { useGameLibrary } from "../../hooks/useWorkspace";
-import { useConfirm } from "../../contexts/ModalContext";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FolderOpen, RefreshCw, Plus, Folder, ArrowRight } from "lucide-react";
+import { ArrowRight, Folder, FolderOpen, Plus, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { apiClient } from "../../api/client";
-import type { GameSettings, GameDashboard } from "../../types/config";
+import { useConfirm } from "../../contexts/ModalContext";
+import { useGameLibrary } from "../../hooks/useWorkspace";
+import type { GameDashboard, GameSettings } from "../../types/config";
+import { ConfigMiniTabs } from "./ConfigMiniTabs";
 import { FolderPickerModal } from "./FolderPickerModal";
 
 export function GameLibrary() {
@@ -177,7 +177,7 @@ export function GameLibrary() {
 							))}
 						</div>
 						<section className="workspace-panel">
-							<div className="flex items-center justify-between gap-2 flex-wrap">
+							<div className="flex flex-wrap items-center justify-between gap-2">
 								<h2 className="font-semibold text-base">Match folders to systems</h2>
 								<label className="tube-actions text-sm">
 									<input
@@ -190,7 +190,8 @@ export function GameLibrary() {
 								</label>
 							</div>
 							<p className="tube-muted mt-2">
-								Several folders can use the same system. Choose Ignore to leave a folder out.
+								Match the system folder once. Games in its subfolders use the same system. Choose
+								Ignore to leave a folder out.
 							</p>
 							{data.skipped > 0 && (
 								<p className="tube-muted">
@@ -283,7 +284,7 @@ export function GameLibrary() {
 							Reset form
 						</button>
 					)}
-					<output className="text-sm text-base-content/70">
+					<output className="text-base-content/70 text-sm">
 						{data.scanned && !data.scanned.startsWith("0001")
 							? "Last scan " + new Date(data.scanned).toLocaleString()
 							: ""}

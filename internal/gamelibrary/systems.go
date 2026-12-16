@@ -1,6 +1,6 @@
 package gamelibrary
 
-// IDs and aliases follow the Game Center core and native port manifests.
+// The server indexes systems independently of the cores installed on a player.
 type System struct {
 	ID                  string `json:"id"`
 	Label               string `json:"label"`
@@ -8,6 +8,21 @@ type System struct {
 }
 
 var Systems = []System{
+	{"3do", "3DO", []string{"3DO Interactive Multiplayer", "The 3DO Company - 3DO", "Panasonic 3DO", "Panasonic 3DO Interactive Multiplayer", "The 3DO Company - 3DO Interactive Multiplayer"}, []string{"iso", "bin", "chd", "cue"}},
+	{"amiga", "Amiga", []string{"Amiga", "Commodore Amiga", "Commodore - Amiga", "Amiga500", "Amiga 500", "Amiga1200", "Amiga 1200"}, []string{"adf", "adz", "dms", "fdi", "ipf", "hdf", "hdz", "lha", "zip", "7z"}},
+	{"amstradcpc", "Amstrad CPC", []string{"Amstrad CPC", "amstradcpc", "CPC", "Amstrad - CPC", "Caprice32"}, []string{"dsk", "sna", "zip", "tap", "cdt", "voc", "cpr"}},
+	{"atari800", "Atari 8-bit", []string{"Atari 8-bit", "atari800", "Atari 800", "Atari 8-bit Family", "Atari - 8-bit Family", "Atari8bit", "Atari XL", "Atari XE"}, []string{"xfd", "atr", "dcm", "cas", "atx", "car", "xex", "rom", "bin", "zip"}},
+	{"atarist", "Atari ST", []string{"Atari ST", "atarist", "Atari - ST", "Atari ST Series", "Atari STE"}, []string{"st", "msa", "stx", "dim", "ipf", "zip"}},
+	{"jaguar", "Atari Jaguar", []string{"Atari Jaguar", "jaguar", "AtariJaguar", "Atari - Jaguar"}, []string{"jag", "j64"}},
+	{"c64", "Commodore 64", []string{"Commodore 64", "c64", "Commodore64", "Commodore - 64", "C-64"}, []string{"d64", "d71", "d80", "d81", "d82", "g64", "g41", "x64", "t64", "tap", "prg", "p00", "crt", "bin", "zip", "gz", "nib", "nbz"}},
+	{"dreamcast", "Dreamcast", []string{"Dreamcast", "DC", "Sega Dreamcast", "Sega - Dreamcast", "SegaDreamcast"}, []string{"chd", "cdi", "gdi", "cue", "m3u"}},
+	{"neogeocd", "Neo Geo CD", []string{"Neo Geo CD", "neogeocd", "NeoGeo CD", "Neo-CD", "NeoCD", "NGCD", "SNK Neo Geo CD", "SNK - Neo Geo CD"}, []string{"cue", "chd"}},
+	{"nds", "Nintendo DS", []string{"Nintendo DS", "nds", "NintendoDS", "Nintendo - Nintendo DS", "DS"}, []string{"nds"}},
+	{"pcecd", "PC Engine CD", []string{"PC Engine CD", "pcecd", "PCE-CD", "PCEngineCD", "PC Engine CD-ROM2", "TurboGrafx-CD", "TurboGrafx CD", "TurboGrafxCD", "TGCD", "TG16CD", "NEC - PC Engine CD - TurboGrafx-CD"}, []string{"chd", "cue", "m3u"}},
+	{"pcfx", "PC-FX", []string{"PC-FX", "pcfx", "NEC PC-FX", "NEC - PC-FX"}, []string{"cue", "chd"}},
+	{"saturn", "Sega Saturn", []string{"Sega Saturn", "saturn", "SegaSaturn", "Sega - Saturn"}, []string{"chd", "cue", "iso"}},
+	{"psp", "PSP", []string{"PSP", "PlayStation Portable", "Sony PSP", "Sony PlayStation Portable", "Sony - PlayStation Portable"}, []string{"iso", "cso", "pbp", "chd"}},
+	{"zxspectrum", "ZX Spectrum", []string{"ZX Spectrum", "zxspectrum", "Spectrum", "Sinclair ZX Spectrum", "Sinclair - ZX Spectrum", "ZXSpec"}, []string{"tzx", "tap", "z80", "rzx", "scl", "trd", "dsk", "dck", "sna", "szx", "zip"}},
 	{"atari2600", "Atari 2600", []string{"Atari2600", "Atari 2600", "A2600", "2600"}, []string{"a26", "bin", "rom", "zip", "7z"}},
 	{"atari5200", "Atari 5200", []string{"Atari5200", "Atari 5200", "A5200", "5200"}, []string{"a52", "bin", "rom", "zip", "7z"}},
 	{"atari7800", "Atari 7800", []string{"Atari7800", "Atari 7800", "A7800", "7800"}, []string{"a78", "bin", "rom", "zip", "7z"}},
