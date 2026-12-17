@@ -92,12 +92,35 @@ func TestRetroPickArt(t *testing.T) {
 	for range 2 {
 		require.Equal(t, true, call("/art", "paired", request, 200)["pending"])
 	}
+	// A slow worker must reach the tail of the largest batch. A new batch
+	// retires stale queued work, preserving the other list and a live render.
+	profile := s.retroArt.profiles["household"]
+	require.Len(t, profile.jobs, 3)
+	for _, queued := range profile.jobs {
+		require.True(t, queued.expires.After(now.Add(18*9*time.Minute)))
+	}
+	old := &retroArtJob{Title: "Old", Kind: "movie", key: "watch:old", expires: now.Add(time.Hour)}
+	active := &retroArtJob{Title: "Active", Kind: "movie", ID: "active", key: "watch:active", retry: now.Add(time.Minute), expires: now.Add(time.Hour)}
+	profile.jobs = append(profile.jobs, old, active)
+	call("/art", "paired", fiber.Map{"batch_id": "batch", "watch_ids": []string{"film"}, "warm": true}, 200)
+	require.Contains(t, profile.jobs, old)
+	s.warmRetroBatch(ctx, "household", "core", []database.TaterRecommendation{
+		{ID: "film", BatchID: "batch"}, {ID: "tv", BatchID: "batch"},
+	}, nil)
+	require.NotContains(t, profile.jobs, old)
+	require.Contains(t, profile.jobs, active)
+	require.Len(t, profile.jobs, 4)
+	// A superseded render can finish, but a failed one should not return to the queue.
+	call("/finish", "worker", fiber.Map{"id": "active", "png": ""}, 200)
+	require.NotContains(t, profile.jobs, active)
+	profile.jobs[0].expires = time.Now().Add(5 * time.Second)
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 240, 124))))
 	encoded := base64.StdEncoding.EncodeToString(buf.Bytes())
 	for _, title := range []string{"Clock Tower", "Pixel Game", "Sea"} {
 		job := call("/claim", "worker", claim, 200)["job"].(map[string]any)
 		require.Equal(t, title, job["title"])
+		require.True(t, profile.jobs[0].expires.After(time.Now().Add(9*time.Minute)))
 		require.Nil(t, job["prompt"])
 		require.Nil(t, job["poster"])
 		finish := fiber.Map{"id": job["id"], "png": "not an image"}
@@ -122,6 +145,31 @@ func TestRetroPickArt(t *testing.T) {
 	require.NoError(t, repo.SetTaterRecommendationFeedback(ctx, "film", "not_for_me", now))
 	call("/claim", "worker", claim, 200)
 	require.Nil(t, call("/art", "paired", request, 200)["watch"])
+
+	t.Run("stale players and retired jobs cannot bring old picks back", func(t *testing.T) {
+		render := fiber.Map{"model": "new-style", "ready": true}
+		call("/claim", "worker", render, 200)
+		refresh := fiber.Map{"batch_id": "batch", "watch_ids": []string{"tv"}, "game_ids": []string{game}}
+		require.Equal(t, true, call("/art", "paired", refresh, 200)["pending"])
+		artProfile := s.retroArt.profiles["household"]
+		require.Len(t, artProfile.jobs, 2)
+		// Let the worker start a game while the old Watch title waits.
+		artProfile.jobs[0].retry = time.Now().Add(time.Minute)
+		running := call("/claim", "worker", render, 200)["job"].(map[string]any)
+		require.Equal(t, "Pixel Game", running["title"])
+		// An explicit empty game list replaces Play only. A missing list
+		// was already tested by the Watch-only refresh above.
+		clearGames := database.TaterRecommendationBatch{CoreID: "core", ProfileID: "household", GamePicksJSON: "[]", ExpiresAt: now.Add(time.Hour)}
+		require.NoError(t, repo.SaveTaterRecommendations(ctx, clearGames, nil))
+		s.warmRetroBatch(ctx, "household", "core", nil, []gamePick{})
+		call("/finish", "worker", fiber.Map{"id": running["id"], "png": encoded}, 200)
+		require.Len(t, artProfile.jobs, 1)
+		require.Equal(t, "Sea", artProfile.jobs[0].Title)
+		// A client with a stale game list must not queue an uncached image.
+		call("/claim", "worker", fiber.Map{"model": "uncached"}, 200)
+		call("/art", "paired", fiber.Map{"game_ids": []string{game}}, 200)
+		require.Nil(t, call("/claim", "worker", fiber.Map{"model": "uncached", "ready": true}, 200)["job"])
+	})
 
 	t.Run("play history, preload without opening Retro, and regular feed isolation", func(t *testing.T) {
 		mediaOnly := call("/regular", "paired", nil, 200)
@@ -172,5 +220,31 @@ func TestRetroPickArt(t *testing.T) {
 		require.Empty(t, call("/candidates?include_games=1", "worker", nil, 200)["game_history"])
 		other, _ := s.gamePickCandidates("other")
 		require.Empty(t, other)
+	})
+
+	t.Run("a newly published batch replaces queued artwork during player polling", func(t *testing.T) {
+		render := fiber.Map{"model": "rotation", "preload": true}
+		call("/claim", "worker", render, 200)
+		profile := s.retroArt.profiles["household"]
+		require.Len(t, profile.jobs, 1)
+		require.Equal(t, "Sea", profile.jobs[0].Title)
+		next := batch
+		next.ID, next.GeneratedAt = "next", time.Now().UTC()
+		rows := []database.TaterRecommendation{
+			{ID: "new", BatchID: next.ID, Rank: 1, Title: "Moon", MediaType: "movie", CandidateID: "c", Source: "local_media", LaunchJSON: "{}", CreatedAt: next.GeneratedAt},
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for range 10 {
+				s.retroArtwork(ctx, retroArtRequest{Batch: "batch", Watch: []string{"tv"}}, "")
+			}
+		}()
+		require.NoError(t, repo.SaveTaterRecommendations(ctx, next, rows))
+		s.warmRetroBatch(ctx, "household", "core", rows, nil)
+		<-done
+		render["ready"] = true
+		require.Equal(t, "Moon", call("/claim", "worker", render, 200)["job"].(map[string]any)["title"])
+		require.Nil(t, call("/claim", "worker", render, 200)["job"])
 	})
 }

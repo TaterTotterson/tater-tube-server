@@ -3,9 +3,9 @@ package api
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -14,12 +14,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/gofiber/fiber/v2"
 )
 
 // Retro asks separately for art. The regular recommendation feed, launch
 // objects, local sidecars and game covers never contain generated images.
 const retroArtLimit = 64 << 10
+
+// One worker renders a batch serially. At up to nine minutes each, even
+// the last of 12 Watch and 6 Play cards must still be claimable.
+const retroArtQueueTTL = 4 * time.Hour
+const retroArtLease = 10 * time.Minute
 
 type retroArtState struct {
 	sync.Mutex
@@ -30,6 +36,7 @@ type retroArtProfile struct {
 	core, model string
 	expires     time.Time
 	jobs        []*retroArtJob
+	revision    uint64
 }
 
 type retroArtJob struct {
@@ -40,11 +47,67 @@ type retroArtJob struct {
 	Description    string `json:"description,omitempty"`
 	key            string
 	retry, expires time.Time
+	retired        bool
 }
 
 func retroArtText(s string, limit int) string {
 	runes := []rune(cleanTaterText(s))
 	return string(runes[:min(limit, len(runes))])
+}
+
+func newRetroArtJob(model, source, kind, title, genre, description string) *retroArtJob {
+	title = retroArtText(title, 140)
+	return &retroArtJob{
+		Kind: kind, Title: title, Genre: retroArtText(genre, 64), Description: retroArtText(description, 300),
+		key: hashTaterSecret(strings.Join([]string{"pixel-v1", model, source, title}, "\x00")),
+	}
+}
+
+// Only an authoritative refresh can retire work. A player may be showing
+// just one card, or a different subset of the games from another device.
+func (p *retroArtProfile) refresh(now time.Time, watch, play map[string]*retroArtJob, replaceWatch, replacePlay bool) {
+	p.revision++
+	current := map[string]bool{}
+	for _, job := range watch {
+		current[job.key] = true
+	}
+	for _, job := range play {
+		current[job.key] = true
+	}
+	p.jobs = slices.DeleteFunc(p.jobs, func(j *retroArtJob) bool {
+		if current[j.key] {
+			j.retired = false
+			j.expires = now.Add(retroArtQueueTTL)
+			return false
+		}
+		if (j.Kind == "game" && !replacePlay) || (j.Kind != "game" && !replaceWatch) {
+			return false
+		}
+		if j.ID != "" && now.Before(j.retry) {
+			// Keep this claim valid but never assign it again.
+			j.retired = true
+			j.expires = j.retry
+			return false
+		}
+		return true
+	})
+}
+
+// A player may still be looking at the previous batch. With no active Core
+// list, Retro can still request artwork for its own local suggestions.
+func (s *Server) retroPlayFilter(ctx context.Context, profile, owner string, now time.Time) map[string]bool {
+	raw, core, err := s.queueRepo.ActiveTaterGamePicks(ctx, profile, now)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	allowed := map[string]bool{}
+	var picks []gamePick
+	if err == nil && core == owner && json.Unmarshal([]byte(raw), &picks) == nil {
+		for _, g := range picks {
+			allowed[g.ID] = true
+		}
+	}
+	return allowed
 }
 
 func (s *Server) retroArtDir() string {
@@ -63,14 +126,17 @@ type retroArtRequest struct {
 func (s *Server) warmRetroBatch(ctx context.Context, profile, core string, items []database.TaterRecommendation, games []gamePick) {
 	req := retroArtRequest{Profile: profile, Warm: true}
 	for _, item := range items {
+		req.Batch = item.BatchID
 		if item.Feedback == "dismissed" || item.Feedback == "not_for_me" {
 			continue
 		}
-		req.Batch = item.BatchID
 		req.Watch = append(req.Watch, item.ID)
 	}
-	for _, game := range games {
-		req.Play = append(req.Play, game.ID)
+	if games != nil {
+		req.Play = make([]string, len(games))
+		for i, game := range games {
+			req.Play[i] = game.ID
+		}
 	}
 	s.retroArtwork(ctx, req, core)
 }
@@ -94,17 +160,21 @@ func (s *Server) retroArtwork(ctx context.Context, req retroArtRequest, owner st
 	state.Lock()
 	p := state.profiles[profile]
 	enabled := p != nil && now.Before(p.expires) && (owner == "" || owner == p.core)
-	state.Unlock()
 	if !enabled {
+		state.Unlock()
 		return fiber.Map{"enabled": false}
 	}
+	revision := p.revision
+	state.Unlock()
 
 	// Only server-resolved catalog metadata is sent to Core. No player prompts,
 	// paths, URLs, viewing history or user-provided artwork enter this queue.
 	watch := map[string]*retroArtJob{}
-	if len(req.Watch) > 0 && req.Batch != "" && s.queueRepo != nil {
+	currentBatch := false
+	if (len(req.Watch) > 0 || owner != "") && req.Batch != "" && s.queueRepo != nil {
 		batch, items, err := s.queueRepo.GetActiveTaterRecommendations(ctx, profile, now)
 		if err == nil && batch.ID == req.Batch && batch.CoreID == p.core {
+			currentBatch = true
 			for _, item := range items {
 				if item.Feedback == "dismissed" || item.Feedback == "not_for_me" {
 					continue
@@ -113,16 +183,23 @@ func (s *Server) retroArtwork(ctx context.Context, req retroArtRequest, owner st
 				if json.Unmarshal([]byte(item.LaunchJSON), &launch) != nil {
 					continue
 				}
-				watch[item.ID] = &retroArtJob{Kind: item.MediaType, Title: item.Title, Genre: launch.Genre, Description: launch.Description, key: "watch:" + item.CandidateID}
+				watch[item.ID] = newRetroArtJob(p.model, "watch:"+item.CandidateID, item.MediaType, item.Title, launch.Genre, launch.Description)
 			}
 		}
+	}
+	var allowed map[string]bool
+	if owner == "" && len(req.Play) > 0 && s.queueRepo != nil {
+		allowed = s.retroPlayFilter(ctx, profile, p.core, now)
 	}
 	play := map[string]*retroArtJob{}
 	if len(req.Play) > 0 {
 		if idx, dir := s.games.Snapshot(); idx != nil && dir == s.gameDir() {
 			for _, id := range req.Play {
+				if allowed != nil && !allowed[id] {
+					continue
+				}
 				if game, ok := idx.GameInfo(id); ok {
-					play[id] = &retroArtJob{Kind: "game", Title: game.Title, Genre: game.Genre, Description: game.Description, key: "play:" + game.ID}
+					play[id] = newRetroArtJob(p.model, "play:"+game.ID, "game", game.Title, game.Genre, game.Description)
 				}
 			}
 		}
@@ -133,17 +210,20 @@ func (s *Server) retroArtwork(ctx context.Context, req retroArtRequest, owner st
 	if p != state.profiles[profile] {
 		return fiber.Map{"enabled": false}
 	}
+	if revision != p.revision && owner == "" {
+		// A refresh completed while resolving the player's catalog IDs.
+		return fiber.Map{"enabled": true, "pending": true}
+	}
 	p.jobs = slices.DeleteFunc(p.jobs, func(j *retroArtJob) bool { return now.After(j.expires) })
+	if req.Warm && owner != "" {
+		p.refresh(now, watch, play, currentBatch, req.Play != nil)
+	}
 	response := fiber.Map{"enabled": true}
 	var priority []*retroArtJob
 	queue := func(job *retroArtJob, side string, visible bool) {
 		if job == nil || job.Title == "" {
 			return
 		}
-		job.Title = retroArtText(job.Title, 140)
-		job.Description = retroArtText(job.Description, 300)
-		job.Genre = retroArtText(job.Genre, 64)
-		job.key = hashTaterSecret(strings.Join([]string{"pixel-v1", p.model, job.key, job.Title}, "\x00"))
 		file := filepath.Join(dir, job.key+".png")
 		if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= retroArtLimit {
 			if visible && !req.Warm {
@@ -157,7 +237,7 @@ func (s *Server) retroArtwork(ctx context.Context, req retroArtRequest, owner st
 		if pos >= 0 {
 			job = p.jobs[pos]
 		} else if len(p.jobs) < 32 {
-			job.expires = now.Add(20 * time.Minute)
+			job.expires = now.Add(retroArtQueueTTL)
 			p.jobs = append(p.jobs, job)
 		} else {
 			return
@@ -242,7 +322,7 @@ func (s *Server) handleRetroArtClaim(c *fiber.Ctx) error {
 	}
 	if req.Ready {
 		for _, job := range p.jobs {
-			if now.Before(job.retry) || now.After(job.expires) {
+			if job.retired || now.Before(job.retry) || now.After(job.expires) {
 				continue
 			}
 			id, err := randomHex(16)
@@ -250,7 +330,11 @@ func (s *Server) handleRetroArtClaim(c *fiber.Ctx) error {
 				return RespondInternalError(c, "Unable to assign artwork", "")
 			}
 			job.ID = id
-			job.retry = now.Add(10 * time.Minute)
+			job.retry = now.Add(retroArtLease)
+			// A job claimed near the queue deadline still has a full render window.
+			if job.expires.Before(job.retry) {
+				job.expires = job.retry
+			}
 			return RespondSuccess(c, fiber.Map{"job": job})
 		}
 	}
@@ -301,6 +385,8 @@ func (s *Server) handleRetroArtComplete(c *fiber.Ctx) error {
 				if err := saveRetroArt(s.retroArtDir(), job.key, data); err != nil {
 					return RespondInternalError(c, "Could not save pick art", "")
 				}
+			}
+			if len(data) > 0 || job.retired {
 				p.jobs = slices.Delete(p.jobs, i, i+1)
 			}
 			return RespondSuccess(c, fiber.Map{})

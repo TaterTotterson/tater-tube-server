@@ -166,7 +166,9 @@ for spoken suggestions. Press **X** to hear the current pair again.
 
 With **Retro pixel art** enabled in Tater Tube Core and a **Generate** model
 selected in Tater’s Images settings, Core prepares pixel scenes when the
-picks are published. The server caches up to 512 thumbnails in
+picks are published. New picks replace outdated artwork requests. A card
+already rendering can finish, and waiting cards have up to four hours to
+start. The server caches up to 512 thumbnails in
 `.tater-tube/local-media/retro-pick-art`. Regular players keep their original
 posters and movie and TV selections. The cache never overwrites library files.
 

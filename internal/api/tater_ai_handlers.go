@@ -423,7 +423,11 @@ func (s *Server) handleTaterCoreSaveRecommendations(c *fiber.Ctx) error {
 			Reason: reason, LaunchJSON: string(launchJSON), CreatedAt: now,
 		})
 	}
-	games := s.validGamePicks(profileID, req.Games)
+	// An omitted list preserves the last Play batch. An explicit empty list clears it.
+	var games []gamePick
+	if req.Games != nil {
+		games = s.validGamePicks(profileID, req.Games)
+	}
 	if len(items) == 0 && len(games) == 0 {
 		return RespondValidationError(c, "No valid candidate IDs were supplied", "")
 	}
