@@ -91,17 +91,22 @@ func TestGamePlayerLibrary(t *testing.T) {
 				"Saturn/Example/Game.chd",
 				"PlayStation Portable/Example/Game.cso",
 				"ZX Spectrum/Example/Game.tzx",
+				"nintendo/superfamicom/Example/Game.smc",
+				"nintendo/superfamicom/msu1/Example/Game.sfc",
 				"3do/Example/track.bin", "Dreamcast/Example/track.bin",
 			} {
 				put(root, name, "game")
 			}
+			put(root, "nintendo/superfamicom/msu1/Example/Game.msu", "")
+			put(root, "nintendo/superfamicom/msu1/Example/Game-1.pcm", "audio")
+			put(root, "nintendo/superfamicom/msu1/Example/Other-1.pcm", "other")
 			put(root, "3do/Example/Game.cue", "FILE \"track.bin\" BINARY\n")
 			put(root, "Dreamcast/Example/Game.gdi", "1\n1 0 4 2352 track.bin 0\n")
 			for _, name := range []string{"3DO/panafz10.bin", "PC Engine/syscard3.pce", "PC-FX/pcfx.rom", "Saturn/saturn_bios.bin", "Atari ST/tos.img", "NeoCD/neocd.bin", "DC/dc_boot.bin"} {
 				put(bios, name, "firmware")
 			}
 			require.True(t, server.games.Start(server.gameDir(), &gamelibrary.Settings{Root: root, BIOS: bios}))
-			require.Eventually(t, func() bool { return server.games.Dashboard().Games == 16 }, 3*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { return server.games.Dashboard().Games == 18 }, 3*time.Second, time.Millisecond)
 			probe := exec.Command(binary, "extendedSystems")
 			probe.Env = cmd.Env
 			log, err := probe.CombinedOutput()

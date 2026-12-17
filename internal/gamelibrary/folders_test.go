@@ -172,3 +172,119 @@ func TestExtendedSystems(t *testing.T) {
 		}
 	}
 }
+
+func TestSuperFamicomLibrary(t *testing.T) {
+	root := t.TempDir()
+	const snes = "nintendo/superfamicom"
+	const msu = snes + "/msu1"
+	for _, rel := range []string{
+		"nintendo/nes/Cart.nes",
+		snes + "/Standard.sfc",
+		msu + "/8bit Trip MSU-1/8bit Trip.sfc",
+		msu + "/8bit Water Slide MSU-1/Slide.smc",
+		msu + "/8bit Water Slide MSU-1/Slide (Japan).sfc",
+		msu + "/AMV - Gimme More (224x144)/Video.sfc",
+		msu + "/Chrono Trigger/Chrono Trigger.sfc",
+		msu + "/Chrono Trigger/extra.bin",
+		msu + "/Chrono Trigger/Chrono Trigger.msu",
+		msu + "/Chrono Trigger/Chrono Trigger-1.pcm",
+	} {
+		fixture(t, root, rel, "sample")
+	}
+	idx, err := Scan(Settings{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Folder{{"nintendo/nes", "nes", 1}, {snes, "snes", 1}, {msu, "snesmsu1", 6}}
+	if !slices.Equal(idx.Folders, want) {
+		t.Fatalf("expected one MSU-1 folder alongside SNES and NES, got %+v", idx.Folders)
+	}
+	if len(idx.Catalog.Games) != 7 {
+		t.Fatalf("missing games or tracks listed separately: %+v", idx.Catalog.Games)
+	}
+	for _, g := range idx.Catalog.Games {
+		if g.System == "nes" {
+			continue
+		}
+		if g.Title == "Standard" && g.System == "snes" {
+			continue
+		}
+		if g.System != "snesmsu1" || (g.Title == "Chrono Trigger" && (g.Folder != "Chrono Trigger" || len(g.Files) != 3 || g.Files[0].Name != "Chrono Trigger.sfc")) {
+			t.Fatalf("incorrectly grouped game: %+v", g)
+		}
+	}
+
+	idx, err = Scan(Settings{Root: root, Mappings: map[string]string{msu: "ignore"}})
+	if err != nil || len(idx.Catalog.Games) != 2 {
+		t.Fatalf("explicit MSU-1 ignore should preserve normal games: %v %+v", err, idx)
+	}
+}
+
+func TestStandaloneSuperFamicomAliases(t *testing.T) {
+	for id, aliases := range map[string][]string{
+		"snes":     {"superfamicom", "Super Famicom", "Nintendo - Super Famicom", "Nintendo - Super Nintendo Entertainment System"},
+		"snesmsu1": {"Super Famicom-MSU-1", "MSU-1", "msu01", "snes-msu1", "SFC MSU-1"},
+	} {
+		for _, name := range aliases {
+			t.Run(name, func(t *testing.T) {
+				root := filepath.Join(t.TempDir(), name)
+				fixture(t, root, "Game/Game.sfc", "cart")
+				fixture(t, root, "Doom/Example.smc", "cart")
+				idx, err := Scan(Settings{Root: root})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(idx.Folders, []Folder{{".", id, 2}}) || len(idx.Catalog.Games) != 2 {
+					t.Fatalf("unexpected mappings: %+v", idx.Folders)
+				}
+			})
+		}
+	}
+}
+
+func TestMSU1Companions(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"SNES/Fantasy.sfc", "SNES/Fantasy-01.PCM", "SNES/Fantasy-10.pcm", "SNES/Fantasy-abc.pcm", "SNES/Fantasy-65536.pcm", "SNES/Different/Fantasy-2.pcm", "SNES/Fantasy Other-3.pcm", "SNES/Fantasy (USA).smc", "SNES/Fantasy (USA)-1.pcm", "SNES/Orphan.msu", "SNES/Empty-1.pcm"} {
+		fixture(t, root, name, "audio")
+	}
+	fixture(t, root, "SNES/fantasy.MSU", "")
+	fixture(t, root, "SNES/Empty.sfc", "")
+	fixture(t, root, "SNES/Fantasy-2.pcm", "")
+	idx, err := Scan(Settings{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(idx.Catalog.Games) != 2 {
+		t.Fatal(idx.Catalog.Games)
+	}
+	for _, g := range idx.Catalog.Games {
+		if g.Files[0].Name == "Fantasy (USA).smc" {
+			if g.System != "snes" || len(g.Files) != 1 {
+				t.Fatal(g)
+			}
+			continue
+		}
+		names := []string{}
+		for _, f := range g.Files {
+			names = append(names, f.Name)
+			handle, file, err := idx.Open(f.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle.Close()
+			if file.Name != f.Name {
+				t.Fatal(file)
+			}
+		}
+		if g.System != "snesmsu1" || g.Files[1].Size != 0 || !slices.Equal(names, []string{"Fantasy.sfc", "Fantasy.msu", "Fantasy-1.pcm", "Fantasy-10.pcm"}) {
+			t.Fatal(g)
+		}
+		if g.ID != hash(root+"\x00snes\x00SNES/Fantasy.sfc") {
+			t.Fatal("SNES save ID changed")
+		}
+	}
+	again, err := Scan(Settings{Root: root})
+	if err != nil || again.Revision != idx.Revision {
+		t.Fatalf("unstable scan %v", err)
+	}
+}

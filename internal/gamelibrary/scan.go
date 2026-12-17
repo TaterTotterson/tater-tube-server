@@ -291,11 +291,74 @@ func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]stri
 	return result, nil
 }
 
+// Match Snes9x files by directory and ROM stem. Keep the directory case
+// sensitive and use the ROM's spelling for the files staged on Linux.
+type msuIndex map[string]map[string]string
+
+func msuKey(file string) string {
+	return path.Join(path.Dir(file), strings.ToLower(strings.TrimSuffix(path.Base(file), path.Ext(file))))
+}
+
+func (m msuIndex) add(rel string) {
+	key, suffix := msuKey(rel), ".msu"
+	if ext(rel) == "pcm" {
+		i := strings.LastIndexByte(key, '-')
+		if i <= strings.LastIndexByte(key, '/') || i == 0 {
+			return
+		}
+		track, err := strconv.ParseUint(key[i+1:], 10, 16)
+		if err != nil {
+			return
+		}
+		suffix = fmt.Sprintf("-%d.pcm", track)
+		key = key[:i]
+	}
+	if m[key] == nil {
+		m[key] = map[string]string{}
+	}
+	// Prefer the canonical spelling if a rip also includes a zero-padded track.
+	if m[key][suffix] == "" || strings.HasSuffix(rel, suffix) {
+		m[key][suffix] = rel
+	}
+}
+
+func (m msuIndex) companions(rel string) map[string]string {
+	if !slices.Contains([]string{"sfc", "smc", "fig"}, ext(rel)) {
+		return nil
+	}
+	files := m[msuKey(rel)]
+	if files[".msu"] == "" {
+		return nil
+	}
+	return files
+}
+
+func (idx *Index) attachMSU(game *Game, rel string, files map[string]string, info map[string]fs.FileInfo) {
+	base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+	// Consistent ordering keeps the catalog revision and the player's cache stable.
+	suffixes := []string{".msu"}
+	for suffix := range files {
+		if suffix != ".msu" {
+			suffixes = append(suffixes, suffix)
+		}
+	}
+	sort.Strings(suffixes[1:])
+	for _, suffix := range suffixes {
+		file := files[suffix]
+		game.Files = append(game.Files, idx.add(idx.Settings.Root, file, base+suffix, info[file]))
+	}
+}
+
 // An extension alone only identifies a system when the match is unique.
 func compatibleSystems(formats map[string]bool) []string {
 	var ids []string
 systems:
 	for _, system := range Systems {
+		// MSU-1 is identified by a named collection or a matching marker.
+		// A normal SNES cartridge extension by itself is never proof.
+		if system.ID == "snesmsu1" {
+			continue
+		}
 		for format := range formats {
 			if !slices.Contains(system.extensions, format) {
 				continue systems
@@ -335,6 +398,7 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 	}
 	folders := map[string]*Folder{}
 	info := map[string]fs.FileInfo{}
+	msu := msuIndex{}
 	images := map[string]fs.FileInfo{}
 	meta := map[string]metadata{}
 	var candidates []string
@@ -372,6 +436,12 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			var system *System
 			if !inherited || manual {
 				system = lookup(name)
+			} else if cfg.Mappings[key] == "snes" || (cfg.Mappings[key] == "" && folders[key].Match == "snes") {
+				// RetroNAS nests its MSU-1 collection inside Super Famicom.
+				// Only a full collection name can override this inheritance.
+				if child := lookup(name); child != nil && child.ID == "snesmsu1" {
+					system = child
+				}
 			}
 			if key == "" || manual || ignored || system != nil || (key == "." && !inherited) {
 				key = rel
@@ -398,14 +468,20 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 		if err != nil {
 			return err
 		}
-		if fi.Size() == 0 {
+		x := ext(rel)
+		// An empty .msu is a valid marker for music-only games.
+		if fi.Size() == 0 && x != "msu" {
+			return nil
+		}
+		if x == "msu" || x == "pcm" {
+			info[rel] = fi
+			msu.add(rel)
 			return nil
 		}
 		if d.Name() == "gamelist.xml" {
 			readMetadata(root, rel, meta)
 			return nil
 		}
-		x := ext(rel)
 		if slices.Contains([]string{"png", "jpg", "jpeg", "webp"}, x) {
 			images[rel] = fi
 			return nil
@@ -518,7 +594,25 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 		if folder == "." {
 			folder = ""
 		}
-		game := Game{ID: hash(cfg.Root + "\x00" + id + "\x00" + rel), System: id, Folder: folder}
+		// Keep the original SNES activity and saves when separating an
+		// existing MSU-1 game into its own collection.
+		saveSystem := id
+		if id == "snesmsu1" {
+			saveSystem = "snes"
+		}
+		var companions map[string]string
+		if id == "snesmsu1" || (id == "snes" && cfg.Mappings[key] == "") {
+			companions = msu.companions(rel)
+			if len(companions) > 0 {
+				// Retro accepts up to 512 files including the cartridge.
+				if len(companions) >= 512 {
+					idx.Skipped++
+					continue
+				}
+				id = "snesmsu1"
+			}
+		}
+		game := Game{ID: hash(cfg.Root + "\x00" + saveSystem + "\x00" + rel), System: id, Folder: folder}
 		idx.describe(&game, key, rel, meta[rel], images)
 		for _, file := range group {
 			if file != rel {
@@ -526,6 +620,9 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			}
 			name := strings.TrimPrefix(file, path.Dir(rel)+"/")
 			game.Files = append(game.Files, idx.add(cfg.Root, file, name, info[file]))
+		}
+		if len(companions) > 0 {
+			idx.attachMSU(&game, rel, companions, info)
 		}
 		idx.Catalog.Games = append(idx.Catalog.Games, game)
 	}

@@ -170,6 +170,30 @@ picks are published. The server caches up to 512 thumbnails in
 `.tater-tube/local-media/retro-pick-art`. Regular players keep their original
 posters and movie and TV selections. The cache never overwrites library files.
 
+### Super Famicom MSU-1
+
+The server groups `nintendo/superfamicom/msu1` under **Super Famicom MSU-1**.
+You can keep one subfolder per game. Regular games stay under **SNES**.
+
+```text
+nintendo/superfamicom/
+  Standard.sfc
+  msu1/
+    Adventure/
+      Adventure.sfc
+      Adventure.msu
+      Adventure-1.pcm
+      Adventure-2.pcm
+```
+
+Use an uncompressed, MSU-1-ready ROM and keep the
+[Snes9x filenames](https://docs.libretro.com/library/snes9x/#msu-1-support)
+together as shown. Keep the `.msu` file even if it's empty. Retro downloads
+the matching data and audio tracks with the game. These can be large.
+
+After updating Server and Retro, choose **Game library → ROM & BIOS folders →
+Save and scan** on the server, then **Refresh games** in Game Center.
+
 ### Covers, metadata and discs
 
 The scanner reads titles, descriptions, genres, release years and image

@@ -19,6 +19,7 @@ import (
 // System repository names used by the optional Libretro thumbnail service.
 // Only a platform and the sanitized filename stem leave the server.
 var coverSystems = map[string]string{
+	"snesmsu1":   "Nintendo_-_Super_Nintendo_Entertainment_System",
 	"amiga":      "Commodore_-_Amiga",
 	"amstradcpc": "Amstrad_-_CPC",
 	"atari800":   "Atari_-_8-bit_Family",

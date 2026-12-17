@@ -213,7 +213,7 @@ export function GameLibrary() {
 										<span className="flex-1">
 											<strong>{f.path === "." ? "ROM root" : f.path}</strong>
 											<small>
-												{f.count.toLocaleString()} files{" "}
+												{f.count.toLocaleString()} {f.count === 1 ? "file" : "files"}{" "}
 												{!f.match && !mappings[f.path] && (
 													<span className="text-primary"> · Needs review</span>
 												)}
