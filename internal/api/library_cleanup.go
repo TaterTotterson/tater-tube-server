@@ -21,9 +21,11 @@ import (
 const cleanupQuarantineDirectory = ".tater-cleanup-quarantine"
 
 type libraryCleanupStore struct {
-	mu      sync.Mutex
-	path    string
-	records map[string]libraryCleanupFinding
+	mu                sync.Mutex
+	path              string
+	records           map[string]libraryCleanupFinding
+	optimizerInfo     os.FileInfo
+	optimizerFailures map[string]libraryCleanupFinding
 }
 
 type libraryCleanupFinding struct {
@@ -42,6 +44,7 @@ type libraryCleanupFinding struct {
 	Status         string    `json:"status"`
 	QuarantinePath string    `json:"quarantine_path,omitempty"`
 	Manager        string    `json:"manager,omitempty"`
+	ReviewOnly     bool      `json:"review_only,omitempty"`
 }
 
 func (store *libraryCleanupStore) load(cfg *config.Config) error {
@@ -57,6 +60,7 @@ func (store *libraryCleanupStore) load(cfg *config.Config) error {
 		records = map[string]libraryCleanupFinding{}
 	}
 	store.path, store.records = path, records
+	store.optimizerInfo, store.optimizerFailures = nil, nil
 	return nil
 }
 
@@ -71,7 +75,52 @@ func (store *libraryCleanupStore) save(finding libraryCleanupFinding) error {
 		}
 		return err
 	}
+	store.optimizerInfo = nil
 	return nil
+}
+
+// A failed encode may only mean that the disk is full. Derive review-only
+// notices from the latest optimizer history, including pre-upgrade failures.
+// A successful run clears its notice. Cache the result between dashboard polls.
+// The caller holds store.mu.
+func (store *libraryCleanupStore) optimizerNotices(cfg *config.Config) map[string]libraryCleanupFinding {
+	info, err := os.Stat(libraryOptimizerStatePath(cfg))
+	if err != nil {
+		return nil
+	}
+	if old := store.optimizerInfo; old != nil && os.SameFile(info, old) && old.Size() == info.Size() && old.ModTime().Equal(info.ModTime()) {
+		return store.optimizerFailures
+	}
+	reported := make(map[string]time.Time)
+	open := make(map[string]bool)
+	for _, finding := range store.records {
+		if finding.Status == "review" {
+			open[finding.Path] = true
+		}
+		if finding.DetectedAt.After(reported[finding.Path]) {
+			reported[finding.Path] = finding.DetectedAt
+		}
+	}
+	notices := make(map[string]libraryCleanupFinding)
+	for _, record := range readLibraryOptimizerStore(cfg).Records {
+		if record.Status != "failed" || record.Path == "" || open[record.Path] {
+			continue
+		}
+		if at, ok := reported[record.Path]; ok && !at.Before(record.UpdatedAt) {
+			continue
+		}
+		digest := sha256.Sum256([]byte("optimizer\x00" + record.Path + "\x00" + record.Fingerprint))
+		id := hex.EncodeToString(digest[:16])
+		if _, found := store.records[id]; found {
+			continue
+		}
+		notices[id] = libraryCleanupFinding{
+			ID: id, Path: record.Path, Task: "Library Optimization", Evidence: record.Message,
+			Size: record.OriginalBytes, DetectedAt: record.UpdatedAt, Status: "review", ReviewOnly: true,
+		}
+	}
+	store.optimizerInfo, store.optimizerFailures = info, notices
+	return notices
 }
 
 func cleanupMediaEvidence(message string) bool {
@@ -149,14 +198,16 @@ func (s *Server) handleLibraryCleanupList(c *fiber.Ctx) error {
 	status, search := c.Query("status", "review"), strings.ToLower(strings.TrimSpace(c.Query("search")))
 	result := []libraryCleanupFinding{}
 	count := 0
-	for _, finding := range store.records {
-		if finding.Status == "review" {
-			count++
-		}
-		if (status == "all" || finding.Status == status) &&
-			(search == "" || strings.Contains(strings.ToLower(finding.Path), search)) {
-			finding.Fingerprint = ""
-			result = append(result, finding)
+	for _, group := range []map[string]libraryCleanupFinding{store.records, store.optimizerNotices(cfg)} {
+		for _, finding := range group {
+			if finding.Status == "review" {
+				count++
+			}
+			if (status == "all" || finding.Status == status) &&
+				(search == "" || strings.Contains(strings.ToLower(finding.Path), search)) {
+				finding.Fingerprint = ""
+				result = append(result, finding)
+			}
 		}
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].DetectedAt.After(result[j].DetectedAt) })
@@ -258,6 +309,11 @@ func (s *Server) handleLibraryCleanupAction(c *fiber.Ctx) error {
 		return RespondInternalError(c, "Unable to read Library Cleanup", err.Error())
 	}
 	finding, found := store.records[c.Params("id")]
+	// Only dismissed notices enter store.records. They can never authorize
+	// a file operation or replacement match.
+	if !found && request.Action == "dismiss" {
+		finding, found = store.optimizerNotices(cfg)[c.Params("id")]
+	}
 	if !found || finding.Status != "review" {
 		return RespondNotFound(c, "Open Library Cleanup finding", "")
 	}

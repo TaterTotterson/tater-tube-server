@@ -66,6 +66,7 @@ type libraryOptimizerAnalysis struct {
 	EligibleFiles       int            `json:"eligible_files"`
 	VideoConversions    int            `json:"video_conversions"`
 	TrackCleanupOnly    int            `json:"track_cleanup_only"`
+	PreviouslyFailed    int            `json:"previously_failed"`
 	PreviouslyHandled   int            `json:"previously_handled"`
 	DolbyVisionSkipped  int            `json:"dolby_vision_skipped"`
 	DolbyVisionHDR10    int            `json:"dolby_vision_hdr10"`
@@ -726,6 +727,7 @@ func buildOptimizerCandidates(cfg *config.Config, store libraryOptimizerStore) (
 		return nil, analysis, fmt.Errorf("read local library index: %w", err)
 	}
 	candidates := []libraryOptimizerCandidate{}
+	seen := make(map[string]bool)
 	for _, file := range index.Files {
 		if strings.EqualFold(file.LibraryType, "music") || !optimizerSupportedPath(file.Path) ||
 			!libraryProcessingAllowed(cfg, file.CategoryID, "optimization") {
@@ -762,10 +764,23 @@ func buildOptimizerCandidates(cfg *config.Config, store libraryOptimizerStore) (
 			analysis.UnavailableFiles++
 			continue
 		}
-		fingerprint := optimizerFingerprint(absPath, info, cfg.LibraryOptimizer)
-		if record, ok := store.Records[filepath.Clean(absPath)]; ok && record.Fingerprint == fingerprint && (record.Status == "completed" || record.Status == "skipped") {
-			analysis.PreviouslyHandled++
+		// Overlapping library roots can index the same source twice.
+		key := filepath.Clean(absPath)
+		if seen[key] {
 			continue
+		}
+		seen[key] = true
+		fingerprint := optimizerFingerprint(absPath, info, cfg.LibraryOptimizer)
+		if record, ok := store.Records[key]; ok && record.Fingerprint == fingerprint {
+			switch record.Status {
+			case "failed":
+				// One attempt per file and recipe, even across scans and restarts.
+				analysis.PreviouslyFailed++
+				continue
+			case "completed", "skipped":
+				analysis.PreviouslyHandled++
+				continue
+			}
 		}
 		if dolbyVision && action == "transcode" {
 			// Dolby Vision is converted to HDR10 only when the normal codec policy
@@ -1017,7 +1032,11 @@ func (service *libraryOptimizerService) run(ctx context.Context, cfg *config.Con
 	})
 	service.cleanupQuarantine(cfg)
 	if len(candidates) == 0 {
-		service.finish("completed", "The library is already optimized", nil)
+		message := "The library is already optimized"
+		if analysis.PreviouslyFailed > 0 {
+			message = "No new work. Review previous optimization failures in Cleanup."
+		}
+		service.finish("completed", message, nil)
 		return
 	}
 	var refreshed []string
@@ -1067,14 +1086,14 @@ func (service *libraryOptimizerService) run(ctx context.Context, cfg *config.Con
 	message := "Library optimization finished"
 	if automatic {
 		message = "Automatic library optimization finished"
-		status := service.snapshot()
-		if status.Failed == 0 {
-			// A library scan may have queued new files during this run. Only
-			// acknowledge the index we started from.
-			service.mu.Lock()
-			service.automaticFingerprint = runFingerprint
-			service.mu.Unlock()
-		}
+		// A completed pass includes failures. Acknowledge only the starting
+		// index so a scan during this run can still enqueue new files.
+		service.mu.Lock()
+		service.automaticFingerprint = runFingerprint
+		service.mu.Unlock()
+	}
+	if service.snapshot().Failed > 0 {
+		message += ". Review failed files in Cleanup."
 	}
 	service.finish("completed", message, nil)
 	select {

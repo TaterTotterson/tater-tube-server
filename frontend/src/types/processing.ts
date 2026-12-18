@@ -50,6 +50,7 @@ export interface ProcessorLink {
 
 export type CleanupAction = "dismiss" | "quarantine" | "delete" | "replace";
 export interface CleanupFinding {
+	review_only?: boolean;
 	id: string;
 	path: string;
 	category_id: string;

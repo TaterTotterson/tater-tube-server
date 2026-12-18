@@ -23,6 +23,7 @@ import {
 	Volume2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import type {
 	ConfigResponse,
@@ -355,6 +356,8 @@ export function LibraryOptimizerConfigSection({
 			return "Every enabled movie and series library must be writable.";
 		if (capabilities && !targetReady)
 			return `No usable ${data.target_codec.toUpperCase()} encoder was detected.`;
+		if (!analysis?.eligible_files && analysis?.previously_failed)
+			return "No new work. Previously failed files are on hold.";
 		if (!analysis?.eligible_files)
 			return "Analyze the library and confirm that at least one file is ready.";
 		return "";
@@ -698,7 +701,7 @@ export function LibraryOptimizerConfigSection({
 							/>
 							<ToggleRow
 								label="Automatic optimization"
-								description="Periodically process new eligible local media automatically."
+								description="Process new videos automatically. After one failure, skip that video until the file or conversion settings change."
 								checked={data.automatic}
 								disabled={isReadOnly || !data.enabled}
 								onChange={(automatic) => updateData({ ...data, automatic })}
@@ -876,6 +879,16 @@ export function LibraryOptimizerConfigSection({
 									detail={`${analysis.dolby_vision_skipped} Dolby Vision preserved · ${analysis.dolby_vision_hdr10} need HDR10 conversion`}
 								/>
 							</div>
+							{analysis.previously_failed > 0 && (
+								<p className="mt-3 text-sm">
+									{analysis.previously_failed}{" "}
+									{analysis.previously_failed === 1 ? "file is" : "files are"} on hold after one
+									failed attempt.{" "}
+									<Link to="/library-cleanup" className="tube-link">
+										Open Cleanup
+									</Link>
+								</p>
+							)}
 							{Object.keys(analysis.codecs).length > 0 && (
 								<div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-base-300 bg-base-100/45 px-4 py-3">
 									<span className="mr-1 font-semibold text-base-content/55 text-xs">
@@ -1045,7 +1058,9 @@ export function LibraryOptimizerConfigSection({
 								label="Failed"
 								value={`${history.summary.failed} files`}
 								ready={history.summary.failed === 0}
-								detail={history.summary.failed ? "Review the results below" : "No failed media"}
+								detail={
+									history.summary.failed ? "See details below or in Cleanup" : "No failed media"
+								}
 							/>
 							<CapabilityTile
 								label="All-time space saved"

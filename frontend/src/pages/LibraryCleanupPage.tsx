@@ -169,6 +169,13 @@ export function LibraryCleanupPage() {
 							<p className="mt-3 text-sm">
 								{row.task} · {workspaceBytes(row.size)} · {workspaceDate(row.detected_at)}
 							</p>
+							{row.status === "review" && row.task === "Library Optimization" && (
+								<p className="mt-2 text-sm">
+									Optimization stopped after one attempt. Dismissing this notice keeps the file in
+									place and won’t retry it.
+									{row.review_only && " This error alone doesn’t mean the video is damaged."}
+								</p>
+							)}
 							{row.evidence && (
 								<div className="mt-2 text-sm">
 									<strong className="text-base-content/70">Diagnostic evidence</strong>
@@ -185,7 +192,8 @@ export function LibraryCleanupPage() {
 							)}
 							{row.status === "review" && (
 								<div className="mt-3 flex flex-wrap gap-2">
-									{list.data?.has_managers &&
+									{!row.review_only &&
+										list.data?.has_managers &&
 										(row.library_type === "movies" || row.library_type === "tv") && (
 											<button
 												type="button"
@@ -196,22 +204,26 @@ export function LibraryCleanupPage() {
 												Find replacement match
 											</button>
 										)}
-									<button
-										type="button"
-										className="btn btn-outline btn-sm"
-										disabled={busy}
-										onClick={() => void handleAction(row, "quarantine")}
-									>
-										<Archive size={15} /> Quarantine
-									</button>
-									<button
-										type="button"
-										className="btn btn-ghost btn-sm text-error"
-										disabled={busy}
-										onClick={() => void handleAction(row, "delete")}
-									>
-										<Trash2 size={15} /> Delete file
-									</button>
+									{!row.review_only && (
+										<>
+											<button
+												type="button"
+												className="btn btn-outline btn-sm"
+												disabled={busy}
+												onClick={() => void handleAction(row, "quarantine")}
+											>
+												<Archive size={15} /> Quarantine
+											</button>
+											<button
+												type="button"
+												className="btn btn-ghost btn-sm text-error"
+												disabled={busy}
+												onClick={() => void handleAction(row, "delete")}
+											>
+												<Trash2 size={15} /> Delete file
+											</button>
+										</>
+									)}
 									<button
 										type="button"
 										className="btn btn-ghost btn-sm"

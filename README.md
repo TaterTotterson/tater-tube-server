@@ -476,6 +476,11 @@ space on that drive. The lifetime savings figure measures how much smaller the
 optimized files are. Quarantined originals still take space until their safety
 period ends.
 
+After one failed attempt, the optimizer moves on to the next video. Scans,
+restarts and ordinary manual runs skip the failed file until it or the
+conversion settings change. Review the error in **Cleanup** or the optimizer’s
+**History**. Dismissing a notice keeps the file and does not retry it.
+
 ### Breaks & Credits and Seek Previews
 
 **Breaks & Credits** finds likely commercial transitions and ending credits.
@@ -488,8 +493,9 @@ write-access error.
 ### Library Cleanup
 
 Both dashboards list files flagged by their processing jobs. Review the
-diagnostic evidence, then dismiss a finding, quarantine the file, or confirm
-permanent deletion.
+diagnostic evidence. An optimization error such as low disk space gives you
+a notice you can dismiss. If a job also detects signs of damaged media,
+you can quarantine the file or confirm permanent deletion.
 
 To request a replacement, configure Radarr or Sonarr in **Media Managers**
 and use matching library paths. After you confirm the match, Tater Tube moves

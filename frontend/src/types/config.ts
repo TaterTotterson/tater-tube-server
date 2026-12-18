@@ -200,6 +200,7 @@ export interface LibraryOptimizerAnalysis {
 	video_conversions: number;
 	track_cleanup_only: number;
 	previously_handled: number;
+	previously_failed: number;
 	dolby_vision_skipped: number;
 	dolby_vision_hdr10: number;
 	media_details_missing: number;
