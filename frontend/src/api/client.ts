@@ -1,3 +1,4 @@
+import type { RetroCoverAction, RetroCoverStatus } from "../types/retroCovers";
 import type { GameDashboard, GameSettings } from "../types/config";
 import type {
 	CleanupAction,
@@ -1042,6 +1043,12 @@ class APIClient {
 		});
 	}
 
+	async retroCovers(action?: RetroCoverAction) {
+		return this.request<RetroCoverStatus>(
+			"/retro-covers",
+			action ? { method: "POST", body: JSON.stringify(action) } : {},
+		);
+	}
 	async gameLibrary(settings?: GameSettings) {
 		return this.request<GameDashboard>(
 			"/game-library",

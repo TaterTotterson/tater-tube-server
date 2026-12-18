@@ -47,6 +47,7 @@ func DefaultConfig() *Config {
 // Server represents the API server
 type Server struct {
 	retroArt            retroArtState
+	pixelArt            pixelArtState
 	games               gamelibrary.Library
 	config              *Config
 	queueRepo           *database.Repository
@@ -375,6 +376,8 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 
 	s.setupWorkspaceMiddleware(api)
 
+	api.Get("/retro-covers", s.handlePixelSettings)
+	api.Post("/retro-covers", s.handlePixelSettings)
 	api.Get("/game-library", s.handleGameDashboard)
 	api.Post("/game-library", s.handleGameDashboard)
 	api.Get("/tater/players", s.handleTaterPlayers)

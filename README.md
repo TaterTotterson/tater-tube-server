@@ -172,6 +172,30 @@ start. The server caches up to 512 thumbnails in
 `.tater-tube/local-media/retro-pick-art`. Regular players keep their original
 posters and movie and TV selections. The cache never overwrites library files.
 
+### Retro pixel covers
+
+Pair an updated Tater Tube Core, turn on **Pixel art for Retro** in Core and
+choose **Generate** and **Edit** models in **Tater → Images**. In the server,
+open **Settings → Background jobs → Retro pixel art**. The job is off by
+default. Turning it on queues the scanned movie, TV show and game libraries.
+You can check progress under **Background work**.
+
+- **Edit** redraws existing artwork, including TMDB posters and Libretro
+  box art. Until Edit is ready, those titles keep their existing artwork.
+- **Generate** creates a Picks-style scene from library details when the
+  title has no art. All seasons of a show share one series cover.
+- Core processes one cover at a time, gives Picks priority and pauses the
+  cover job during playback. Large libraries can take a long time.
+- **Regenerate** redraws movies, TV shows, games or the entire library.
+  Retro keeps the previous cover until the new one is ready. Reopen the
+  library to see the latest covers.
+
+Generated PNGs live in **Tater Pixel** beside your movies, inside each
+show folder and under each matched game system. For read-only folders,
+the server uses `.tater-tube/local-media/Tater Pixel` in metadata storage.
+Regular players keep their original art. Switch off the job to restore
+ordinary covers in Retro without deleting the copies.
+
 ### Super Famicom MSU-1
 
 The server groups `nintendo/superfamicom/msu1` under **Super Famicom MSU-1**.

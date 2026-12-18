@@ -87,6 +87,7 @@ type taterUsenetItem struct {
 	TVDBID              int64             `json:"tvdbId,omitempty"`
 	Category            string            `json:"category,omitempty"`
 	Poster              string            `json:"poster,omitempty"`
+	PixelPoster         string            `json:"pixelPoster,omitempty"`
 	Backdrop            string            `json:"backdrop,omitempty"`
 	SeriesPoster        string            `json:"seriesPoster,omitempty"`
 	SeasonPoster        string            `json:"seasonPoster,omitempty"`
@@ -291,6 +292,7 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 		items = taterAttachLocalPlayStates(cfg, items)
 		decorateTaterPlayerHomeItems(cfg, resolveBaseURL(c, ""), playerToken, items)
 		items = taterAttachLocalFolderProgress(cfg, resolveBaseURL(c, ""), playerToken, items)
+		s.pixelPosters(c, cfg, playerToken, items)
 		title := strings.TrimSpace(c.Query("title"))
 		if title == "" {
 			title = "Local"
@@ -318,6 +320,7 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 		items = taterAttachLocalPlayStates(cfg, items)
 		decorateTaterPlayerHomeItems(cfg, resolveBaseURL(c, ""), playerToken, items)
 		items = taterAttachLocalFolderProgress(cfg, resolveBaseURL(c, ""), playerToken, items)
+		s.pixelPosters(c, cfg, playerToken, items)
 		title := strings.TrimSpace(c.Query("title"))
 		if title == "" {
 			title = "Local Discover"
@@ -1501,7 +1504,7 @@ func taterLocalFolderItems(cfg *config.Config, cat config.LocalMediaCategory, pa
 	items := make([]taterUsenetItem, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
+		if strings.HasPrefix(name, ".") || (entry.IsDir() && strings.EqualFold(name, "Tater Pixel")) {
 			continue
 		}
 		childRel := filepath.ToSlash(filepath.Join(cleanRel, name))
@@ -1943,7 +1946,7 @@ func taterLocalTVItems(cfg *config.Config, cat config.LocalMediaCategory, paths 
 	items := []taterUsenetItem{}
 	for _, entry := range entries {
 		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
+		if strings.HasPrefix(name, ".") || (entry.IsDir() && strings.EqualFold(name, "Tater Pixel")) {
 			continue
 		}
 		childRel := filepath.ToSlash(filepath.Join(cleanRel, name))

@@ -62,14 +62,25 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 	})
 	players.Get("/catalog", func(c *fiber.Ctx) error {
 		idx := c.Locals("gameIndex").(*gamelibrary.Index)
-		c.Set("ETag", `"`+idx.Revision+`"`)
-		if c.Get("If-None-Match") == `"`+idx.Revision+`"` {
+		c.Vary("X-Tater-Retro")
+		tag, catalog := s.pixelGameCatalog(c, idx)
+		c.Set("ETag", `"`+tag+`"`)
+		if c.Get("If-None-Match") == `"`+tag+`"` {
 			return c.Status(304).Send(nil)
 		}
-		return RespondSuccess(c, idx.Catalog)
+		return RespondSuccess(c, catalog)
 	})
 	players.Get("/files/:id", func(c *fiber.Ctx) error {
 		idx := c.Locals("gameIndex").(*gamelibrary.Index)
+		if id := c.Params("id"); c.Get("X-Tater-Retro") == "1" {
+			if _, ok := idx.GameInfo(id); ok {
+				if data, version := s.pixelBytes(c, id); data != nil {
+					c.Set("X-Game-Version", version)
+					c.Type("png")
+					return c.Send(data)
+				}
+			}
+		}
 		f, file, err := idx.Open(c.Params("id"))
 		if err != nil {
 			f, file, err = idx.Cover(c.UserContext(), s.gameDir(), c.Params("id"))

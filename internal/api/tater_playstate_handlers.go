@@ -62,6 +62,7 @@ func (s *Server) handleTaterPlayStateContinue(c *fiber.Ctx) error {
 		return RespondServiceUnavailable(c, "Failed to load play state", err.Error())
 	}
 	decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, rows)
+	s.pixelPosters(c, cfg, playerToken, rows)
 	return RespondSuccess(c, fiber.Map{"items": rows})
 }
 

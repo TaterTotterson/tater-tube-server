@@ -51,6 +51,7 @@ type Game struct {
 	Year        string `json:"year,omitempty"`
 	Description string `json:"description,omitempty"`
 	Art         string `json:"art,omitempty"`
+	PixelArt    string `json:"pixelArt,omitempty"`
 	Files       []File `json:"files"`
 }
 type Catalog struct {
@@ -416,7 +417,7 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 		if err != nil {
 			return err
 		}
-		if rel != "." && (strings.HasPrefix(d.Name(), ".") || !safe(rel)) {
+		if rel != "." && (strings.HasPrefix(d.Name(), ".") || !safe(rel) || (d.IsDir() && strings.EqualFold(d.Name(), "Tater Pixel"))) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}

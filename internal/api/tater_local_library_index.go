@@ -502,7 +502,7 @@ func countTaterLocalLibraryFiles(cfg *config.Config, checkpoint func() error) (i
 				if walkErr != nil {
 					return nil
 				}
-				if path != root && strings.HasPrefix(entry.Name(), ".") {
+				if path != root && (strings.HasPrefix(entry.Name(), ".") || (entry.IsDir() && strings.EqualFold(entry.Name(), "Tater Pixel"))) {
 					if entry.IsDir() {
 						return filepath.SkipDir
 					}
@@ -625,7 +625,7 @@ func scanTaterLocalLibraryWithOptions(
 					category.Stats.Errors++
 					return nil
 				}
-				if path != root && strings.HasPrefix(entry.Name(), ".") {
+				if path != root && (strings.HasPrefix(entry.Name(), ".") || (entry.IsDir() && strings.EqualFold(entry.Name(), "Tater Pixel"))) {
 					if entry.IsDir() {
 						return filepath.SkipDir
 					}

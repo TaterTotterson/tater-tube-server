@@ -115,6 +115,10 @@ func TestCoversPerSystem(t *testing.T) {
 	}
 	assertMissing(t, filepath.Join(root, "Tater Tube"))
 	assertMissing(t, filepath.Join(root, "NES", "images"))
+	versions := make(map[string]string)
+	for _, g := range idx.Catalog.Games {
+		versions[g.ID] = idx.PixelSourceVersion(g.Art)
+	}
 	// A user's preferred artwork should still take priority after a download.
 	fixture(t, root, "NES/images/A & B.png", "user art")
 	cfg.OnlineCovers, cfg.SaveCovers = false, false
@@ -133,6 +137,10 @@ func TestCoversPerSystem(t *testing.T) {
 		want := data
 		if idx.files[g.Files[0].ID].rel == "NES/A & B.nes" {
 			want = []byte("user art")
+		}
+		changed := versions[g.ID] != idx.PixelSourceVersion(g.Art)
+		if changed != (string(want) == "user art") {
+			t.Fatalf("unexpected pixel source change for %q", g.Title)
 		}
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatal(g, err)

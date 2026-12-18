@@ -882,6 +882,14 @@ func (s *Server) handleTaterPlayerLocalArtwork(c *fiber.Ctx) error {
 	sourceIndex := parseTaterInt(c.Query("source"), -1)
 	relPath := cleanLocalRelativePath(c.Query("path"))
 	kind := taterPlayerArtworkKind(c.Query("kind"))
+	if c.Query("pixel") != "" && kind == "poster" {
+		id := pixelMediaID(cfg, categoryID, sourceIndex, relPath)
+		if data, _ := s.pixelBytes(c, id); data != nil {
+			c.Set("Cache-Control", "private, no-cache")
+			c.Type("png")
+			return c.Send(data)
+		}
+	}
 	artworkPath := ""
 	found := false
 	if kind == "poster" || kind == "series-poster" {

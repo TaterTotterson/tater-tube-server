@@ -267,13 +267,20 @@ func (s *Server) handleRetroArtClaim(c *fiber.Ctx) error {
 		return nil
 	}
 	var req struct {
-		Profile string `json:"profile_id"`
-		Model   string `json:"model"`
-		Ready   bool   `json:"ready"`
-		Preload bool   `json:"preload"`
+		Profile    string `json:"profile_id"`
+		Model      string `json:"model"`
+		Ready      bool   `json:"ready"`
+		Preload    bool   `json:"preload"`
+		Covers     bool   `json:"covers"`
+		CoverReady bool   `json:"cover_ready"`
+		Edit       bool   `json:"edit"`
+		CoverID    string `json:"cover_id"`
 	}
 	if c.BodyParser(&req) != nil || len(req.Model) > 160 {
 		return RespondValidationError(c, "Invalid art status", "")
+	}
+	if req.Covers {
+		s.pixelArt.heartbeat(core.ID, req.Model != "", req.Edit)
 	}
 	profile := cleanTaterProfileID(req.Profile)
 	state := &s.retroArt
@@ -316,8 +323,8 @@ func (s *Server) handleRetroArtClaim(c *fiber.Ctx) error {
 		s.warmRetroBatch(c.Context(), profile, core.ID, items, games)
 		state.Lock()
 	}
-	defer state.Unlock()
 	if state.profiles[profile] != p {
+		state.Unlock()
 		return RespondSuccess(c, fiber.Map{})
 	}
 	if req.Ready {
@@ -327,6 +334,7 @@ func (s *Server) handleRetroArtClaim(c *fiber.Ctx) error {
 			}
 			id, err := randomHex(16)
 			if err != nil {
+				state.Unlock()
 				return RespondInternalError(c, "Unable to assign artwork", "")
 			}
 			job.ID = id
@@ -335,8 +343,13 @@ func (s *Server) handleRetroArtClaim(c *fiber.Ctx) error {
 			if job.expires.Before(job.retry) {
 				job.expires = job.retry
 			}
+			defer state.Unlock()
 			return RespondSuccess(c, fiber.Map{"job": job})
 		}
+	}
+	state.Unlock()
+	if req.Covers && (req.CoverReady || req.CoverID != "") {
+		return s.claimPixelCover(c, core.ID, req.CoverID, req.Edit)
 	}
 	return RespondSuccess(c, fiber.Map{})
 }
@@ -350,9 +363,13 @@ func (s *Server) handleRetroArtComplete(c *fiber.Ctx) error {
 		Profile string `json:"profile_id"`
 		ID      string `json:"id"`
 		PNG     string `json:"png"`
+		Cover   bool   `json:"cover"`
 	}
-	if len(c.Body()) > 96<<10 || c.BodyParser(&req) != nil || req.ID == "" {
+	if len(c.Body()) > 256<<10 || c.BodyParser(&req) != nil || req.ID == "" || (!req.Cover && len(c.Body()) > 96<<10) {
 		return RespondValidationError(c, "Invalid artwork", "")
+	}
+	if req.Cover {
+		return s.completePixelCover(c, core.ID, req.ID, req.PNG)
 	}
 	var data []byte
 	if req.PNG != "" {

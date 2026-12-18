@@ -133,8 +133,9 @@ func (idx *Index) Cover(ctx context.Context, dir, id string) (*os.File, File, er
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusNotFound {
 			_ = write(file+".miss", nil)
+			return nil, File{}, fs.ErrNotExist
 		}
-		return nil, File{}, fs.ErrNotExist
+		return nil, File{}, errors.New("cover provider unavailable")
 	}
 	data, err := readCover(resp.Body)
 	if err != nil {
@@ -239,4 +240,32 @@ func (t coverTarget) save(root *os.Root, data []byte) {
 	if closeErr := f.Close(); err != nil || closeErr != nil {
 		_ = root.Remove(t.dest)
 	}
+}
+
+// PixelSourceVersion treats a saved Libretro sidecar and its online
+// lookup as the same input for this game. User artwork keeps its file revision.
+func (idx *Index) PixelSourceVersion(art string) string {
+	id, version, _ := strings.Cut(art, "-")
+	if version == "libretro1" || strings.Contains("/"+idx.files[id].rel, "/Tater Tube/covers/") {
+		return "libretro1"
+	}
+	return art
+}
+
+// PixelLocation mirrors a game's folder below its matched system without
+// exposing the ROM's path to a renderer or adding a file to the catalog.
+func (idx *Index) PixelLocation(id string) (dir, name string, ok bool) {
+	g := idx.games[id]
+	if g == nil || len(g.Files) == 0 {
+		return "", "", false
+	}
+	f, ok := idx.files[g.Files[0].ID]
+	if !ok {
+		return "", "", false
+	}
+	system := path.Dir(f.rel)
+	if g.Folder != "" {
+		system = strings.TrimSuffix(strings.TrimSuffix(system, g.Folder), "/")
+	}
+	return path.Join(system, "Tater Pixel", g.Folder), path.Base(f.rel), true
 }
