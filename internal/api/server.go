@@ -47,7 +47,6 @@ func DefaultConfig() *Config {
 // Server represents the API server
 type Server struct {
 	retroArt            retroArtState
-	pixelArt            pixelArtState
 	games               gamelibrary.Library
 	publicAccessMu      sync.Mutex
 	publicVideo         publicVideoCache
@@ -81,6 +80,7 @@ type Server struct {
 	stremioPlayGroup singleflight.Group
 
 	tvGuidePlannerCancel           context.CancelFunc
+	localLibraryScanCtx            context.Context
 	localLibraryScanCancel         context.CancelFunc
 	libraryOptimizerCancel         context.CancelFunc
 	libraryOptimizer               *libraryOptimizerService
@@ -217,6 +217,7 @@ func NewServer(
 			go server.runTVGuidePlanner(ctx)
 		}
 		localScanCtx, localScanCancel := context.WithCancel(context.Background())
+		server.localLibraryScanCtx = localScanCtx
 		server.localLibraryScanCancel = localScanCancel
 		if server.config.Processor {
 			go server.runProcessorReporting(localScanCtx)
@@ -379,8 +380,6 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 
 	s.setupWorkspaceMiddleware(api)
 
-	api.Get("/retro-covers", s.handlePixelSettings)
-	api.Post("/retro-covers", s.handlePixelSettings)
 	api.Get("/public-access", s.handlePublicAccess)
 	api.Post("/public-access", s.handlePublicAccess)
 	api.Get("/game-library", s.handleGameDashboard)

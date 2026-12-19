@@ -43,7 +43,6 @@ import { MetadataConfigSection } from "../components/config/MetadataConfigSectio
 import { NewznabConfigSection } from "../components/config/NewznabConfigSection";
 import { ProvidersConfigSection } from "../components/config/ProvidersConfigSection";
 import { SABnzbdConfigSection } from "../components/config/SABnzbdConfigSection";
-import { RetroCovers } from "../components/config/RetroCovers";
 import { SeekPreviewsConfigSection } from "../components/config/SeekPreviewsConfigSection";
 import { StreamingConfigSection } from "../components/config/StreamingConfigSection";
 import { SystemConfigSection } from "../components/config/SystemConfigSection";
@@ -92,7 +91,7 @@ import type {
 } from "../types/config";
 import { CONFIG_SECTIONS } from "../types/config";
 
-type Page = { name: ConfigSection | "system" | "retro_covers"; label: string; hint: string; icon: LucideIcon };
+type Page = { name: ConfigSection | "system"; label: string; hint: string; icon: LucideIcon };
 const mainPages: Page[] = [
 	{
 		name: "players",
@@ -170,12 +169,6 @@ const groups: Record<string, Page[]> = {
 			label: "Breaks & credits",
 			hint: "Detect intros, breaks and credits",
 			icon: Film,
-		},
-		{
-			name: "retro_covers",
-			label: "Retro pixel art",
-			hint: "Draw covers for movies, TV shows and games in Tater Tube Retro.",
-			icon: Sparkles,
 		},
 		{
 			name: "seek_previews",
@@ -679,7 +672,6 @@ export function ConfigurationPage() {
 					)}
 					{activeSection === "game_library" && <GameLibrary />}
 					{activeSection === "public_access" && <PublicAccess />}
-					{activeSection === "retro_covers" && <RetroCovers />}
 					{activeSection === "local_media" && (
 						<LocalMediaConfigSection
 							config={config}
@@ -711,7 +703,7 @@ export function ConfigurationPage() {
 					)}
 					{activeSection === "processing_nodes" && <ProcessingNodes configure />}
 					{activeSection === "tater" && <TaterConfigSection />}
-					{activeSection !== "retro_covers" && ![
+					{![
 						"auth",
 						"import",
 						"metadata",

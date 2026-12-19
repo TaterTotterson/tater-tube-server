@@ -36,7 +36,11 @@ func (s *Server) handleGameDashboard(c *fiber.Ctx) error {
 		if len(c.Body()) > 1<<20 || c.BodyParser(&cfg) != nil {
 			return RespondBadRequest(c, "Invalid game settings", "")
 		}
-		if !s.games.Start(s.gameDir(), &cfg) {
+		ctx := s.localLibraryScanCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if !s.games.StartManual(ctx, s.gameDir(), &cfg) {
 			return RespondError(c, 409, "BUSY", "A scan is in progress", "")
 		}
 	}
@@ -64,25 +68,14 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 	})
 	players.Get("/catalog", func(c *fiber.Ctx) error {
 		idx := c.Locals("gameIndex").(*gamelibrary.Index)
-		c.Vary("X-Tater-Retro")
-		tag, catalog := s.pixelGameCatalog(c, idx)
-		c.Set("ETag", `"`+tag+`"`)
-		if c.Get("If-None-Match") == `"`+tag+`"` {
+		c.Set("ETag", `"`+idx.Revision+`"`)
+		if c.Get("If-None-Match") == `"`+idx.Revision+`"` {
 			return c.Status(304).Send(nil)
 		}
-		return RespondSuccess(c, catalog)
+		return RespondSuccess(c, idx.Catalog)
 	})
 	players.Get("/files/:id", func(c *fiber.Ctx) error {
 		idx := c.Locals("gameIndex").(*gamelibrary.Index)
-		if id := c.Params("id"); c.Get("X-Tater-Retro") == "1" {
-			if _, ok := idx.GameInfo(id); ok {
-				if data, version := s.pixelBytes(c, id); data != nil {
-					c.Set("X-Game-Version", version)
-					c.Type("png")
-					return c.Send(data)
-				}
-			}
-		}
 		local, file, err := idx.Open(c.Params("id"))
 		var f io.ReadCloser = local
 		if err != nil {

@@ -183,46 +183,19 @@ Update the server, Retro and Tater Tube Core together. Choose **Make Fresh
 Picks** in Core to refresh both lists now. Enable **Picks welcome** on Retro
 for spoken suggestions. Press **X** to hear the current pair again.
 
-With a **Generate** model selected in **Tater → Images**, Tater Tube Core
-prepares pixel scenes by default when the
-picks are published. New picks replace outdated artwork requests. A card
-already rendering can finish, and waiting cards have up to four hours to
-start. The server caches up to 512 thumbnails in
-`.tater-tube/local-media/retro-pick-art`. Regular players keep their original
-posters and movie and TV selections. The cache never overwrites library files.
+For illustrated Picks, select a **Generate** model in **Tater → Images**.
+Core draws the scenes when it publishes new recommendations. You can turn
+illustrations off in **Tater Tube Core → Settings → Art & voice → Pixel art
+for Tater’s Picks**.
 
-### Retro pixel covers
+New picks replace outdated artwork requests. A card already rendering can
+finish, and waiting cards have up to four hours to start. The server caches
+up to 512 thumbnails in `.tater-tube/local-media/retro-pick-art`.
 
-1. Install **Tater Tube Core** in Tater and keep Tater running.
-2. Choose **Generate** and **Edit** models in **Tater → Images**.
-3. Link **Tater Tube Server** to **Tater** using the server’s pairing PIN. Skip this step if you’re already paired.
-4. In the server, turn on **Settings → Background jobs → Retro pixel art**.
-   This queues the scanned movie, TV show and game libraries. Check progress
-   under **Background work**.
-
-If the server keeps waiting for Core, check **Tater Tube Core → Settings →
-Art & voice → Pixel art for Retro**. This Core setting is on by default.
-The server’s background job is off until you turn it on.
-
-- **Edit** redraws existing artwork, including TMDB posters and Libretro
-  box art. Until Edit is ready, those titles keep their existing artwork.
-- **Generate** creates a Picks-style scene from library details when the
-  title has no art. All seasons of a show share one series cover.
-- Core processes one cover at a time, gives Picks priority and pauses the
-  cover job during playback. Large libraries can take a long time.
-- **Regenerate** redraws movies, TV shows, games or the entire library.
-  Retro keeps the previous cover until the new one is ready. Reopen the
-  library to see the latest covers.
-
-Generated PNGs live in **Tater Pixel** beside your movies, inside each
-show folder and under each matched game system. Give the server write access
-to these folders. If a folder is unavailable or read-only, the server shows
-the affected path and skips the render. Fix the folder and select **Retry
-failed covers** or let Core retry automatically after 15 minutes.
-Downloaded movie, TV and album artwork also needs write access to its
-library. The scan shows any write error and keeps successful matches.
-Regular players keep their original art. Switch off the job to restore
-ordinary covers in Retro without deleting the copies.
+Retro uses the regular posters and game covers in your library. Existing
+**Tater Pixel** folders are ignored and left in place. Downloaded movie, TV
+and album artwork needs write access to its library. The scan shows any
+write error and keeps successful matches.
 
 ### Super Famicom MSU-1
 
@@ -255,18 +228,17 @@ paths from EmulationStation `gamelist.xml`. It also recognizes images with
 the ROM's base name beside the game or in `images`, `covers`, `boxart` or
 `media/box2dfront`. PNG, JPEG and WebP work. Without a game list it uses
 the filename. The optional [Libretro box art lookup](https://docs.libretro.com/guides/roms-playlists-thumbnails/)
-requests a matching cover from GitHub when Game Center or Tater's Picks
-displays a game without local art. This sends the system and filename stem. It is off by default.
+uses the system and filename stem to check GitHub for a matching cover.
 
-With saving off, online covers are previews only. To save covers with your
-ROMs, open **Game library → Scanning & covers**, enable Libretro lookup and
-**Save covers in each system’s Tater Tube folder**, then select **Save and scan**.
-The scan can import matching covers cached by earlier versions. **Game art**
-shows local artwork coverage, current lookups, saves, misses and errors.
-Lookups happen as players or Core request art. The counters restart at each
-scan, which picks up saved files as local art. Each system gets its own
-folder when a cover is available. Subfolders and filenames match
-your ROMs, even if you change a game's display title.
+In **Game library → Scanning & covers**, turn on Libretro lookup and
+**Download missing covers and save them with your ROMs**, then select
+**Save and scan**. Once the catalog is ready, the server checks all eligible
+games without covers and saves matches in the background, including during
+playback. Automatic scans pick up newly added games. Check **Game art** for
+progress, saves, misses and errors. With saving off, covers load as needed.
+
+Each system gets its own cover folder. Subfolders and filenames match your
+ROMs, even if you change a game’s display title.
 
 ```text
 NES/Game.nes                → NES/Tater Tube/covers/Game.png
@@ -276,8 +248,8 @@ SNES/RPG/Adventure.sfc      → SNES/Tater Tube/covers/RPG/Adventure.png
 
 Existing artwork takes priority. Tater Tube leaves it in place and never
 overwrites a cover. Turning off either option stops new copies and keeps saved
-covers available offline. If a save fails, check the folder shown in **Game library**
-and open the game again after restoring write access.
+covers available offline. If a save fails, check the folder shown in **Game library**,
+restore write access and select **Save and scan**.
 For Docker, allow writes on the ROM mount (`/path/to/roms:/media/roms:rw`)
 if you want these copies. The BIOS mount can stay read-only.
 

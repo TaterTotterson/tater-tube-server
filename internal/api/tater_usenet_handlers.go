@@ -87,7 +87,6 @@ type taterUsenetItem struct {
 	TVDBID              int64             `json:"tvdbId,omitempty"`
 	Category            string            `json:"category,omitempty"`
 	Poster              string            `json:"poster,omitempty"`
-	PixelPoster         string            `json:"pixelPoster,omitempty"`
 	Backdrop            string            `json:"backdrop,omitempty"`
 	SeriesPoster        string            `json:"seriesPoster,omitempty"`
 	SeasonPoster        string            `json:"seasonPoster,omitempty"`
@@ -292,7 +291,6 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 		items = taterAttachLocalPlayStates(cfg, items)
 		decorateTaterPlayerHomeItems(cfg, resolveBaseURL(c, ""), playerToken, items)
 		items = taterAttachLocalFolderProgress(cfg, resolveBaseURL(c, ""), playerToken, items)
-		s.pixelPosters(c, cfg, playerToken, items)
 		title := strings.TrimSpace(c.Query("title"))
 		if title == "" {
 			title = "Local"
@@ -320,7 +318,6 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 		items = taterAttachLocalPlayStates(cfg, items)
 		decorateTaterPlayerHomeItems(cfg, resolveBaseURL(c, ""), playerToken, items)
 		items = taterAttachLocalFolderProgress(cfg, resolveBaseURL(c, ""), playerToken, items)
-		s.pixelPosters(c, cfg, playerToken, items)
 		title := strings.TrimSpace(c.Query("title"))
 		if title == "" {
 			title = "Local Discover"

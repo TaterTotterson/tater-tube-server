@@ -676,10 +676,6 @@ func taterPlayerIndexedLocalArtworkURL(
 	return u.String(), true
 }
 
-func taterPlayerLocalArtworkURL(baseURL, playerToken, categoryID string, sourceIndex int, relPath string) string {
-	return taterPlayerLocalArtworkURLForKind(baseURL, playerToken, categoryID, sourceIndex, relPath, "poster")
-}
-
 func taterPlayerLocalArtworkURLForKind(baseURL, playerToken, categoryID string, sourceIndex int, relPath, kind string) string {
 	u, err := url.Parse(strings.TrimRight(baseURL, "/") + "/api/v1/player/artwork/local")
 	if err != nil {
@@ -882,14 +878,6 @@ func (s *Server) handleTaterPlayerLocalArtwork(c *fiber.Ctx) error {
 	sourceIndex := parseTaterInt(c.Query("source"), -1)
 	relPath := cleanLocalRelativePath(c.Query("path"))
 	kind := taterPlayerArtworkKind(c.Query("kind"))
-	if c.Query("pixel") != "" && kind == "poster" {
-		id := pixelMediaID(cfg, categoryID, sourceIndex, relPath)
-		if data, _ := s.pixelBytes(c, id); data != nil {
-			c.Set("Cache-Control", "private, no-cache")
-			c.Type("png")
-			return c.Send(data)
-		}
-	}
 	artworkPath := ""
 	found := false
 	if kind == "poster" || kind == "series-poster" {

@@ -51,6 +51,7 @@ func TestRetroPickArt(t *testing.T) {
 	app := fiber.New()
 	app.Get("/regular", s.handleTaterPlayerRecommendations)
 	app.Post("/publish", s.handleTaterCoreSaveRecommendations)
+	app.Post("/tts", s.handleTaterPlayerCreateTTSRequest)
 	app.Get("/candidates", s.handleTaterCoreCandidates)
 	app.Post("/art", s.handleRetroPickArt)
 	app.Post("/claim", s.handleRetroArtClaim)
@@ -68,7 +69,7 @@ func TestRetroPickArt(t *testing.T) {
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, status, resp.StatusCode)
-		if status != 200 {
+		if status != 200 && status != 201 {
 			return nil
 		}
 		var reply struct {
@@ -82,6 +83,10 @@ func TestRetroPickArt(t *testing.T) {
 	call("/claim", "paired", claim, 401)
 	call("/art", "invalid", request, 401)
 	require.Equal(t, false, call("/art", "paired", request, 200)["enabled"])
+	legacy := fiber.Map{"model": "local", "covers": true, "cover_ready": true, "edit": true}
+	require.Nil(t, call("/claim", "worker", legacy, 200)["job"])
+	legacy["cover_id"] = "in-flight"
+	require.Equal(t, true, call("/claim", "worker", legacy, 200)["cancel_cover"])
 	call("/claim", "worker", claim, 200)
 	original := call("/regular", "paired", nil, 200)
 	require.Len(t, original["items"], 2)
@@ -184,7 +189,8 @@ func TestRetroPickArt(t *testing.T) {
 		// active Watch batch or require a media briefing or a connected Retro.
 		render := fiber.Map{"model": "fresh", "ready": true}
 		call("/claim", "worker", render, 200)
-		picks := fiber.Map{"game_picks": []gamePick{{ID: "unknown"}, {ID: game, Reason: "An adventure like your favorite."}, {ID: game}}}
+		picks := fiber.Map{"game_picks": []gamePick{{ID: "unknown"}, {ID: game, Reason: "An adventure like your favorite."}, {ID: game}},
+			"boot_summary": "How about playing Pixel Game?"}
 		result := call("/publish", "worker", picks, 200)
 		require.Equal(t, float64(1), result["game_count"])
 		require.Equal(t, "Pixel Game", call("/claim", "worker", render, 200)["job"].(map[string]any)["title"])
@@ -192,6 +198,14 @@ func TestRetroPickArt(t *testing.T) {
 		retro := call("/regular?retro=1", "paired", nil, 200)
 		require.Len(t, retro["game_picks"], 1)
 		require.Equal(t, "An adventure like your favorite.", retro["game_picks"].([]any)[0].(map[string]any)["reason"])
+		require.Equal(t, "batch", retro["batch"].(map[string]any)["id"])
+		bootID, _ := retro["boot_batch_id"].(string)
+		require.NotEmpty(t, bootID)
+		require.NotEqual(t, "batch", bootID)
+		voice := call("/tts", "paired", fiber.Map{"batch_id": bootID, "briefing_kind": "boot", "local_hour": 8}, 201)
+		greeting, err := repo.GetTaterTTSRequest(ctx, voice["id"].(string), "retro")
+		require.NoError(t, err)
+		require.Equal(t, "Good morning. How about playing Pixel Game?", greeting.Text)
 
 		// On cold start the worker recovers both lists and skips a dismissed movie.
 		preload := fiber.Map{"model": "restart", "ready": true, "preload": true}
@@ -199,7 +213,7 @@ func TestRetroPickArt(t *testing.T) {
 			require.Equal(t, title, call("/claim", "worker", preload, 200)["job"].(map[string]any)["title"])
 		}
 		yes := true
-		_, err := s.games.Activity([]gamelibrary.Event{
+		_, err = s.games.Activity([]gamelibrary.Event{
 			{Game: game, ID: "played-emulator", Seconds: 120},
 			{Game: game + ":port", ID: "played-port", Seconds: 3100},
 			{Game: game + ":port", ID: "favorite-port", Favorite: &yes},
@@ -215,6 +229,11 @@ func TestRetroPickArt(t *testing.T) {
 		require.Positive(t, played["last_played_ms"])
 		require.Empty(t, call("/regular?retro=1", "paired", nil, 200)["game_picks"])
 		call("/publish", "worker", picks, 400)
+		call("/publish", "worker", fiber.Map{"game_picks": []gamePick{}, "boot_summary": "Play Pixel Game again?"}, 200)
+		replay := call("/regular?retro=1", "paired", nil, 200)
+		require.Empty(t, replay["game_picks"])
+		require.NotEqual(t, bootID, replay["boot_batch_id"])
+		require.Equal(t, mediaOnly, call("/regular", "paired", nil, 200))
 		_, err = s.games.Activity([]gamelibrary.Event{{Game: game, ID: "hide-emulator", Hidden: &yes}})
 		require.NoError(t, err)
 		require.Empty(t, call("/candidates?include_games=1", "worker", nil, 200)["game_history"])

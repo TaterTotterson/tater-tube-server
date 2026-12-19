@@ -346,6 +346,7 @@ func (s *Server) handleTaterCoreCandidates(c *fiber.Ctx) error {
 		if games != nil {
 			result["game_history"] = history
 			result["game_candidates"] = games
+			result["retro_startup_greeting"] = true
 		}
 	}
 	return RespondSuccess(c, result)
@@ -364,7 +365,9 @@ func (s *Server) handleTaterCoreSaveRecommendations(c *fiber.Ctx) error {
 		core.AssistantName = assistantName
 		_ = s.queueRepo.TouchTaterCore(c.Context(), core.ID, assistantName, time.Now().UTC())
 	}
-	if len(req.Items) == 0 && len(req.Games) == 0 {
+	bootSummary := cleanTaterText(req.BootSummary)
+	replayGreeting := len(req.Items) == 0 && req.Games != nil && len(req.Games) == 0 && bootSummary != ""
+	if len(req.Items) == 0 && len(req.Games) == 0 && !replayGreeting {
 		return RespondValidationError(c, "At least one recommendation is required", "")
 	}
 	picksBriefing := cleanTaterText(req.PicksBriefing)
@@ -397,7 +400,7 @@ func (s *Server) handleTaterCoreSaveRecommendations(c *fiber.Ctx) error {
 		ID: batchID, ProfileID: profileID, CoreID: core.ID,
 		Summary:       cleanTaterText(req.Summary),
 		PicksBriefing: picksBriefing,
-		BootSummary:   cleanTaterText(req.BootSummary), GeneratedAt: now,
+		BootSummary:   bootSummary, GeneratedAt: now,
 		ExpiresAt: now.Add(time.Duration(hours) * time.Hour),
 	}
 	items := make([]database.TaterRecommendation, 0, min(len(req.Items), 12))
@@ -429,7 +432,13 @@ func (s *Server) handleTaterCoreSaveRecommendations(c *fiber.Ctx) error {
 		games = s.validGamePicks(profileID, req.Games)
 	}
 	if len(items) == 0 && len(games) == 0 {
-		return RespondValidationError(c, "No valid candidate IDs were supplied", "")
+		if !replayGreeting {
+			return RespondValidationError(c, "No valid candidate IDs were supplied", "")
+		}
+		history, _ := s.gamePickCandidates(profileID)
+		if len(history) == 0 {
+			return RespondValidationError(c, "No games are available for a startup greeting", "")
+		}
 	}
 	if req.Games != nil {
 		raw, _ := json.Marshal(games)
@@ -465,6 +474,12 @@ func (s *Server) handleTaterPlayerRecommendations(c *fiber.Ctx) error {
 	if c.Query("retro") == "1" {
 		if games, owner := s.activeGamePicks(c.Context(), profileID); owner != "" {
 			response["game_picks"] = games
+		}
+		batchID, err := s.queueRepo.GetActiveTaterBootBatchID(c.Context(), profileID, time.Now().UTC())
+		if err == nil {
+			response["boot_batch_id"] = batchID
+		} else if err != sql.ErrNoRows {
+			return RespondInternalError(c, "Failed to load startup greeting", err.Error())
 		}
 	}
 	batch, items, err := s.queueRepo.GetActiveTaterRecommendations(c.Context(), profileID, time.Now().UTC())

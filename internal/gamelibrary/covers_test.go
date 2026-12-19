@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 type fixtureTransport func(*http.Request) (*http.Response, error)
@@ -90,6 +92,9 @@ func TestCoversPerSystem(t *testing.T) {
 	for rom := range roms {
 		fixture(t, root, rom, "rom")
 	}
+	// An old generated cover must neither replace nor suppress a normal download.
+	legacy := "NES/Tater Pixel/A & B.png"
+	fixture(t, root, legacy, "old image")
 	cfg := Settings{Root: root, OnlineCovers: true, SaveCovers: true, Mappings: map[string]string{"Custom": "nes"}}
 	idx, err := Scan(cfg)
 	if err != nil || len(idx.covers) != 2 || len(idx.Catalog.Games) != len(roms) {
@@ -116,9 +121,8 @@ func TestCoversPerSystem(t *testing.T) {
 	}
 	assertMissing(t, filepath.Join(root, "Tater Tube"))
 	assertMissing(t, filepath.Join(root, "NES", "images"))
-	versions := make(map[string]string)
-	for _, g := range idx.Catalog.Games {
-		versions[g.ID] = idx.PixelSourceVersion(g.Art)
+	if got, err := os.ReadFile(filepath.Join(root, legacy)); err != nil || string(got) != "old image" {
+		t.Fatal("existing generated cover changed", err)
 	}
 	// A user's preferred artwork should still take priority after a download.
 	fixture(t, root, "NES/images/A & B.png", "user art")
@@ -138,10 +142,6 @@ func TestCoversPerSystem(t *testing.T) {
 		want := data
 		if idx.files[g.Files[0].ID].rel == "NES/A & B.nes" {
 			want = []byte("user art")
-		}
-		changed := versions[g.ID] != idx.PixelSourceVersion(g.Art)
-		if changed != (string(want) == "user art") {
-			t.Fatalf("unexpected pixel source change for %q", g.Title)
 		}
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatal(g, err)
@@ -175,18 +175,23 @@ func TestSaveCachedCovers(t *testing.T) {
 	fixture(t, root, "GBA/covers/Game.jpg", "my art")
 	// An existing empty file isn't indexed, but is still owned by the user.
 	fixture(t, root, "GBC/Tater Tube/covers/Game.png", "")
+	original := thumbnailClient
+	t.Cleanup(func() { thumbnailClient = original })
+	thumbnailClient = &http.Client{Transport: fixtureTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+	})}
 	cfg.SaveCovers = true
 	var l Library
 	if !l.Start(dir, &cfg) {
 		t.Fatal("did not start")
 	}
 	for range 500 {
-		if !l.Dashboard().Running {
+		if status := l.Dashboard(); !status.Running && !status.Covers.Downloading {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if d := l.Dashboard(); d.Running || d.Failure != "" || !d.Settings.SaveCovers {
+	if d := l.Dashboard(); d.Running || d.Covers.Downloading || d.Failure != "" || !d.Settings.SaveCovers {
 		t.Fatal(d)
 	}
 	got, err := os.ReadFile(filepath.Join(root, "NES/Tater Tube/covers/Game.png"))
@@ -234,6 +239,82 @@ func TestSaveCachedCovers(t *testing.T) {
 	if d := l.Dashboard().Covers; d.Failed != 2 || d.Found != 2 {
 		t.Fatal(d)
 	}
+}
+
+func TestGameScanDownloadsAllMissingCoversInBackground(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	for _, name := range []string{"One", "Two", "Three", "Personal"} {
+		fixture(t, root, "NES/"+name+".nes", "game")
+	}
+	fixture(t, root, "NES/Personal.png", "my own artwork")
+	cfg := Settings{Root: root, OnlineCovers: true, SaveCovers: true, Automatic: true}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	lib := &Library{}
+	original := thumbnailClient
+	t.Cleanup(func() {
+		cancel()
+		require.Eventually(t, func() bool {
+			status := lib.Dashboard()
+			return !status.Running && !status.Covers.Downloading
+		}, 4*time.Second, 5*time.Millisecond)
+		thumbnailClient = original
+	})
+	lookupStarted := make(chan struct{}, 4)
+	release := make(chan struct{})
+	data := testPNG(t)
+	thumbnailClient = &http.Client{Transport: fixtureTransport(func(r *http.Request) (*http.Response, error) {
+		lookupStarted <- struct{}{}
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-release:
+		}
+		if strings.HasSuffix(r.URL.Path, "/Three.png") {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		}
+		return coverResponse(data), nil
+	})}
+	require.True(t, lib.StartManual(ctx, dir, &cfg))
+	select {
+	case <-lookupStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no background lookup started")
+	}
+	current, _ := lib.Snapshot()
+	require.NotNil(t, current)
+	require.Len(t, current.Catalog.Games, 4)
+	require.False(t, lib.Dashboard().Running)
+	require.True(t, lib.Dashboard().Covers.Downloading)
+	// A periodic scan must leave the in-progress pass alone.
+	require.True(t, lib.StartAutomatic(ctx, dir, func() bool { return true }))
+	close(release)
+	require.Eventually(t, func() bool { return !lib.Dashboard().Covers.Downloading }, 2*time.Second, 5*time.Millisecond)
+	status := lib.Dashboard().Covers
+	require.Equal(t, 2, status.Found)
+	require.Equal(t, 1, status.Missing)
+	require.Equal(t, 1, status.Local)
+	require.Len(t, lookupStarted, 2)
+	for _, name := range []string{"One", "Two"} {
+		saved, err := os.ReadFile(filepath.Join(root, "NES/Tater Tube/covers", name+".png"))
+		require.NoError(t, err)
+		require.Equal(t, data, saved)
+	}
+	assertMissing(t, filepath.Join(root, "NES/Tater Tube/covers/Three.png"))
+	assertMissing(t, filepath.Join(root, "NES/Tater Tube/covers/Personal.png"))
+
+	// Later automatic scans reuse saved art and remember provider misses.
+	fixture(t, root, "NES/New.nes", "game")
+	require.True(t, lib.StartAutomatic(ctx, dir, nil))
+	require.Eventually(t, func() bool {
+		status := lib.Dashboard()
+		return !status.Running && !status.Covers.Downloading
+	}, 2*time.Second, 5*time.Millisecond)
+	status = lib.Dashboard().Covers
+	require.Equal(t, 3, status.Local)
+	require.Equal(t, 1, status.Missing)
+	require.Equal(t, 1, status.Found)
+	require.Len(t, lookupStarted, 3)
 }
 
 func TestCoverDownloadProgressAndWriteRecovery(t *testing.T) {

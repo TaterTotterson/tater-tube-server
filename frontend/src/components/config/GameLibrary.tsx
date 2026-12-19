@@ -118,8 +118,8 @@ export function GameLibrary() {
 							<span>
 								Look up missing box art on Libretro
 								<span className="block text-xs opacity-70">
-									Game Center and Tater Tube Core request covers as needed. For games without local
-									art, the server sends the system and filename without the extension to GitHub.
+									For games without local art, the server sends the system and filename without
+									the extension to GitHub.
 								</span>
 							</span>
 						</label>
@@ -132,11 +132,11 @@ export function GameLibrary() {
 								onChange={(e) => setDraft({ ...cfg, saveCovers: e.target.checked })}
 							/>
 							<span>
-								Save covers in each system’s Tater Tube folder
+								Download missing covers and save them with your ROMs
 								<span className="block text-xs opacity-70">
 									{cfg.onlineCovers
-										? "The ROM folder must be writable. With saving off, covers are shown only as previews."
-										: "Turn on Libretro lookup to save downloaded covers with your ROMs."}
+										? "Downloads start after each scan and can run during playback. The ROM folder must be writable. With saving off, covers load as needed."
+										: "Turn on Libretro lookup to download covers with your ROMs."}
 								</span>
 								<code className="mt-1 block break-all text-xs">
 									SNES/Tater Tube/covers/Game.png
@@ -162,7 +162,7 @@ export function GameLibrary() {
 				)}
 				{data.covers?.error && !rootChanged && (
 					<p role="alert" className="alert alert-error [overflow-wrap:anywhere]">
-						{data.covers.error} After fixing access, open the game again to retry.
+						{data.covers.error} After fixing access, select Save and scan to retry.
 					</p>
 				)}
 				{view === "systems" && !cfg.root && !rootChanged && (
@@ -343,11 +343,7 @@ function GameArtProgress({
 	const checked = found + missing + failed;
 	const remaining = Math.max(eligible - checked, 0);
 	const unsupported = Math.max(games - local - eligible, 0);
-	const status = stats.importing
-		? current
-			? "Saving “" + current + "” from an earlier download"
-			: "Checking earlier downloads…"
-		: active
+	const status = active
 			? active > 1
 				? "Checking " + active + " covers"
 				: "Checking “" + current + "”"
@@ -357,7 +353,11 @@ function GameArtProgress({
 					? "No games need a Libretro lookup."
 					: !remaining
 						? "All eligible games checked."
-						: "Waiting for Game Center or Core to request a cover.";
+						: stats.downloading
+							? "Checking for missing covers…"
+							: saving
+								? "Choose Save and scan to check for missing covers."
+								: "Covers load when needed.";
 	return (
 		<section className="workspace-panel space-y-3" aria-label="Game art">
 			<div className="flex flex-wrap items-center justify-between gap-2">
@@ -368,7 +368,9 @@ function GameArtProgress({
 				</span>
 			</div>
 			<output className="flex min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]">
-				{active > 0 && <RefreshCw size={15} className="shrink-0 motion-safe:animate-spin" />}
+				{(stats.downloading || active > 0) && (
+					<RefreshCw size={15} className="shrink-0 motion-safe:animate-spin" />
+				)}
 				{status}
 			</output>
 			{eligible > 0 && (
@@ -382,7 +384,7 @@ function GameArtProgress({
 						/>
 						<p className="tube-muted text-xs">
 							{checked.toLocaleString()} of {eligible.toLocaleString()} eligible games checked since
-							the last scan. Covers download on demand.
+							the last scan.
 						</p>
 					</div>
 					<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -407,7 +409,8 @@ function GameArtProgress({
 					)}
 					{failed > 0 && !stats.error && (
 						<p className="alert alert-warning">
-							Some covers couldn’t be downloaded. Open those games again to retry.
+							Some covers couldn’t be downloaded.{" "}
+							{saving ? "Select Save and scan to retry." : "Open those games again to retry."}
 						</p>
 					)}
 				</>

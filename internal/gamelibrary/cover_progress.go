@@ -13,16 +13,16 @@ import (
 // Local and Eligible are fixed at scan time. Results count games, not HTTP
 // requests: a single Libretro image can supply several ROMs.
 type CoverProgress struct {
-	Importing bool   `json:"importing"`
-	Local     int    `json:"local"`
-	Eligible  int    `json:"eligible"`
-	Found     int    `json:"found"`
-	Missing   int    `json:"missing"`
-	Failed    int    `json:"failed"`
-	Active    int    `json:"active"`
-	Current   string `json:"current"`
-	LastFound string `json:"lastFound"`
-	Error     string `json:"error"`
+	Downloading bool   `json:"downloading"`
+	Local       int    `json:"local"`
+	Eligible    int    `json:"eligible"`
+	Found       int    `json:"found"`
+	Missing     int    `json:"missing"`
+	Failed      int    `json:"failed"`
+	Active      int    `json:"active"`
+	Current     string `json:"current"`
+	LastFound   string `json:"lastFound"`
+	Error       string `json:"error"`
 }
 
 type coverResult struct {

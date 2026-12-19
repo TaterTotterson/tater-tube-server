@@ -1468,7 +1468,7 @@ export interface GameSettings {
 }
 export interface GameDashboard {
 	covers?: {
-		importing: boolean;
+		downloading: boolean;
 		local: number;
 		eligible: number;
 		active: number;

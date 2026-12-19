@@ -299,7 +299,7 @@ func (r *Repository) SaveTaterRecommendations(ctx context.Context, batch TaterRe
             VALUES(?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET
             core_id=excluded.core_id,picks_json=excluded.picks_json,expires_at=excluded.expires_at`,
 				batch.ProfileID, batch.CoreID, batch.GamePicksJSON, batch.ExpiresAt)
-			if err != nil || len(items) == 0 {
+			if err != nil || (len(items) == 0 && batch.BootSummary == "") {
 				return err
 			}
 		}
@@ -336,6 +336,7 @@ func (r *Repository) GetActiveTaterRecommendations(ctx context.Context, profileI
 		FROM tater_recommendation_batches AS batch
 		LEFT JOIN tater_core_connections AS core ON core.id = batch.core_id
 		WHERE batch.profile_id = ? AND batch.expires_at > ?
+			AND EXISTS (SELECT 1 FROM tater_recommendations WHERE batch_id = batch.id)
 		ORDER BY batch.generated_at DESC LIMIT 1
 	`, profileID, now).Scan(
 		&batch.ID, &batch.ProfileID, &batch.CoreID, &batch.Summary, &batch.PicksBriefing,
@@ -379,6 +380,7 @@ func (r *Repository) ListTaterRecommendationBatches(ctx context.Context, profile
 		FROM tater_recommendation_batches AS batch
 		LEFT JOIN tater_core_connections AS core ON core.id = batch.core_id
 		WHERE (? = '' OR batch.profile_id = ?)
+			AND EXISTS (SELECT 1 FROM tater_recommendations WHERE batch_id = batch.id)
 		ORDER BY batch.generated_at DESC LIMIT ?
 	`, profileID, profileID, limit)
 	if err != nil {
@@ -466,6 +468,16 @@ func (r *Repository) GetActiveTaterPicksBriefing(
 		LIMIT 1
 	`, batchID, profileID, now).Scan(&briefing)
 	return briefing, err
+}
+
+func (r *Repository) GetActiveTaterBootBatchID(ctx context.Context, profileID string, now time.Time) (string, error) {
+	var id string
+	err := r.db.QueryRowContext(ctx, `
+		SELECT id FROM tater_recommendation_batches
+		WHERE profile_id = ? AND expires_at > ? AND boot_summary <> ''
+		ORDER BY generated_at DESC LIMIT 1
+	`, profileID, now).Scan(&id)
+	return id, err
 }
 
 func (r *Repository) GetActiveTaterRecommendationBootSummary(

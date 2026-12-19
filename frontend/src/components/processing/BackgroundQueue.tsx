@@ -1,11 +1,10 @@
 import { ConfigMiniTabs } from "../config/ConfigMiniTabs";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Film, Folder, HardDrive, ScanSearch, Sparkles } from "lucide-react";
+import { ChevronRight, Film, Folder, HardDrive, ScanSearch } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { apiClient } from "../../api/client";
 import { useLocalMediaScanStatus, useMediaMarkerStatus, useQueue } from "../../hooks/useApi";
-import { useRetroCovers } from "../../hooks/useRetroCovers";
 import { Pagination } from "../ui/Pagination";
 import { WorkspacePanel, workspaceDate, workError } from "../ui/WorkspacePanel";
 import { WorkStatus } from "./WorkStatus";
@@ -21,7 +20,6 @@ export function BackgroundQueue() {
 		queryFn: () => apiClient.getSeekPreviewStatus(),
 		refetchInterval: 5000,
 	});
-	const covers = useRetroCovers();
 	const markers = useMediaMarkerStatus();
 	const scan = useLocalMediaScanStatus();
 	const jobs = [
@@ -51,14 +49,6 @@ export function BackgroundQueue() {
 			query: markers,
 			state: markers.data?.state,
 			detail: markers.data?.current_file || markers.data?.message,
-		},
-		{
-			title: "Retro pixel art",
-			name: "retro_covers",
-			icon: Sparkles,
-			query: covers.query,
-			state: covers.state,
-			detail: covers.total ? `${covers.progress} · ${covers.detail}` : covers.detail,
 		},
 		{
 			title: "Seek previews",

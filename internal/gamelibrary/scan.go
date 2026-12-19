@@ -51,7 +51,6 @@ type Game struct {
 	Year        string `json:"year,omitempty"`
 	Description string `json:"description,omitempty"`
 	Art         string `json:"art,omitempty"`
-	PixelArt    string `json:"pixelArt,omitempty"`
 	Files       []File `json:"files"`
 }
 type Catalog struct {

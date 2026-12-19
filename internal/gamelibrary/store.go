@@ -16,13 +16,19 @@ import (
 )
 
 type Library struct {
-	mu        sync.Mutex
-	idx       *Index
-	importing *Index
-	dir       string
-	running   bool
-	failure   string
+	mu      sync.Mutex
+	idx     *Index
+	covers  *coverBatch
+	dir     string
+	running bool
+	failure string
 }
+
+type coverBatch struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
 type Dashboard struct {
 	Covers   CoverProgress `json:"covers"`
 	Settings Settings      `json:"settings"`
@@ -38,17 +44,13 @@ type Dashboard struct {
 
 func (l *Library) Dashboard() Dashboard {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	d := Dashboard{Settings: Settings{Automatic: true}, Systems: Systems, Running: l.running, Failure: l.failure}
-	idx := l.idx
-	// Show the import while players continue to use the previous snapshot.
-	if l.importing != nil {
-		idx = l.importing
-	}
+	idx, batch := l.idx, l.covers
+	l.mu.Unlock()
 	if idx != nil {
 		d.Settings = idx.Settings
 		d.Covers = idx.artwork.snapshot()
-		d.Covers.Importing = l.importing != nil
+		d.Covers.Downloading = batch != nil
 		d.Folders = idx.Folders
 		d.Games = len(idx.Catalog.Games)
 		d.Skipped = idx.Skipped
@@ -97,7 +99,11 @@ func store(file string, v any) error {
 
 // One immutable snapshot serves readers while a replacement is built.
 func (l *Library) Start(dir string, requested *Settings) bool {
-	return l.start(context.Background(), dir, requested, nil)
+	return l.StartManual(context.Background(), dir, requested)
+}
+
+func (l *Library) StartManual(ctx context.Context, dir string, requested *Settings) bool {
+	return l.start(ctx, dir, requested, nil)
 }
 
 func (l *Library) StartAutomatic(ctx context.Context, dir string, playback background.Playback) bool {
@@ -109,6 +115,10 @@ func (l *Library) start(ctx context.Context, dir string, requested *Settings, pl
 	defer l.mu.Unlock()
 	if l.running {
 		return false
+	}
+	if requested == nil && l.covers != nil {
+		// Keep the current cover pass moving even if it takes several scan intervals.
+		return true
 	}
 	var cfg Settings
 	if requested != nil {
@@ -132,34 +142,52 @@ func (l *Library) start(ctx context.Context, dir string, requested *Settings, pl
 	}
 	l.running = true
 	l.failure = ""
-	go func() {
-		idx, err := scan(cfg, playback.Checkpoint(ctx))
-		if err == nil && requested != nil {
-			err = store(filepath.Join(dir, "settings.json"), cfg)
-			if err == nil && cfg.OnlineCovers && cfg.SaveCovers {
-				l.mu.Lock()
-				l.importing = idx
-				l.mu.Unlock()
-				idx.saveCachedCovers(dir)
-			}
-		}
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		l.importing = nil
-		l.running = false
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			l.failure = err.Error()
-			if l.idx == nil && requested == nil {
-				l.idx = &Index{Settings: cfg}
-			}
-			return
-		}
-		l.idx = idx
-	}()
+	previous := l.covers
+	if previous != nil {
+		previous.cancel()
+	}
+	go l.scanAndDownload(ctx, dir, cfg, requested != nil, playback, previous)
 	return true
+}
+
+func (l *Library) scanAndDownload(ctx context.Context, dir string, cfg Settings, manual bool, playback background.Playback, previous *coverBatch) {
+	if previous != nil {
+		<-previous.done
+	}
+	idx, err := scan(cfg, playback.Checkpoint(ctx))
+	if err == nil && manual && ctx.Err() == nil {
+		err = store(filepath.Join(dir, "settings.json"), cfg)
+	}
+	l.mu.Lock()
+	l.running = false
+	if ctx.Err() != nil {
+		l.mu.Unlock()
+		return
+	}
+	if err != nil {
+		l.failure = err.Error()
+		if l.idx == nil && !manual {
+			l.idx = &Index{Settings: cfg}
+		}
+		l.mu.Unlock()
+		return
+	}
+	l.idx = idx
+	if !cfg.SaveCovers || len(idx.covers) == 0 {
+		l.mu.Unlock()
+		return
+	}
+	coverCtx, cancel := context.WithCancel(ctx)
+	batch := &coverBatch{cancel: cancel, done: make(chan struct{})}
+	l.covers = batch
+	l.mu.Unlock()
+
+	idx.downloadCovers(coverCtx, dir)
+	cancel()
+	l.mu.Lock()
+	l.covers = nil
+	close(batch.done)
+	l.mu.Unlock()
 }
 
 type Activity struct {

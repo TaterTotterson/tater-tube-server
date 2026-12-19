@@ -95,13 +95,24 @@ var errLookupBusy = errors.New("cover lookup busy")
 // Coalesce simultaneous requests. A preview lives only for the duration of
 // the response. When saving is enabled, never mask a failed library write.
 func (idx *Index) Cover(ctx context.Context, dir, id string) (io.ReadCloser, File, error) {
+	data, err := idx.resolveCover(ctx, dir, id, false)
+	if err != nil {
+		return nil, File{}, err
+	}
+	return io.NopCloser(bytes.NewReader(data)), File{id, "cover.png", int64(len(data)), "libretro1"}, nil
+}
+
+func (idx *Index) resolveCover(ctx context.Context, dir, id string, waitForSlot bool) ([]byte, error) {
 	src, ok := idx.covers[id]
 	if !ok {
-		return nil, File{}, fs.ErrNotExist
+		return nil, fs.ErrNotExist
 	}
 	value, err, _ := idx.artwork.requests.Do(id, func() (any, error) {
 		idx.artwork.start(id, src.title)
-		data, err := idx.coverData(ctx, dir, id, src)
+		data, err := idx.coverData(ctx, dir, id, src, waitForSlot)
+		if err == nil {
+			err = ctx.Err()
+		}
 		found := 0
 		if err == nil {
 			found = len(src.targets)
@@ -113,10 +124,9 @@ func (idx *Index) Cover(ctx context.Context, dir, id string) (io.ReadCloser, Fil
 		return data, err
 	})
 	if err != nil {
-		return nil, File{}, err
+		return nil, err
 	}
-	data := value.([]byte)
-	return io.NopCloser(bytes.NewReader(data)), File{id, "cover.png", int64(len(data)), "libretro1"}, nil
+	return value.([]byte), nil
 }
 
 func readCoverFile(dir, rel string) ([]byte, error) {
@@ -132,7 +142,10 @@ func readCoverFile(dir, rel string) ([]byte, error) {
 	return readCover(f)
 }
 
-func (idx *Index) coverData(ctx context.Context, dir, id string, src coverSource) ([]byte, error) {
+func (idx *Index) coverData(ctx context.Context, dir, id string, src coverSource, waitForSlot bool) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Newly saved files become regular local art on the next scan.
 	if idx.Settings.SaveCovers {
 		for _, target := range src.targets {
@@ -151,12 +164,20 @@ func (idx *Index) coverData(ctx context.Context, dir, id string, src coverSource
 	if st, err := os.Stat(miss); err == nil && time.Since(st.ModTime()) < 24*time.Hour {
 		return nil, fs.ErrNotExist
 	}
-	select {
-	case thumbnailSlots <- struct{}{}:
-		defer func() { <-thumbnailSlots }()
-	default:
-		return nil, errLookupBusy
+	if waitForSlot {
+		select {
+		case thumbnailSlots <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	} else {
+		select {
+		case thumbnailSlots <- struct{}{}:
+		default:
+			return nil, errLookupBusy
+		}
 	}
+	defer func() { <-thumbnailSlots }()
 	req, err := http.NewRequestWithContext(ctx, "GET", src.endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -188,30 +209,23 @@ func readCover(r io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-// Save and scan also covers games already cached by a player. Never contact
-// Libretro during a scan, or copy an unrecognized cache entry into a ROM tree.
-func (idx *Index) saveCachedCovers(dir string) {
-	if len(idx.covers) == 0 {
-		return
-	}
-	cache := filepath.Join(dir, "covers")
-	entries, err := os.ReadDir(cache)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		id, pngFile := strings.CutSuffix(e.Name(), ".png")
-		src, ok := idx.covers[id]
-		if !pngFile || !ok || !e.Type().IsRegular() {
-			continue
+// Run after publishing the catalog so a large library can be used immediately.
+func (idx *Index) downloadCovers(ctx context.Context, dir string) {
+	for id := range idx.covers {
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := idx.resolveCover(ctx, dir, id, true); !errors.Is(err, errLookupBusy) {
+				break
+			}
+			// A matching player request may have found both network slots busy.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
 		}
-		data, err := readCoverFile(cache, e.Name())
-		if err != nil {
-			continue
-		}
-		idx.artwork.start(id, src.title)
-		found, err := idx.saveCover(src, data)
-		idx.artwork.finish(id, src, found, err)
 	}
 }
 
@@ -284,32 +298,4 @@ func (t coverTarget) save(root *os.Root, data []byte) error {
 		_ = root.Remove(t.dest)
 	}
 	return err
-}
-
-// PixelSourceVersion treats a saved Libretro sidecar and its online
-// lookup as the same input for this game. User artwork keeps its file revision.
-func (idx *Index) PixelSourceVersion(art string) string {
-	id, version, _ := strings.Cut(art, "-")
-	if version == "libretro1" || strings.Contains("/"+idx.files[id].rel, "/Tater Tube/covers/") {
-		return "libretro1"
-	}
-	return art
-}
-
-// PixelLocation mirrors a game's folder below its matched system without
-// exposing the ROM's path to a renderer or adding a file to the catalog.
-func (idx *Index) PixelLocation(id string) (dir, name string, ok bool) {
-	g := idx.games[id]
-	if g == nil || len(g.Files) == 0 {
-		return "", "", false
-	}
-	f, ok := idx.files[g.Files[0].ID]
-	if !ok {
-		return "", "", false
-	}
-	system := path.Dir(f.rel)
-	if g.Folder != "" {
-		system = strings.TrimSuffix(strings.TrimSuffix(system, g.Folder), "/")
-	}
-	return path.Join(system, "Tater Pixel", g.Folder), path.Base(f.rel), true
 }
