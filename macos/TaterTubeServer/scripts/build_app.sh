@@ -215,6 +215,8 @@ else
   rm -rf "${RESOURCES_DIR}/FFmpeg" "${RESOURCES_DIR}/Vulkan"
 fi
 
+bash "${REPO_ROOT}/docker/install-public-access.sh" "${FFMPEG_BIN_DIR}" "macos-$(uname -m)"
+
 download_ai_upscaler() {
   local filename="$1"
   local url="$2"
@@ -259,11 +261,17 @@ download_ai_upscaler \
 
 sign_payload() {
   local payload="$1"
-  if [[ "${CODESIGN_IDENTITY}" == "-" ]]; then
-    codesign --force --sign - "${payload}"
-  else
-    codesign --force --options runtime --timestamp --sign "${CODESIGN_IDENTITY}" "${payload}"
+  local args=(--force --sign "$CODESIGN_IDENTITY")
+  if [[ "$CODESIGN_IDENTITY" != "-" ]]; then
+    args+=(--options runtime --timestamp)
   fi
+  # These entitlements apply only to the respective helper. PyInstaller
+  # extracts its bundled Python libraries and Deno needs V8's JIT.
+  case "$payload" in
+    "$FFMPEG_BIN_DIR/deno") args+=(--entitlements "$PROJECT_DIR/Resources/Deno.entitlements") ;;
+    "$FFMPEG_BIN_DIR/yt-dlp") args+=(--entitlements "$PROJECT_DIR/Resources/YtDlp.entitlements") ;;
+  esac
+  codesign "${args[@]}" "$payload"
 }
 
 while IFS= read -r -d '' payload; do
@@ -273,6 +281,8 @@ while IFS= read -r -d '' payload; do
 done < <(find "${RESOURCES_DIR}" -type f -print0)
 
 sign_payload "${MACOS_DIR}/TaterTubeServer"
+"${FFMPEG_BIN_DIR}/yt-dlp" --version
+"${FFMPEG_BIN_DIR}/deno" --version
 if [[ -x "${FFMPEG_BIN_DIR}/ffmpeg" ]]; then
   "${FFMPEG_BIN_DIR}/ffmpeg" -hide_banner -version >/dev/null
   "${FFMPEG_BIN_DIR}/ffprobe" -hide_banner -version >/dev/null

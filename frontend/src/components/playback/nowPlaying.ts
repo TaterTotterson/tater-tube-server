@@ -21,6 +21,13 @@ export function playingTitle(stream: ActiveStream) {
 		: title;
 }
 
+// Accept only opaque dashboard URLs. Never forward a player's playback token.
+export function dashboardPreview(stream: ActiveStream) {
+	const src = stream.seek_preview ?? "";
+	const match = /^\/api\/files\/active-streams\/preview\/([a-f0-9]{24})\/\d{1,4}$/.exec(src);
+	return match ? { src, key: match[1] } : undefined;
+}
+
 export function dashboardPoster(stream: ActiveStream) {
 	const value = stream.poster ?? "";
 	return /^\/api\/files\/active-streams\/artwork\/[a-f0-9]{24}$/.test(value) ? value : undefined;

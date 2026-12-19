@@ -17,7 +17,7 @@ export function GameLibrary() {
 	const [params] = useSearchParams();
 	const [review, setReview] = useState(() => params.has("review"));
 	const { confirmAction } = useConfirm();
-	const query = useGameLibrary();
+	const query = useGameLibrary(true, tab === "options");
 	const save = useMutation({
 		mutationFn: (settings: GameSettings) => apiClient.gameLibrary(settings),
 		onSuccess: (next: GameDashboard) => {
@@ -28,7 +28,7 @@ export function GameLibrary() {
 	useEffect(() => {
 		if (save.isSuccess && !data?.running && !data?.failure) {
 			setDraft(undefined);
-			setTab(undefined);
+			setTab((previous) => (previous === "options" ? previous : undefined));
 			setReview(false);
 			save.reset();
 		}
@@ -47,8 +47,7 @@ export function GameLibrary() {
 		<div className="space-y-4">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="tube-muted">
-					On the player, open Settings → Features → Game Center → Game library and choose Tater Tube
-					Server.
+					In Retro, pair once in Settings → Tater Tube Server, then open Game Center.
 				</span>
 				<Link className="btn" to="/config/players?pair=games">
 					<Plus size={16} />
@@ -119,8 +118,8 @@ export function GameLibrary() {
 							<span>
 								Look up missing box art on Libretro
 								<span className="block text-xs opacity-70">
-									When a game is highlighted, send its system and filename without the extension to
-									GitHub for a cover. Local images take priority.
+									Game Center and Tater Tube Core request covers as needed. For games without local
+									art, the server sends the system and filename without the extension to GitHub.
 								</span>
 							</span>
 						</label>
@@ -136,7 +135,7 @@ export function GameLibrary() {
 								Save covers in each system’s Tater Tube folder
 								<span className="block text-xs opacity-70">
 									{cfg.onlineCovers
-										? "Save and scan copies cached covers too. Read-only libraries use the server cache."
+										? "The ROM folder must be writable. With saving off, covers are shown only as previews."
 										: "Turn on Libretro lookup to save downloaded covers with your ROMs."}
 								</span>
 								<code className="mt-1 block break-all text-xs">
@@ -144,7 +143,27 @@ export function GameLibrary() {
 								</code>
 							</span>
 						</label>
+						{cfg.onlineCovers &&
+							(rootChanged ||
+								!data.settings.onlineCovers ||
+								!!cfg.saveCovers !== !!data.settings.saveCovers) && (
+								<p className="tube-muted text-sm">
+									Choose Save and scan to apply your cover settings.
+								</p>
+							)}
 					</section>
+				)}
+				{view === "options" && data.settings.onlineCovers && !rootChanged && data.covers && (
+					<GameArtProgress
+						stats={data.covers}
+						games={data.games}
+						saving={!!data.settings.saveCovers}
+					/>
+				)}
+				{data.covers?.error && !rootChanged && (
+					<p role="alert" className="alert alert-error [overflow-wrap:anywhere]">
+						{data.covers.error} After fixing access, open the game again to retry.
+					</p>
 				)}
 				{view === "systems" && !cfg.root && !rootChanged && (
 					<section className="workspace-panel space-y-3">
@@ -308,5 +327,97 @@ export function GameLibrary() {
 				/>
 			)}
 		</div>
+	);
+}
+
+function GameArtProgress({
+	stats,
+	games,
+	saving,
+}: {
+	stats: NonNullable<GameDashboard["covers"]>;
+	games: number;
+	saving: boolean;
+}) {
+	const { local, eligible, found, missing, failed, active, current, lastFound } = stats;
+	const checked = found + missing + failed;
+	const remaining = Math.max(eligible - checked, 0);
+	const unsupported = Math.max(games - local - eligible, 0);
+	const status = stats.importing
+		? current
+			? "Saving “" + current + "” from an earlier download"
+			: "Checking earlier downloads…"
+		: active
+			? active > 1
+				? "Checking " + active + " covers"
+				: "Checking “" + current + "”"
+			: !games
+				? "Scan your ROM folder to get started."
+				: !eligible
+					? "No games need a Libretro lookup."
+					: !remaining
+						? "All eligible games checked."
+						: "Waiting for Game Center or Core to request a cover.";
+	return (
+		<section className="workspace-panel space-y-3" aria-label="Game art">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<h2 className="font-semibold">Game art</h2>
+				<span className="tube-muted text-sm">
+					{(local + (saving ? found : 0)).toLocaleString()} of {games.toLocaleString()} games have
+					local art
+				</span>
+			</div>
+			<output className="flex min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]">
+				{active > 0 && <RefreshCw size={15} className="shrink-0 motion-safe:animate-spin" />}
+				{status}
+			</output>
+			{eligible > 0 && (
+				<>
+					<div>
+						<progress
+							className="progress progress-primary w-full"
+							aria-label="Games checked for covers"
+							max={eligible}
+							value={checked}
+						/>
+						<p className="tube-muted text-xs">
+							{checked.toLocaleString()} of {eligible.toLocaleString()} eligible games checked since
+							the last scan. Covers download on demand.
+						</p>
+					</div>
+					<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+						{(
+							[
+								[saving ? "Saved" : "Found", found],
+								["No match", missing],
+								["Failed", failed],
+								["Unchecked", remaining],
+							] as const
+						).map(([label, count]) => (
+							<div key={label} className="rounded-lg bg-base-content/5 p-3">
+								<strong className="block text-lg tabular-nums">{count.toLocaleString()}</strong>
+								<span className="tube-muted text-xs">{label}</span>
+							</div>
+						))}
+					</div>
+					{lastFound && (
+						<p className="tube-muted text-sm [overflow-wrap:anywhere]">
+							{saving ? "Last saved" : "Last found"} · {lastFound}
+						</p>
+					)}
+					{failed > 0 && !stats.error && (
+						<p className="alert alert-warning">
+							Some covers couldn’t be downloaded. Open those games again to retry.
+						</p>
+					)}
+				</>
+			)}
+			{unsupported > 0 && (
+				<p className="tube-muted text-xs">
+					Libretro lookup is unavailable for {unsupported.toLocaleString()}{" "}
+					{unsupported === 1 ? "game" : "games"} without local art.
+				</p>
+			)}
+		</section>
 	);
 }

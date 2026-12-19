@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/artwork"
 	"github.com/TaterTotterson/tater-tube-server/internal/background"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/gofiber/fiber/v2"
@@ -1431,6 +1432,9 @@ func runLocalScan(ctx context.Context, cfg *config.Config, request taterLocalLib
 				musicArtworkFound = progress.ArtworkFound
 				musicMetadataFound = progress.MetadataFound
 				updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
+					if status.Error == "" {
+						status.Error = progress.WriteError
+					}
 					status.AlbumsProcessed = progress.AlbumsProcessed
 					status.AlbumsTotal = progress.AlbumsTotal
 					status.ArtworkFound = progress.ArtworkFound
@@ -1452,6 +1456,9 @@ func runLocalScan(ctx context.Context, cfg *config.Config, request taterLocalLib
 			})
 			err = scrapeTaterMissingVideoArtwork(ctx, cfg, &index, artworkType, func(progress taterVideoArtworkProgress) {
 				updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
+					if status.Error == "" {
+						status.Error = progress.WriteError
+					}
 					status.VideosProcessed = progress.VideosProcessed
 					status.VideosTotal = progress.VideosTotal
 					status.ArtworkFound = musicArtworkFound + progress.ArtworkFound
@@ -1588,6 +1595,11 @@ func (s *Server) handleLocalMediaMusicArtworkRefresh(c *fiber.Ctx) error {
 	}
 	_, metadataErr := ensureTaterMusicNFO(c.Context(), cfg, album)
 	refreshTaterLibraryArtworkStats(&index)
+	for _, err := range []error{artworkErr, metadataErr} {
+		if message := artwork.WriteMessage(err); message != "" {
+			return RespondValidationError(c, message, "")
+		}
+	}
 	if metadataErr != nil && !album.HasMetadata {
 		return RespondValidationError(c, "No matching album metadata was found", metadataErr.Error())
 	}

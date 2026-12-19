@@ -40,7 +40,6 @@ export function TaterPlayersConfigSection({ config, onRefresh }: TaterPlayersCon
 	const { showToast } = useToast();
 	const [params, setParams] = useSearchParams();
 	const pair = params.has("pair");
-	const [game, setGame] = useState(params.get("pair") === "games");
 	const [pairError, setPairError] = useState("");
 	const closePair = () => setParams({}, { replace: true });
 	const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
@@ -275,18 +274,13 @@ export function TaterPlayersConfigSection({ config, onRefresh }: TaterPlayersCon
 			</div>
 			{pair && (
 				<WorkspaceDialog title="Pair a player" onDismiss={closePair}>
-					<div className="tube-tabs">
-						<button type="button" aria-pressed={!game} onClick={() => setGame(false)}>
-							The Tube
-						</button>
-						<button type="button" aria-pressed={game} onClick={() => setGame(true)}>
-							Game Center
-						</button>
-					</div>
 					<p className="tube-muted">
-						On the player, open Settings → Features →{" "}
-						{game ? "Game Center → Game library" : "The Tube"}. Choose Tater Tube Server, enter the
-						address and PIN, then select Pair now.
+						In Retro, open Settings → Tater Tube Server or use first-time setup. Enter the
+						address and six-digit PIN, then select Pair now. One pairing connects your media,
+						games and YouTube playlists.
+					</p>
+					<p className="tube-muted">
+						On older Retro versions, open Settings → Features → The Tube to pair.
 					</p>
 					<div className="workspace-panel">
 						<div className="tube-kicker">Server address</div>

@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/artwork"
 	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
 	"github.com/gofiber/fiber/v2"
 )
@@ -81,9 +83,13 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 				}
 			}
 		}
-		f, file, err := idx.Open(c.Params("id"))
+		local, file, err := idx.Open(c.Params("id"))
+		var f io.ReadCloser = local
 		if err != nil {
 			f, file, err = idx.Cover(c.UserContext(), s.gameDir(), c.Params("id"))
+			if artwork.WriteMessage(err) != "" {
+				return RespondInternalError(c, "The game artwork folder is not writable", "")
+			}
 		}
 		if err != nil {
 			return c.SendStatus(404)

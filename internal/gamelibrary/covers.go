@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/TaterTotterson/tater-tube-server/internal/artwork"
 )
 
 // System repository names used by the optional Libretro thumbnail service.
@@ -51,7 +53,7 @@ var coverSystems = map[string]string{
 const maxCoverSize = 8 << 20
 
 type coverSource struct {
-	endpoint string
+	endpoint, title string
 	// A single Libretro URL can serve several ROMs in different folders.
 	targets []coverTarget
 }
@@ -78,9 +80,9 @@ func (idx *Index) onlineCover(game *Game, systemDir, rel string) {
 	id := hash(endpoint)
 	src := idx.covers[id]
 	src.endpoint = endpoint
-	if idx.Settings.SaveCovers {
-		src.targets = append(src.targets, coverTarget{rel, coverPath(systemDir, rel)})
-	}
+	src.title = game.Title
+	src.targets = append(src.targets, coverTarget{rel, coverPath(systemDir, rel)})
+	idx.artwork.stats.Eligible++
 	idx.covers[id] = src
 	game.Art = id + "-libretro1"
 }
@@ -88,63 +90,90 @@ func (idx *Index) onlineCover(game *Game, systemDir, rel string) {
 var thumbnailClient = &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 var thumbnailSlots = make(chan struct{}, 2)
 
-// Artwork is fetched on demand. Never send player credentials to the provider.
-func (idx *Index) Cover(ctx context.Context, dir, id string) (*os.File, File, error) {
+var errLookupBusy = errors.New("cover lookup busy")
+
+// Coalesce simultaneous requests. A preview lives only for the duration of
+// the response. When saving is enabled, never mask a failed library write.
+func (idx *Index) Cover(ctx context.Context, dir, id string) (io.ReadCloser, File, error) {
 	src, ok := idx.covers[id]
 	if !ok {
 		return nil, File{}, fs.ErrNotExist
 	}
+	value, err, _ := idx.artwork.requests.Do(id, func() (any, error) {
+		idx.artwork.start(id, src.title)
+		data, err := idx.coverData(ctx, dir, id, src)
+		found := 0
+		if err == nil {
+			found = len(src.targets)
+			if idx.Settings.SaveCovers {
+				found, err = idx.saveCover(src, data)
+			}
+		}
+		idx.artwork.finish(id, src, found, err)
+		return data, err
+	})
+	if err != nil {
+		return nil, File{}, err
+	}
+	data := value.([]byte)
+	return io.NopCloser(bytes.NewReader(data)), File{id, "cover.png", int64(len(data)), "libretro1"}, nil
+}
+
+func readCoverFile(dir, rel string) ([]byte, error) {
+	f, err := os.OpenInRoot(dir, rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, fs.ErrInvalid
+	}
+	return readCover(f)
+}
+
+func (idx *Index) coverData(ctx context.Context, dir, id string, src coverSource) ([]byte, error) {
+	// Newly saved files become regular local art on the next scan.
+	if idx.Settings.SaveCovers {
+		for _, target := range src.targets {
+			if data, err := readCoverFile(idx.Settings.Root, target.dest); err == nil {
+				return data, nil
+			}
+		}
+	}
 	cache := filepath.Join(dir, "covers")
-	file := filepath.Join(cache, id+".png")
-	open := func() (*os.File, File, error) {
-		f, err := os.OpenInRoot(cache, id+".png")
-		if err != nil {
-			return nil, File{}, err
-		}
-		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > maxCoverSize {
-			f.Close()
-			return nil, File{}, fs.ErrInvalid
-		}
-		idx.saveCover(src, f)
-		return f, File{id, "cover.png", info.Size(), "libretro1"}, nil
+	// Existing downloads from older versions can seed the library. Only a
+	// provider miss marker is ever written to this directory now.
+	if data, err := readCoverFile(cache, id+".png"); err == nil {
+		return data, nil
 	}
-	if f, meta, err := open(); err == nil {
-		return f, meta, nil
-	}
-	if st, err := os.Stat(file + ".miss"); err == nil && time.Since(st.ModTime()) < 24*time.Hour {
-		return nil, File{}, fs.ErrNotExist
+	miss := filepath.Join(cache, id+".png.miss")
+	if st, err := os.Stat(miss); err == nil && time.Since(st.ModTime()) < 24*time.Hour {
+		return nil, fs.ErrNotExist
 	}
 	select {
 	case thumbnailSlots <- struct{}{}:
 		defer func() { <-thumbnailSlots }()
 	default:
-		return nil, File{}, errors.New("cover lookup busy")
+		return nil, errLookupBusy
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", src.endpoint, nil)
 	if err != nil {
-		return nil, File{}, err
+		return nil, err
 	}
 	resp, err := thumbnailClient.Do(req)
 	if err != nil {
-		return nil, File{}, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusNotFound {
-			_ = write(file+".miss", nil)
-			return nil, File{}, fs.ErrNotExist
+			_ = write(miss, nil)
+			return nil, fs.ErrNotExist
 		}
-		return nil, File{}, errors.New("cover provider unavailable")
+		return nil, errors.New("cover provider unavailable")
 	}
-	data, err := readCover(resp.Body)
-	if err != nil {
-		return nil, File{}, err
-	}
-	if err := write(file, data); err != nil {
-		return nil, File{}, err
-	}
-	return open()
+	return readCover(resp.Body)
 }
 
 func readCover(r io.Reader) ([]byte, error) {
@@ -176,45 +205,43 @@ func (idx *Index) saveCachedCovers(dir string) {
 		if !pngFile || !ok || !e.Type().IsRegular() {
 			continue
 		}
-		f, err := os.OpenInRoot(cache, e.Name())
+		data, err := readCoverFile(cache, e.Name())
 		if err != nil {
 			continue
 		}
-		idx.saveCover(src, f)
-		f.Close()
+		idx.artwork.start(id, src.title)
+		found, err := idx.saveCover(src, data)
+		idx.artwork.finish(id, src, found, err)
 	}
 }
 
-// Library copies are best effort. The server cache still serves the player
-// if a NAS is read-only, offline, or already has a file at the destination.
-func (idx *Index) saveCover(src coverSource, cached *os.File) {
-	if len(src.targets) == 0 {
-		return
-	}
+func (idx *Index) saveCover(src coverSource, data []byte) (int, error) {
 	root, err := os.OpenRoot(idx.Settings.Root)
 	if err != nil {
-		return
+		return 0, artwork.CannotWrite(idx.Settings.Root, err)
 	}
 	defer root.Close()
-	var data []byte
+	var first error
+	saved := 0
 	for _, target := range src.targets {
-		if _, err := root.Lstat(target.dest); !errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if data == nil {
-			// Revalidate cached files without consuming the player's stream.
-			data, err = readCover(io.NewSectionReader(cached, 0, maxCoverSize+1))
-			if err != nil {
-				return
+		if err := target.save(root, data); err != nil {
+			if first == nil {
+				first = artwork.CannotWrite(filepath.Join(idx.Settings.Root, path.Dir(target.dest)), err)
 			}
+		} else {
+			saved++
 		}
-		target.save(root, data)
 	}
+	return saved, first
 }
 
-func (t coverTarget) save(root *os.Root, data []byte) {
-	if fi, err := root.Lstat(t.rom); err != nil || !fi.Mode().IsRegular() {
-		return
+func (t coverTarget) save(root *os.Root, data []byte) error {
+	fi, err := root.Lstat(t.rom)
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fs.ErrInvalid
 	}
 	// Reject links even inside the library. A symlink to a user's art
 	// directory must never redirect a Tater Tube write.
@@ -228,18 +255,35 @@ func (t coverTarget) save(root *os.Root, data []byte) {
 			}
 			fi, err = root.Lstat(dir)
 		}
-		if err != nil || !fi.IsDir() {
-			return
+		if err != nil {
+			return err
 		}
+		if !fi.IsDir() {
+			return fs.ErrInvalid
+		}
+	}
+	// Avoid opening a saved cover for writing, even on a read-only share.
+	if info, err := root.Lstat(t.dest); err == nil {
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return fs.ErrInvalid
+		}
+		_, readErr := readCoverFile(root.Name(), t.dest)
+		return readErr
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	f, err := root.OpenFile(t.dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
-		return
+		return err
 	}
 	_, err = f.Write(data)
-	if closeErr := f.Close(); err != nil || closeErr != nil {
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		_ = root.Remove(t.dest)
 	}
+	return err
 }
 
 // PixelSourceVersion treats a saved Libretro sidecar and its online

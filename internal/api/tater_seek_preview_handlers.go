@@ -91,6 +91,21 @@ func (s *Server) taterSeekPreviewForPlayback(c *fiber.Ctx, cfg *config.Config, s
 	}
 }
 
+// Both the player and dashboard read existing, verified archives. A cache
+// miss must never start a scan, transcode or preview generation.
+func (s *Server) taterSeekThumbnail(ctx context.Context, path string, position int64) ([]byte, int64) {
+	file, size, found := s.openTaterSeekPreview(ctx, path)
+	if !found {
+		return nil, 0
+	}
+	defer file.Close()
+	thumbnail, timestamp, err := readTaterSeekBIFFrame(file, size, position)
+	if err != nil {
+		return nil, 0
+	}
+	return thumbnail, timestamp
+}
+
 func (s *Server) handleTaterPlayerSeekPreview(c *fiber.Ctx) error {
 	cfg, _, ok := s.taterAuthorizedConfig(c)
 	if !ok {
@@ -110,13 +125,8 @@ func (s *Server) handleTaterPlayerSeekPreview(c *fiber.Ctx) error {
 	if err != nil || !found {
 		return RespondNotFound(c, "Seek preview", "")
 	}
-	file, size, found := s.openTaterSeekPreview(c.UserContext(), path)
-	if !found {
-		return RespondNotFound(c, "Seek preview", "")
-	}
-	defer file.Close()
-	thumbnail, timestamp, err := readTaterSeekBIFFrame(file, size, position)
-	if err != nil {
+	thumbnail, timestamp := s.taterSeekThumbnail(c.UserContext(), path, position)
+	if len(thumbnail) == 0 {
 		return RespondNotFound(c, "Seek preview", "")
 	}
 	c.Set(fiber.HeaderContentType, "image/jpeg")

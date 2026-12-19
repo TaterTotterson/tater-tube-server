@@ -37,12 +37,17 @@ export function useLibraryCleanup(status = "review", search = "", offset = 0, li
 	});
 }
 
-export function useGameLibrary(enabled = true) {
+export function useGameLibrary(enabled = true, watchCovers = false) {
 	return useQuery({
 		queryKey: ["game-library"],
 		queryFn: () => apiClient.gameLibrary(),
 		enabled,
-		refetchInterval: (q) => (q.state.data?.running ? 1500 : 30_000),
+		refetchInterval: (q) => {
+			const data = q.state.data;
+			if (data?.running) return 1500;
+			if (watchCovers && data?.settings.onlineCovers) return data.covers?.active ? 1500 : 4000;
+			return 30_000;
+		},
 	});
 }
 

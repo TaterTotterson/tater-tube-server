@@ -3,6 +3,7 @@ import {
 	Cpu,
 	FolderPlus,
 	Gamepad2,
+	ListVideo,
 	MonitorSmartphone,
 	Network,
 	Shield,
@@ -32,6 +33,13 @@ const serverSteps = [
 		title: "Share games",
 		detail: "Choose your ROM folder and review any systems the server couldn’t identify.",
 		icon: Gamepad2,
+	},
+	{
+		to: "/config/public_access",
+		title: "Share YouTube playlists",
+		detail:
+			"Choose a playlist from the Playlist Shop or add your own link. Open Public Access on Retro to watch.",
+		icon: ListVideo,
 	},
 	{
 		to: "/config/players?pair=1",

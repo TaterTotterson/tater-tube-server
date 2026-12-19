@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	dashboardPoster,
+	dashboardPreview,
 	playingTitle,
 	streamsByPlayer,
 } from "../src/components/playback/nowPlaying.ts";
@@ -16,6 +17,27 @@ test("players keep their places as activity order changes, including duplicate n
 	assert.deepEqual(streamsByPlayer(second), [a, c, b]);
 	assert.deepEqual(streamsByPlayer([b]), [b]);
 	assert.deepEqual(streamsByPlayer([]), []);
+});
+
+test("preview URLs change per frame but retain the media key and never accept player URLs", () => {
+	const key = "0123456789abcdef01234567";
+	const base = `/api/files/active-streams/preview/${key}/`;
+	for (const index of [0, 1, 9999]) {
+		const src = base + index;
+		assert.deepEqual(dashboardPreview({ seek_preview: src }), { src, key });
+	}
+	for (const src of [
+		undefined,
+		"",
+		base,
+		`${base}-1`,
+		`${base}10000`,
+		`${base}1?player_token=secret`,
+		`https://example.org${base}0`,
+		"/api/v1/player/seek-preview?path=movie.mkv",
+	]) {
+		assert.equal(dashboardPreview({ seek_preview: src }), undefined);
+	}
 });
 
 test("playback titles and poster fallback", () => {

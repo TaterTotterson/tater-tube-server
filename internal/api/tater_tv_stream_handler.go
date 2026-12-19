@@ -427,8 +427,10 @@ func runTaterTVChannelSegments(ctx context.Context, ffmpegPath string, cfg confi
 			return err
 		}
 		if tracker != nil && stream != nil {
-			tracker.setTVProgram(stream.ID, item.program)
-			tracker.SetMediaInfo(stream.ID, item.FullDuration, item.StartSeconds)
+			program := item.program
+			program.segmentStarted = time.Now()
+			program.offset, program.duration = item.StartSeconds, item.FullDuration
+			tracker.setTVProgram(stream.ID, program)
 		}
 		args := buildTaterTVChannelTranscodeArgsWithCodec(cfg, profile, accel, preferredCodec, item.Path, item.StartSeconds, item.DurationSeconds, taterTVLogoForItem(item, logoFile), channel.LogoPosition)
 		videoCodec, _ := transcodeVideoSettingsForCodec(accel, cfg.HardwareDevice, profile, preferredCodec)

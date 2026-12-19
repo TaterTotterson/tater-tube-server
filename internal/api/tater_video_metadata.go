@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/artwork"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 )
 
@@ -413,11 +414,11 @@ func taterTMDBVideoNFO(details taterTMDBVideoDetails, mediaType string, now time
 func taterVideoNFOPath(cfg *config.Config, video taterLocalVideoIndex) (string, string, error) {
 	cat, ok := taterLocalMediaCategory(cfg, video.CategoryID)
 	if !ok {
-		return "", "", fmt.Errorf("local media category is unavailable")
+		return "", "", artwork.CannotWrite(video.Path, os.ErrNotExist)
 	}
 	roots := taterLocalMediaCategoryPaths(cat)
 	if video.SourceIndex < 0 || video.SourceIndex >= len(roots) {
-		return "", "", fmt.Errorf("local media source is unavailable")
+		return "", "", artwork.CannotWrite(video.Path, os.ErrNotExist)
 	}
 	target, err := safeLocalPath(roots[video.SourceIndex], video.Path)
 	if err != nil {

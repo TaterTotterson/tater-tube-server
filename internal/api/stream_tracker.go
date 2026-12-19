@@ -683,7 +683,7 @@ func (t *StreamTracker) RecordPlayback(record nzbfilesystem.ActiveStream) {
 	if record.Status == "" {
 		record.Status = "Streaming"
 	}
-	if record.PlaybackPosition <= 0 {
+	if record.PlaybackPosition <= 0 && !(record.Source == "Tube TV" && record.MediaPath != "") {
 		updatePlaybackPosition(&record, record.LastActivity)
 	}
 	updateWatchedDuration(&record)
@@ -743,6 +743,9 @@ func (t *StreamTracker) Remove(id string) {
 			finalStream.LastActivity = time.Now()
 		}
 		updatePlaybackPosition(&finalStream, finalStream.LastActivity)
+		if program := internal.program.Load(); program != nil {
+			program.apply(&finalStream)
+		}
 		updateWatchedDuration(&finalStream)
 
 		t.mu.Lock()
@@ -823,7 +826,7 @@ func mergePlaybackRecord(existing *nzbfilesystem.ActiveStream, next nzbfilesyste
 	if next.BufferUnderruns > existing.BufferUnderruns {
 		existing.BufferUnderruns = next.BufferUnderruns
 	}
-	if next.PlaybackPosition > 0 {
+	if next.PlaybackPosition > 0 || (next.Source == "Tube TV" && next.MediaPath != "") {
 		existing.PlaybackPosition = next.PlaybackPosition
 	}
 	if next.PlaybackStart > 0 {
@@ -983,7 +986,10 @@ func (t *StreamTracker) GetHistory() []nzbfilesystem.ActiveStream {
 			return true
 		}
 		if index, found := activePlayerIndexes[playerKey]; found {
-			copyPlayerPlaybackMetadata(&streams[index], presence)
+			// A prior on-demand heartbeat must not overwrite the current TV program.
+			if streams[index].Source != "Tube TV" {
+				copyPlayerPlaybackMetadata(&streams[index], presence)
+			}
 			return true
 		}
 		if transfer, ok := latestByPlayer[playerKey]; ok {
@@ -1092,6 +1098,7 @@ func valueToInternal(val any) *streamInternal {
 func (t *StreamTracker) GetAll() []nzbfilesystem.ActiveStream {
 	// Map to group streams: key -> *nzbfilesystem.ActiveStream
 	grouped := make(map[string]*nzbfilesystem.ActiveStream)
+	programs := make(map[string]*tvProgram)
 
 	t.streams.Range(func(key, value any) bool {
 		internal := value.(*streamInternal)
@@ -1125,7 +1132,7 @@ func (t *StreamTracker) GetAll() []nzbfilesystem.ActiveStream {
 			// This handles seek-back scenarios better than taking the max
 			if internal.lastReadAt.After(existing.LastActivity) {
 				if program := internal.program.Load(); program != nil {
-					program.apply(existing)
+					programs[groupKey] = program
 				}
 				existing.LastActivity = internal.lastReadAt
 				existing.CurrentOffset = atomic.LoadInt64(&s.CurrentOffset)
@@ -1203,7 +1210,7 @@ func (t *StreamTracker) GetAll() []nzbfilesystem.ActiveStream {
 			// Initialize new group with this stream
 			streamCopy := *s
 			if program := internal.program.Load(); program != nil {
-				program.apply(&streamCopy)
+				programs[groupKey] = program
 			}
 			// Load current atomic value
 			streamCopy.BytesSent = atomic.LoadInt64(&s.BytesSent)
@@ -1231,7 +1238,11 @@ func (t *StreamTracker) GetAll() []nzbfilesystem.ActiveStream {
 
 	// Convert map to slice
 	var streams []nzbfilesystem.ActiveStream
-	for _, s := range grouped {
+	for key, s := range grouped {
+		// Apply the current program clock after calculating transfer progress.
+		if program := programs[key]; program != nil {
+			program.apply(s)
+		}
 		streams = append(streams, *s)
 	}
 

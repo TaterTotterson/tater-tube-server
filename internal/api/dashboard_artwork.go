@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/nzbfilesystem"
@@ -25,18 +26,6 @@ func dashboardArtworkKey(a nzbfilesystem.ActiveStream) string {
 	return taterDisplayPayloadRevision([]any{a.Source, a.CategoryID, a.SourceIndex, a.MediaPath, a.MediaID, a.MediaTitle, a.SeriesTitle, a.FilePath, a.Poster})
 }
 
-func dashboardStreams(streams []nzbfilesystem.ActiveStream) []nzbfilesystem.ActiveStream {
-	for i := range streams {
-		a := &streams[i]
-		key := dashboardArtworkKey(*a)
-		a.Poster, a.Backdrop = "", ""
-		if key != "" {
-			a.Poster = "/api" + dashboardArtworkPath + key
-		}
-	}
-	return streams
-}
-
 // A player may have sent its original artwork link before the stream
 // had a media path. Read only its local library identity or a cached
 // Discovery image. Never request a URL supplied by a player.
@@ -50,7 +39,7 @@ func dashboardPosterSource(cfg *config.Config, a *nzbfilesystem.ActiveStream) st
 		case "/api/v1/player/artwork/local":
 			a.CategoryID = taterRawLocalCategoryID(q.Get("category_id"))
 			a.SourceIndex = parseTaterInt(q.Get("source"), 0)
-			a.MediaPath = cleanLocalRelativePath(q.Get("path"))
+			a.MediaPath = taterLocalPathFromQuery(q)
 		case "/api/v1/player/artwork/discovery":
 			key := taterDiscoveryArtworkCacheKey(strings.ToLower(q.Get("media_type")), cleanTaterText(q.Get("title")), taterDiscoveryYear(q.Get("year")), strings.ToLower(q.Get("external_id")))
 			if path, ok := findTaterDiscoveryArtworkCache(cfg, key); ok {
@@ -132,6 +121,9 @@ func (s *Server) handleDashboardPoster(c *fiber.Ctx) error {
 type tvProgram struct {
 	title, category, path string
 	source                int
+	// A continuous channel connection outlives each program and break.
+	segmentStarted   time.Time
+	offset, duration float64
 }
 
 func dashboardProgram(row map[string]any) tvProgram {
@@ -146,6 +138,13 @@ func dashboardProgram(row map[string]any) tvProgram {
 
 func (p tvProgram) apply(a *nzbfilesystem.ActiveStream) {
 	a.MediaTitle, a.CategoryID, a.SourceIndex, a.MediaPath = p.title, p.category, p.source, p.path
+	if !p.segmentStarted.IsZero() {
+		a.PlaybackStart, a.MediaDuration = p.offset, p.duration
+		a.PlaybackPosition = p.offset + max(0, time.Since(p.segmentStarted).Seconds())
+		if p.duration > 0 {
+			a.PlaybackPosition = min(a.PlaybackPosition, p.duration)
+		}
+	}
 }
 
 func (t *StreamTracker) setTVProgram(id string, p tvProgram) {

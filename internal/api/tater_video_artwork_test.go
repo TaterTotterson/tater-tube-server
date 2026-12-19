@@ -502,10 +502,24 @@ func TestTaterTMDBArtworkScraperWritesPosterBesideMovie(t *testing.T) {
 			SourceIndex: 0, Path: "Arrival (2016)/Arrival (2016).mkv", Title: "Arrival", Year: "2016",
 		}},
 	}
+	// A bad destination must be visible even when the provider found a match.
+	posterPath := filepath.Join(movieDir, "poster.jpg")
+	if err := os.Mkdir(posterPath, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var report taterVideoArtworkProgress
+	if err := scrapeTaterMissingVideoArtwork(t.Context(), cfg, &index, "movies", func(p taterVideoArtworkProgress) { report = p }); err != nil {
+		t.Fatal(err)
+	}
+	if report.ArtworkFound != 0 || !strings.Contains(report.WriteError, "not writable") || !strings.Contains(report.WriteError, movieDir) {
+		t.Fatal(report)
+	}
+	if err := os.Remove(posterPath); err != nil {
+		t.Fatal(err)
+	}
 	if err := refreshTaterVideoArtwork(context.Background(), cfg, &index, &index.Videos[0], false); err != nil {
 		t.Fatal(err)
 	}
-	posterPath := filepath.Join(movieDir, "poster.jpg")
 	if raw, err := os.ReadFile(posterPath); err != nil || string(raw) != "\xff\xd8arrival-poster\xff\xd9" {
 		t.Fatalf("sidecar poster mismatch: %q error=%v", raw, err)
 	}
@@ -633,9 +647,9 @@ func TestTaterMusicArtworkSidecarUsesCompatibleCoverName(t *testing.T) {
 		ID: "music", Name: "Music", LibraryType: "music", Paths: []string{musicRoot}, Enabled: &enabled,
 	}}}}
 	album := taterLocalMusicAlbumIndex{CategoryID: "music", SourceIndex: 0, Path: "Artist/Album"}
-	ref, available, err := writeTaterMusicArtworkSidecar(cfg, album, []byte("cover"), "image/jpeg")
-	if err != nil || !available {
-		t.Fatalf("write sidecar failed: available=%v error=%v", available, err)
+	ref, err := writeTaterMusicArtworkSidecar(cfg, album, []byte("cover"), "image/jpeg")
+	if err != nil {
+		t.Fatal(err)
 	}
 	if ref != "Artist/Album/cover.jpg" {
 		t.Fatalf("unexpected cover reference: %q", ref)

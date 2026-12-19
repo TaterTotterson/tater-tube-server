@@ -49,6 +49,8 @@ type Server struct {
 	retroArt            retroArtState
 	pixelArt            pixelArtState
 	games               gamelibrary.Library
+	publicAccessMu      sync.Mutex
+	publicVideo         publicVideoCache
 	config              *Config
 	queueRepo           *database.Repository
 	healthRepo          *database.HealthRepository
@@ -323,6 +325,7 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Get("/tater/server", s.handleTaterServerInfo)
 	api.Post("/tater/players/pair", s.handleTaterPairPlayer)
 	s.setupGamePlayers(api)
+	s.setupPublicAccessPlayers(api)
 	api.Get("/v1/player/home", s.handleTaterPlayerHome)
 	api.Get("/v1/player/library", s.handleTaterPlayerLibrary)
 	api.Post("/v1/player/capabilities", s.handleTaterPlayerCapabilities)
@@ -378,6 +381,8 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 
 	api.Get("/retro-covers", s.handlePixelSettings)
 	api.Post("/retro-covers", s.handlePixelSettings)
+	api.Get("/public-access", s.handlePublicAccess)
+	api.Post("/public-access", s.handlePublicAccess)
 	api.Get("/game-library", s.handleGameDashboard)
 	api.Post("/game-library", s.handleGameDashboard)
 	api.Get("/tater/players", s.handleTaterPlayers)
@@ -469,6 +474,7 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Get("/files/info", s.handleGetFileMetadata)
 	api.Get("/files/active-streams", s.handleGetActiveStreams)
 	api.Get(dashboardArtworkPath+":key", s.handleDashboardPoster)
+	api.Get(dashboardPreviewPath+":key/:frame", s.handleDashboardPreview)
 	api.Delete("/files/active-streams/:id", s.handleKillStream)
 	api.Get("/files/streams/history", s.handleGetStreamHistory)
 	api.Get("/files/export-nzb", s.handleExportMetadataToNZB)
@@ -739,7 +745,7 @@ func (s *Server) handleGetActiveStreams(c *fiber.Ctx) error {
 	}
 
 	if c.Query("artwork") == "dashboard" {
-		streams = dashboardStreams(streams)
+		return RespondSuccess(c, s.streamTracker.dashboardStreams(streams))
 	}
 	return RespondSuccess(c, streams)
 }

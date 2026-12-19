@@ -8,6 +8,7 @@ import {
 	Film,
 	Folder,
 	Gamepad2,
+	ListVideo,
 	HardDrive,
 	Link as LinkIcon,
 	Network,
@@ -34,6 +35,7 @@ import { ComingSoonSection } from "../components/config/ComingSoonSection";
 import { HDREnhancementConfigSection } from "../components/config/HDREnhancementConfigSection";
 import { HealthConfigSection } from "../components/config/HealthConfigSection";
 import { LibraryOptimizerConfigSection } from "../components/config/LibraryOptimizerConfigSection";
+import { PublicAccess } from "../components/config/PublicAccess";
 import { GameLibrary } from "../components/config/GameLibrary";
 import { LocalMediaConfigSection } from "../components/config/LocalMediaConfigSection";
 import { MediaMarkersConfigSection } from "../components/config/MediaMarkersConfigSection";
@@ -121,6 +123,12 @@ const mainPages: Page[] = [
 		label: "Game library",
 		hint: "Share ROMs with Game Center and match each folder to a system.",
 		icon: Gamepad2,
+	},
+	{
+		name: "public_access",
+		label: "YouTube",
+		hint: "Share YouTube playlists with all paired Retro players.",
+		icon: ListVideo,
 	},
 ];
 const groups: Record<string, Page[]> = {
@@ -670,6 +678,7 @@ export function ConfigurationPage() {
 						/>
 					)}
 					{activeSection === "game_library" && <GameLibrary />}
+					{activeSection === "public_access" && <PublicAccess />}
 					{activeSection === "retro_covers" && <RetroCovers />}
 					{activeSection === "local_media" && (
 						<LocalMediaConfigSection
@@ -722,6 +731,7 @@ export function ConfigurationPage() {
 						"newznab",
 						"local_media",
 						"game_library",
+						"public_access",
 						"tube_tv",
 						"tater_bumpers",
 						"players",

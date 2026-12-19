@@ -695,7 +695,7 @@ func TestTaterLocalLibraryMissingAttentionIncludesArtworkAndMetadata(t *testing.
 	}
 }
 
-func TestTaterAlbumArtworkScraperCachesConfidentMusicBrainzMatch(t *testing.T) {
+func TestTaterAlbumArtworkScraperSavesConfidentMusicBrainzMatch(t *testing.T) {
 	oldMusicBrainzURL := taterMusicBrainzBaseURL
 	oldCoverArtURL := taterCoverArtArchiveBaseURL
 	oldClient := taterMusicArtworkHTTPClient
@@ -741,9 +741,21 @@ func TestTaterAlbumArtworkScraperCachesConfidentMusicBrainzMatch(t *testing.T) {
 	index := taterLocalLibraryIndex{
 		Categories: []taterLocalLibraryCategoryIndex{{ID: "music", LibraryType: "music"}},
 		Albums: []taterLocalMusicAlbumIndex{{
-			ID: "album:test", CategoryID: "music", Title: "Exodus", Artist: "Bob Marley & The Wailers",
+			ID: "album:test", CategoryID: "music", Path: "Exodus", Title: "Exodus", Artist: "Bob Marley & The Wailers",
 		}},
 	}
+	if err := refreshTaterAlbumArtwork(t.Context(), cfg, &index, &index.Albums[0], false); err == nil || !strings.Contains(err.Error(), "not writable") {
+		t.Fatalf("expected a missing source to fail, got %v", err)
+	}
+	if _, err := os.Stat(taterMusicArtworkCacheDir(cfg)); !os.IsNotExist(err) {
+		t.Fatal("unexpected server artwork cache")
+	}
+	musicRoot := t.TempDir()
+	if err := os.Mkdir(filepath.Join(musicRoot, "Exodus"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	enabled := true
+	cfg.LocalMedia.Categories = []config.LocalMediaCategory{{ID: "music", Name: "Music", LibraryType: "music", Paths: []string{musicRoot}, Enabled: &enabled}}
 	if err := refreshTaterAlbumArtwork(context.Background(), cfg, &index, &index.Albums[0], false); err != nil {
 		t.Fatal(err)
 	}
@@ -754,12 +766,12 @@ func TestTaterAlbumArtworkScraperCachesConfidentMusicBrainzMatch(t *testing.T) {
 	if strings.Join(album.Genres, "|") != "Reggae|roots reggae" {
 		t.Fatalf("MusicBrainz genres were not applied: %#v", album.Genres)
 	}
-	path, err := safeTaterMusicArtworkCachePath(cfg, album.ArtworkRef)
-	if err != nil {
-		t.Fatal(err)
+	if album.ArtworkStorage != "library" || album.ArtworkRef != "Exodus/cover.jpg" {
+		t.Fatal(album.ArtworkRef)
 	}
+	path := filepath.Join(musicRoot, album.ArtworkRef)
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != "\xff\xd8cached-cover\xff\xd9" {
-		t.Fatalf("cached artwork mismatch: %q error=%v", raw, err)
+		t.Fatalf("album artwork mismatch: %q error=%v", raw, err)
 	}
 	store := readTaterMusicArtworkStore(cfg)
 	if store.Items[album.ID].MusicBrainzID != "release-group-1" ||
@@ -970,9 +982,14 @@ func TestTaterAlbumMetadataScraperUsesAudioDBAfterMusicBrainz(t *testing.T) {
 	taterMusicBrainzRequestPacing = 0
 	taterAudioDBRequestPacing = 0
 	enabled := true
+	musicRoot := t.TempDir()
+	if err := os.Mkdir(filepath.Join(musicRoot, "Island Album"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	cfg := &config.Config{
 		Metadata: config.MetadataConfig{RootPath: t.TempDir()},
 		LocalMedia: config.LocalMediaConfig{
+			Categories:     []config.LocalMediaCategory{{ID: "music", Name: "Music", LibraryType: "music", Paths: []string{musicRoot}, Enabled: &enabled}},
 			AudioDBEnabled: &enabled,
 			AudioDBAPIKey:  "test-key",
 		},
@@ -980,7 +997,7 @@ func TestTaterAlbumMetadataScraperUsesAudioDBAfterMusicBrainz(t *testing.T) {
 	index := taterLocalLibraryIndex{
 		Categories: []taterLocalLibraryCategoryIndex{{ID: "music", LibraryType: "music"}},
 		Albums: []taterLocalMusicAlbumIndex{{
-			ID: "album:audiodb", CategoryID: "music", Title: "Island Album", Artist: "Island Artist",
+			ID: "album:audiodb", CategoryID: "music", Path: "Island Album", Title: "Island Album", Artist: "Island Artist",
 		}},
 	}
 
@@ -988,6 +1005,9 @@ func TestTaterAlbumMetadataScraperUsesAudioDBAfterMusicBrainz(t *testing.T) {
 		t.Fatal(err)
 	}
 	album := index.Albums[0]
+	if raw, err := os.ReadFile(filepath.Join(musicRoot, "Island Album", "cover.jpg")); err != nil || string(raw) != "\xff\xd8audiodb-cover\xff\xd9" || album.ArtworkStorage != "library" {
+		t.Fatalf("expected downloaded album cover beside the music, got %q (%v)", raw, err)
+	}
 	if !album.HasArtwork || album.MusicBrainzID != "release-group-1" {
 		t.Fatalf("unexpected TheAudioDB artwork result: %#v", album)
 	}

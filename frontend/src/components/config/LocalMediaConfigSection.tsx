@@ -556,7 +556,7 @@ export function LocalMediaConfigSection({
 		} catch (error) {
 			showToast({
 				type: "warning",
-				title: "No confident media match",
+				title: "Couldn’t update media details",
 				message:
 					error instanceof Error
 						? error.message
@@ -576,7 +576,7 @@ export function LocalMediaConfigSection({
 		} catch (error) {
 			showToast({
 				type: "warning",
-				title: "No confident artwork match",
+				title: "Couldn’t update album details",
 				message: error instanceof Error ? error.message : "Try improving the album tags.",
 			});
 		}
@@ -872,10 +872,12 @@ export function LocalMediaConfigSection({
 						</span>
 					</div>
 				)}
-				{scanStatus?.phase === "error" && (
+				{(scanStatus?.phase === "error" || scanStatus?.error) && (
 					<div className="alert alert-error mt-5 py-3 text-sm">
 						<AlertTriangle className="h-4 w-4" />
-						<span>{scanStatus.error || scanStatus.message || "Library scan failed"}</span>
+						<span role="alert" className="break-words">
+							{scanStatus.error || scanStatus.message || "Library scan failed"}
+						</span>
 					</div>
 				)}
 				{scanRunning && scanStatus && (

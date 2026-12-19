@@ -49,20 +49,21 @@ type pixelLease struct {
 
 type pixelArtState struct {
 	sync.Mutex
-	dir        string
-	settings   pixelSettings
-	workers    map[string]time.Time
-	editors    map[string]bool
-	references []string
-	current    *pixelLease
-	records    map[string]database.RetroCover
-	games      *gamelibrary.Index
-	video      *taterLocalVideoIndex
-	items      map[string]pixelItem
-	counts     map[string]*pixelCounts
-	pending    []string
-	failures   map[string]time.Time
-	gameStamp  string
+	dir         string
+	settings    pixelSettings
+	workers     map[string]time.Time
+	editors     map[string]bool
+	references  []string
+	current     *pixelLease
+	records     map[string]database.RetroCover
+	games       *gamelibrary.Index
+	video       *taterLocalVideoIndex
+	items       map[string]pixelItem
+	counts      map[string]*pixelCounts
+	pending     []string
+	failures    map[string]time.Time
+	writeErrors map[string]string
+	gameStamp   string
 }
 
 func pixelHash(parts ...string) string {
@@ -104,6 +105,7 @@ func (p *pixelArtState) configure(cfg *config.Config) error {
 		return err
 	}
 	p.dir, p.settings = dir, settings
+	p.writeErrors = nil
 	p.records, p.items, p.current, p.failures = nil, nil, nil, nil
 	p.counts, p.pending, p.references, p.video, p.games = nil, nil, nil, nil, nil
 	return nil
@@ -146,7 +148,9 @@ func (s *Server) pixelIndex(ctx context.Context) error {
 	p.items = make(map[string]pixelItem)
 	p.counts = make(map[string]*pixelCounts)
 	p.references, p.pending = nil, nil
+	oldFailures, oldErrors := p.failures, p.writeErrors
 	p.failures = make(map[string]time.Time)
+	p.writeErrors = make(map[string]string)
 	for _, kind := range pixelKinds {
 		p.counts[kind] = &pixelCounts{}
 	}
@@ -168,6 +172,10 @@ func (s *Server) pixelIndex(ctx context.Context) error {
 			p.gameStamp = record.Version
 		}
 		p.counts[item.kind].Total++
+		if message := oldErrors[item.id]; message != "" && record.Generation != item.generation {
+			p.writeErrors[item.id] = message
+			p.failures[item.id] = oldFailures[item.id]
+		}
 		if record.Version != "" && record.Generation == item.generation {
 			p.counts[item.kind].Ready++
 		} else if item.source != "" && !item.online() {
@@ -233,41 +241,67 @@ func (s *Server) handlePixelSettings(c *fiber.Ctx) error {
 		var req struct {
 			Enabled    *bool  `json:"enabled"`
 			Regenerate string `json:"regenerate"`
+			Retry      bool   `json:"retry"`
 		}
-		if len(c.Body()) > 1024 || c.BodyParser(&req) != nil || (req.Enabled != nil) == (req.Regenerate != "") {
-			return RespondValidationError(c, "Choose a setting or a library to regenerate", "")
+		if len(c.Body()) > 1024 || c.BodyParser(&req) != nil {
+			return RespondValidationError(c, "Invalid Retro cover action", "")
 		}
-		next := p.settings
-		if req.Enabled != nil {
-			next.Enabled = *req.Enabled
-		} else {
-			if !next.Enabled {
-				return RespondValidationError(c, "Enable Retro covers first", "")
+		if req.Retry {
+			if req.Enabled != nil || req.Regenerate != "" || !p.settings.Enabled {
+				return RespondValidationError(c, "Enable Retro covers and retry separately", "")
 			}
-			stamp, err := randomHex(16)
-			if err != nil {
-				return RespondInternalError(c, "Could not queue regeneration", "")
-			}
-			next.Generations = make(map[string]string)
-			matched := false
-			for _, kind := range pixelKinds {
-				next.Generations[kind] = p.settings.Generations[kind]
-				if req.Regenerate == "all" || req.Regenerate == kind {
-					matched = true
-					next.Generations[kind] = stamp
+			// Keep completed covers and any active lease. Move failed requests
+			// to the front of their original queues without regenerating them.
+			retry := func(queue []string) {
+				n := 0
+				for i, id := range queue {
+					if _, failed := p.failures[id]; failed {
+						queue[i], queue[n] = queue[n], queue[i]
+						n++
+					}
 				}
 			}
-			if !matched {
-				return RespondValidationError(c, "Unknown library", "")
+			retry(p.references)
+			retry(p.pending)
+			clear(p.failures)
+			clear(p.writeErrors)
+		} else {
+			if (req.Enabled != nil) == (req.Regenerate != "") {
+				return RespondValidationError(c, "Choose a setting or a library to regenerate", "")
 			}
-		}
-		if err := writeTaterJSON(filepath.Join(p.dir, "retro-covers.json"), next); err != nil {
-			return RespondInternalError(c, "Could not save Retro cover settings", "")
-		}
-		p.settings, p.items = next, nil
-		if !next.Enabled {
-			p.references = nil
-			p.current, p.pending, p.counts, p.games, p.video, p.failures = nil, nil, nil, nil, nil, nil
+			next := p.settings
+			if req.Enabled != nil {
+				next.Enabled = *req.Enabled
+			} else {
+				if !next.Enabled {
+					return RespondValidationError(c, "Enable Retro covers first", "")
+				}
+				stamp, err := randomHex(16)
+				if err != nil {
+					return RespondInternalError(c, "Could not queue regeneration", "")
+				}
+				next.Generations = make(map[string]string)
+				matched := false
+				for _, kind := range pixelKinds {
+					next.Generations[kind] = p.settings.Generations[kind]
+					if req.Regenerate == "all" || req.Regenerate == kind {
+						matched = true
+						next.Generations[kind] = stamp
+					}
+				}
+				if !matched {
+					return RespondValidationError(c, "Unknown library", "")
+				}
+			}
+			if err := writeTaterJSON(filepath.Join(p.dir, "retro-covers.json"), next); err != nil {
+				return RespondInternalError(c, "Could not save Retro cover settings", "")
+			}
+			p.settings, p.items = next, nil
+			if !next.Enabled {
+				p.writeErrors = nil
+				p.references = nil
+				p.current, p.pending, p.counts, p.games, p.video, p.failures = nil, nil, nil, nil, nil, nil
+			}
 		}
 	}
 	if err := s.pixelIndex(c.UserContext()); err != nil {
@@ -287,6 +321,12 @@ func (s *Server) handlePixelSettings(c *fiber.Ctx) error {
 	if p.current != nil && now.Before(p.current.expires) {
 		title = p.current.item.title
 	}
-	return RespondSuccess(c, fiber.Map{"enabled": p.settings.Enabled, "edit": edit, "connected": len(p.workers) > 0, "paused": s.BackgroundPlayback().Active(),
+	var writeError, first string
+	for id, message := range p.writeErrors {
+		if first == "" || id < first {
+			first, writeError = id, message
+		}
+	}
+	return RespondSuccess(c, fiber.Map{"writeError": writeError, "enabled": p.settings.Enabled, "edit": edit, "connected": len(p.workers) > 0, "paused": s.BackgroundPlayback().Active(),
 		"libraries": p.counts, "current": title, "failures": len(p.failures)})
 }

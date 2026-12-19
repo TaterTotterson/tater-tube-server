@@ -461,8 +461,18 @@ func (h *TaterTVStreamHandler) recordHLSPlayback(r *http.Request, session *tater
 		OutputVideoRange: session.outputVideoRange,
 		HardwareActive:   session.effectiveAccel != "" && session.effectiveAccel != "none",
 	}
-	if i, _, _ := taterTVCurrentSchedulePosition(session.channel, session.guideStartedAt, now); i >= 0 {
-		dashboardProgram(session.channel.Schedule[i]).apply(&record)
+	if i, offset, _ := taterTVCurrentSchedulePosition(session.channel, session.guideStartedAt, now); i >= 0 {
+		row := session.channel.Schedule[i]
+		dashboardProgram(row).apply(&record)
+		// The channel clock includes earlier shows and commercial breaks.
+		// A preview and its progress bar belong to the current file.
+		if record.MediaPath != "" {
+			record.PlaybackPosition = offset
+			record.MediaDuration = rowFloat(row, "fullDuration")
+			if record.MediaDuration <= 0 {
+				record.MediaDuration = rowFloat(row, "mediaOffset") + rowFloat(row, "duration")
+			}
+		}
 	}
 	h.streamTracker.RecordPlayback(record)
 }

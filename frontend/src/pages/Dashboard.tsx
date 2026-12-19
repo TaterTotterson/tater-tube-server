@@ -1,6 +1,11 @@
 import { ConfigMiniTabs } from "../components/config/ConfigMiniTabs";
 import { usePageTab } from "../hooks/usePageTab";
-import { streamsByPlayer, playingTitle, dashboardPoster } from "../components/playback/nowPlaying";
+import {
+	streamsByPlayer,
+	playingTitle,
+	dashboardPoster,
+	dashboardPreview,
+} from "../components/playback/nowPlaying";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { apiClient } from "../api/client";
@@ -104,7 +109,11 @@ function formatDuration(seconds?: number) {
 }
 
 function streamPlaybackPosition(stream: ActiveStream): number {
-	if (Number.isFinite(stream.playback_position_seconds) && stream.playback_position_seconds > 0) {
+	if (
+		Number.isFinite(stream.playback_position_seconds) &&
+		(stream.playback_position_seconds > 0 ||
+			(stream.playback_position_seconds === 0 && stream.seek_preview))
+	) {
 		return stream.playback_position_seconds;
 	}
 	const started = new Date(stream.started_at);
@@ -285,6 +294,12 @@ function PlaybackCard({ stream, details }: { stream: ActiveStream; details: () =
 	const [failed, setFailed] = useState<string>();
 	const src = dashboardPoster(stream);
 	const poster = src && src !== failed ? src : undefined;
+	const preview = dashboardPreview(stream);
+	// Keep the original card until a frame loads. Remember misses per title
+	// so a library without previews doesn't generate a request every ten seconds.
+	const [frame, setFrame] = useState<{ key: string; retryAt: number }>();
+	const current = frame?.key === preview?.key ? frame : undefined;
+	const showPreview = preview && current?.retryAt === 0;
 	const title = playingTitle(stream);
 	const series = stream.series_title?.trim();
 	const episode =
@@ -311,7 +326,7 @@ function PlaybackCard({ stream, details }: { stream: ActiveStream; details: () =
 					Details <ChevronRight size={13} />
 				</button>
 			</div>
-			<div className="playing-body">
+			<div className={showPreview ? "playing-body with-preview" : "playing-body"}>
 				{poster && (
 					<img
 						className="playing-cover"
@@ -345,6 +360,16 @@ function PlaybackCard({ stream, details }: { stream: ActiveStream; details: () =
 						{progress !== undefined && ` / ${formatDuration(streamPlaybackDuration(stream))}`}
 					</small>
 				</div>
+				{preview && (!current || current.retryAt <= Date.now()) && (
+					<img
+						key={preview.key}
+						className="playing-preview"
+						src={preview.src}
+						alt={`Playback preview for ${title}`}
+						onLoad={() => setFrame({ key: preview.key, retryAt: 0 })}
+						onError={() => setFrame({ key: preview.key, retryAt: Date.now() + 60_000 })}
+					/>
+				)}
 			</div>
 		</article>
 	);

@@ -7,6 +7,7 @@ import {
 	Gamepad2,
 	HardDrive,
 	LayoutDashboard,
+	ListVideo,
 	type LucideIcon,
 	MonitorSmartphone,
 	ScrollText,
@@ -32,6 +33,7 @@ const server: Record<string, Item[]> = {
 	Library: [
 		{ ...libraries, href: "/config/local_media" },
 		{ name: "Game library", href: "/config/game_library", icon: Gamepad2, admin: true },
+		{ name: "YouTube", href: "/config/public_access", icon: ListVideo, admin: true },
 		cleanup,
 	],
 	Server: [

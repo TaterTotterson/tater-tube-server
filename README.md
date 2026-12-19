@@ -127,6 +127,26 @@ The dashboard starts with login disabled. You can enable it under
 **Settings → Dashboard access** before exposing the dashboard outside
 your trusted network.
 
+## YouTube
+
+Open **Library → YouTube → Playlist Shop** to preview **Public Access Starter**
+and select **Add to playlists**. It appears in **My playlists** and on your
+paired players. You can also paste a public or unlisted YouTube playlist link
+or ID in **My playlists**, give it a name and select **Add playlist**.
+Use the arrows to change browsing order. Editing or removing a playlist here
+changes the list for every paired Retro player. Your original stays on YouTube.
+
+Open **Public Access** on Retro to see changes. Pick a video, shuffle a list,
+or use **TV Mode** for shuffled channels. The server must stay online.
+Playlists saved on older players need to be added to the server once.
+
+The server looks up the first 500 entries of each playlist on demand and
+keeps results for 15 minutes. It relays a seekable H.264/AAC MP4 within
+the selected quality limit. Actual resolution depends on the formats YouTube
+offers. Private, restricted or incompatible videos may be unavailable.
+Docker and macOS builds include yt-dlp and Deno. For a standalone CLI install,
+put both tools on the server's PATH. The server does not store video files.
+
 ## Game Library
 
 Use **Game library** to share your own ROMs with paired
@@ -146,11 +166,10 @@ only indexes and delivers files. Game Library runs in Server mode.
    multiple folders to one system. Save and scan again. Manual choices
    survive rescans of the same root. Use **Scanning & covers** to set up
    automatic scans and box art.
-4. On the player, choose **Tater Tube Server** under **Settings → Features →
-   Game Center → Game library**. If prompted, use **Players → Pair player →
-   Create code** on the server. The Tube, Tape Deck and Game Center share
-   one pairing. The player filters out missing emulator cores and incompatible
-   ports.
+4. In Retro, open **Settings → Tater Tube Server** and pair with the code from
+   **Players → Pair player → Create code**. Already paired? Just open
+   **Game Center**. The player filters out missing emulator cores and
+   incompatible ports.
 
 ### Tater's Picks on Retro
 
@@ -164,8 +183,8 @@ Update the server, Retro and Tater Tube Core together. Choose **Make Fresh
 Picks** in Core to refresh both lists now. Enable **Picks welcome** on Retro
 for spoken suggestions. Press **X** to hear the current pair again.
 
-With **Retro pixel art** enabled in Tater Tube Core and a **Generate** model
-selected in Tater’s Images settings, Core prepares pixel scenes when the
+With a **Generate** model selected in **Tater → Images**, Tater Tube Core
+prepares pixel scenes by default when the
 picks are published. New picks replace outdated artwork requests. A card
 already rendering can finish, and waiting cards have up to four hours to
 start. The server caches up to 512 thumbnails in
@@ -174,11 +193,16 @@ posters and movie and TV selections. The cache never overwrites library files.
 
 ### Retro pixel covers
 
-Pair an updated Tater Tube Core, turn on **Pixel art for Retro** in Core and
-choose **Generate** and **Edit** models in **Tater → Images**. In the server,
-open **Settings → Background jobs → Retro pixel art**. The job is off by
-default. Turning it on queues the scanned movie, TV show and game libraries.
-You can check progress under **Background work**.
+1. Install **Tater Tube Core** in Tater and keep Tater running.
+2. Choose **Generate** and **Edit** models in **Tater → Images**.
+3. Link **Tater Tube Server** to **Tater** using the server’s pairing PIN. Skip this step if you’re already paired.
+4. In the server, turn on **Settings → Background jobs → Retro pixel art**.
+   This queues the scanned movie, TV show and game libraries. Check progress
+   under **Background work**.
+
+If the server keeps waiting for Core, check **Tater Tube Core → Settings →
+Art & voice → Pixel art for Retro**. This Core setting is on by default.
+The server’s background job is off until you turn it on.
 
 - **Edit** redraws existing artwork, including TMDB posters and Libretro
   box art. Until Edit is ready, those titles keep their existing artwork.
@@ -191,8 +215,12 @@ You can check progress under **Background work**.
   library to see the latest covers.
 
 Generated PNGs live in **Tater Pixel** beside your movies, inside each
-show folder and under each matched game system. For read-only folders,
-the server uses `.tater-tube/local-media/Tater Pixel` in metadata storage.
+show folder and under each matched game system. Give the server write access
+to these folders. If a folder is unavailable or read-only, the server shows
+the affected path and skips the render. Fix the folder and select **Retry
+failed covers** or let Core retry automatically after 15 minutes.
+Downloaded movie, TV and album artwork also needs write access to its
+library. The scan shows any write error and keeps successful matches.
 Regular players keep their original art. Switch off the job to restore
 ordinary covers in Retro without deleting the copies.
 
@@ -230,11 +258,14 @@ the filename. The optional [Libretro box art lookup](https://docs.libretro.com/g
 requests a matching cover from GitHub when Game Center or Tater's Picks
 displays a game without local art. This sends the system and filename stem. It is off by default.
 
-The server keeps downloaded covers in its cache. To keep a copy with your
+With saving off, online covers are previews only. To save covers with your
 ROMs, open **Game library → Scanning & covers**, enable Libretro lookup and
 **Save covers in each system’s Tater Tube folder**, then select **Save and scan**.
-This also copies matching cached covers without another download. Each system
-gets its own folder when a cover is available. Subfolders and filenames match
+The scan can import matching covers cached by earlier versions. **Game art**
+shows local artwork coverage, current lookups, saves, misses and errors.
+Lookups happen as players or Core request art. The counters restart at each
+scan, which picks up saved files as local art. Each system gets its own
+folder when a cover is available. Subfolders and filenames match
 your ROMs, even if you change a game's display title.
 
 ```text
@@ -245,7 +276,8 @@ SNES/RPG/Adventure.sfc      → SNES/Tater Tube/covers/RPG/Adventure.png
 
 Existing artwork takes priority. Tater Tube leaves it in place and never
 overwrites a cover. Turning off either option stops new copies and keeps saved
-covers available offline. Read-only libraries still use the server cache.
+covers available offline. If a save fails, check the folder shown in **Game library**
+and open the game again after restoring write access.
 For Docker, allow writes on the ROM mount (`/path/to/roms:/media/roms:rw`)
 if you want these copies. The BIOS mount can stay read-only.
 
@@ -489,6 +521,11 @@ automatically pick up new and changed media when enabled. They reuse valid
 sidecars and save them beside the video as `.tater-markers.json` and
 `.tater-preview.bif`. Creating a sidecar in a read-only folder reports a
 write-access error.
+
+On **Overview → Now playing**, each player shows the saved frame for its
+current position. The picture changes in ten-second steps and follows seeks.
+Videos without a usable preview keep their usual artwork. Opening the
+dashboard never starts preview generation.
 
 ### Library Cleanup
 

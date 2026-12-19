@@ -651,6 +651,7 @@ export type ConfigSection =
 	| "stremio"
 	| "newznab"
 	| "game_library"
+	| "public_access"
 	| "local_media"
 	| "tube_tv"
 	| "tater_bumpers"
@@ -1407,6 +1408,12 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 		icon: "Link",
 		canEdit: true,
 	},
+	public_access: {
+		title: "YouTube",
+		description: "Share YouTube playlists with Tater Tube Retro.",
+		icon: "ListVideo",
+		canEdit: true,
+	},
 	game_library: {
 		title: "Game Library",
 		description: "Match ROM folders to systems for Game Center.",
@@ -1460,6 +1467,18 @@ export interface GameSettings {
 	mappings: Record<string, string> | null;
 }
 export interface GameDashboard {
+	covers?: {
+		importing: boolean;
+		local: number;
+		eligible: number;
+		active: number;
+		current: string;
+		lastFound: string;
+		found: number;
+		missing: number;
+		failed: number;
+		error: string;
+	};
 	settings: GameSettings;
 	running: boolean;
 	failure: string;

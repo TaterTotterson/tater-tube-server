@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/artwork"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/gofiber/fiber/v2"
 )
@@ -31,14 +32,14 @@ func (i pixelItem) reference(ctx context.Context, gameDir string) ([]byte, error
 	if i.source == "" {
 		return nil, nil
 	}
-	var f *os.File
+	var f io.ReadCloser
 	var err error
 	if i.games != nil {
 		id, _, _ := strings.Cut(i.source, "-")
 		f, _, err = i.games.Open(id)
 		if err != nil && i.online() {
 			f, _, err = i.games.Cover(ctx, gameDir, id)
-			if errors.Is(err, fs.ErrNotExist) {
+			if errors.Is(err, fs.ErrNotExist) && artwork.WriteMessage(err) == "" {
 				return nil, nil
 			}
 		}
@@ -110,7 +111,11 @@ func (s *Server) claimPixelCover(c *fiber.Ctx, core, active string, edit bool) e
 	p.current = job
 	// Do not hold the scheduler lock during a NAS/Libretro read.
 	p.Unlock()
-	ref, err := item.reference(c.UserContext(), s.gameDir())
+	// Probe the actual destination before spending time on a render.
+	var ref []byte
+	if err = savePixelCover(item.root, item.destination, id, nil); err == nil {
+		ref, err = item.reference(c.UserContext(), s.gameDir())
+	}
 	p.Lock()
 	if job != p.current {
 		return RespondSuccess(c, fiber.Map{})
@@ -118,10 +123,15 @@ func (s *Server) claimPixelCover(c *fiber.Ctx, core, active string, edit bool) e
 	if err != nil || s.BackgroundPlayback().Active() {
 		if err != nil {
 			p.failures[item.id] = now.Add(15 * time.Minute)
+			if message := artwork.WriteMessage(err); message != "" {
+				p.writeErrors[item.id] = message
+			}
 		}
 		p.current = nil
 		return RespondSuccess(c, fiber.Map{})
 	}
+	delete(p.writeErrors, item.id)
+	delete(p.failures, item.id)
 	// A Libretro candidate can be a miss. Probe it before deciding whether
 	// Edit is necessary. Keep a hit out of the Generate queue from now on.
 	if !edit && len(ref) > 0 {
@@ -169,7 +179,10 @@ func (i pixelItem) location(dir string, cached bool) (string, string) {
 	return i.root, i.destination
 }
 
-func savePixelCover(dir, rel, id string, data []byte) error {
+// A nil payload checks create and remove access to the same directory used
+// for the atomic replacement. Neither operation touches the current image.
+func savePixelCover(dir, rel, id string, data []byte) (err error) {
+	defer func() { err = artwork.CannotWrite(filepath.Join(dir, filepath.Dir(rel)), err) }()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -197,10 +210,20 @@ func savePixelCover(dir, rel, id string, data []byte) error {
 	if !create {
 		return fs.ErrInvalid
 	}
+	if fi, err := root.Lstat(rel); err == nil {
+		if !fi.Mode().IsRegular() {
+			return fs.ErrInvalid
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	tmp := path.Join(parent, ".pixel-"+id+".tmp")
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 	if err != nil {
 		return err
+	}
+	if data == nil {
+		return errors.Join(f.Close(), root.Remove(tmp))
 	}
 	defer root.Remove(tmp)
 	_, err = f.Write(data)
@@ -236,11 +259,8 @@ func (s *Server) completePixelCover(c *fiber.Ctx, core, id, encoded string) erro
 	}
 	record := database.RetroCover{Generation: item.generation, Version: id}
 	if err = savePixelCover(item.root, item.destination, id, data); err != nil {
-		record.Cached = true
-		dir, rel := item.location(p.dir, true)
-		err = savePixelCover(dir, rel, id, data)
-	}
-	if err == nil {
+		p.writeErrors[item.id] = artwork.WriteMessage(err)
+	} else {
 		err = s.queueRepo.SaveRetroCover(c.UserContext(), item.key, record)
 	}
 	if err != nil {
@@ -248,6 +268,7 @@ func (s *Server) completePixelCover(c *fiber.Ctx, core, id, encoded string) erro
 		return RespondInternalError(c, "Could not save Retro cover", "")
 	}
 	delete(p.failures, item.id)
+	delete(p.writeErrors, item.id)
 	p.records[item.key] = record
 	p.counts[item.kind].Ready++
 	if item.kind == "game" {

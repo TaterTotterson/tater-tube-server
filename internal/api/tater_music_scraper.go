@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,13 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/artwork"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 )
 
@@ -54,6 +52,7 @@ type taterMusicArtworkCandidate struct {
 }
 
 type taterMusicEnrichmentProgress struct {
+	WriteError      string
 	AlbumsProcessed int
 	AlbumsTotal     int
 	ArtworkFound    int
@@ -815,51 +814,6 @@ func downloadTaterRemoteArtwork(ctx context.Context, imageURL string) ([]byte, s
 	return raw, contentType, nil
 }
 
-func writeTaterMusicArtworkCache(
-	cfg *config.Config,
-	albumID string,
-	raw []byte,
-	contentType string,
-) (string, error) {
-	ext := ".jpg"
-	switch contentType {
-	case "image/png":
-		ext = ".png"
-	case "image/webp":
-		ext = ".webp"
-	}
-	digest := sha256.Sum256([]byte(albumID))
-	name := hex.EncodeToString(digest[:16]) + ext
-	dir := taterMusicArtworkCacheDir(cfg)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return "", err
-	}
-	tmp, err := os.CreateTemp(dir, ".tater-artwork-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	if err := os.Rename(tmpPath, filepath.Join(dir, name)); err != nil {
-		_ = os.Remove(tmpPath)
-		return "", err
-	}
-	return name, nil
-}
-
 func refreshTaterLibraryArtworkStats(index *taterLocalLibraryIndex) {
 	if index == nil {
 		return
@@ -940,18 +894,11 @@ func refreshTaterAlbumArtwork(
 	if len(genres) == 0 {
 		genres, _ = findTaterMusicArtistGenres(ctx, album.Artist, candidate.ArtistID)
 	}
-	ref, sidecarAvailable, err := writeTaterMusicArtworkSidecar(cfg, *album, raw, contentType)
-	storage := "library"
+	ref, err := writeTaterMusicArtworkSidecar(cfg, *album, raw, contentType)
 	if err != nil {
 		return err
 	}
-	if !sidecarAvailable {
-		storage = "cache"
-		ref, err = writeTaterMusicArtworkCache(cfg, album.ID, raw, contentType)
-		if err != nil {
-			return err
-		}
-	}
+	const storage = "library"
 	store := readTaterMusicArtworkStore(cfg)
 	updatedAt := time.Now().UTC()
 	override := store.Items[album.ID]
@@ -1098,6 +1045,9 @@ func scrapeTaterMissingAlbumArtwork(
 		var genreErr error
 		if needsArtwork {
 			artworkErr := refreshTaterAlbumArtwork(ctx, cfg, index, album, false)
+			if status.WriteError == "" {
+				status.WriteError = artwork.WriteMessage(artworkErr)
+			}
 			if artworkErr == nil && album.HasArtwork {
 				status.ArtworkFound++
 			} else if needsGenres {
@@ -1167,6 +1117,9 @@ func scrapeTaterMissingAlbumArtwork(
 		}
 		created, metadataErr := ensureTaterMusicNFO(ctx, cfg, album)
 		status.MetadataFound += created
+		if status.WriteError == "" {
+			status.WriteError = artwork.WriteMessage(metadataErr)
+		}
 		if metadataErr != nil {
 			slog.Debug(
 				"Music NFO enrichment did not find a confident match",

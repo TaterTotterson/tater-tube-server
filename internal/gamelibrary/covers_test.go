@@ -47,9 +47,10 @@ func TestGameCovers(t *testing.T) {
 		}
 		f.Close()
 	}
-	if calls != 1 {
-		t.Fatal("cover cache miss")
+	if calls != 2 || idx.artwork.snapshot().Found != 1 {
+		t.Fatal("preview requests should count once per game")
 	}
+	assertMissing(t, filepath.Join(dir, "covers", id+".png"))
 	assertMissing(t, filepath.Join(root, "NES", "Tater Tube"))
 	fixture(t, root, "NES/My & Test (USA).png", "local artwork")
 	idx, err = Scan(Settings{Root: root, OnlineCovers: true})
@@ -204,11 +205,13 @@ func TestSaveCachedCovers(t *testing.T) {
 			continue
 		}
 		id, _, _ := strings.Cut(g.Art, "-")
-		f, meta, err := idx.Cover(t.Context(), dir, id)
-		if err != nil || meta.Size != int64(len(data)) {
-			t.Fatal("cache fallback", err)
+		f, _, err := idx.Cover(t.Context(), dir, id)
+		if err == nil || f != nil || !strings.Contains(err.Error(), "not writable") {
+			t.Fatal("a blocked save must not serve the cached cover", err)
 		}
-		f.Close()
+		if d := l.Dashboard().Covers; d.Failed != 3 || d.Local != 1 || d.Found != 1 || d.Error == "" {
+			t.Fatal(d)
+		}
 		// Restore write access after the scan. A cache hit should now
 		// fill the missing folder and still stream the complete PNG.
 		if err := os.Remove(filepath.Join(root, "SNES/Tater Tube")); err != nil {
@@ -228,4 +231,92 @@ func TestSaveCachedCovers(t *testing.T) {
 	if err != nil || !bytes.Equal(got, data) {
 		t.Fatal("cache retry", err)
 	}
+	if d := l.Dashboard().Covers; d.Failed != 2 || d.Found != 2 {
+		t.Fatal(d)
+	}
+}
+
+func TestCoverDownloadProgressAndWriteRecovery(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	fixture(t, root, "NES/Game.nes", "rom")
+	fixture(t, root, "NES/Extra/Game.nes", "rom")
+	fixture(t, root, "NES/Tater Tube/covers/Extra", "blocked")
+	cfg := Settings{Root: root, OnlineCovers: true, SaveCovers: true}
+	idx, err := Scan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := Library{idx: idx}
+	id, _, _ := strings.Cut(idx.Catalog.Games[0].Art, "-")
+	original := thumbnailClient
+	t.Cleanup(func() { thumbnailClient = original })
+	requests := 0
+	thumbnailClient = &http.Client{Transport: fixtureTransport(func(*http.Request) (*http.Response, error) {
+		requests++
+		if s := lib.Dashboard().Covers; s.Active != 1 || s.Current != "Game" || s.Eligible != 2 {
+			t.Fatalf("lookup in progress: %+v", s)
+		}
+		return coverResponse(testPNG(t)), nil
+	})}
+	f, _, err := idx.Cover(t.Context(), dir, id)
+	if err == nil || f != nil {
+		t.Fatal("expected partial save failure")
+	}
+	if s := lib.Dashboard().Covers; s.Active != 0 || s.Found != 1 || s.Failed != 1 || s.Missing != 0 || !strings.Contains(s.Error, "not writable") {
+		t.Fatal(s)
+	}
+	assertMissing(t, filepath.Join(dir, "covers", id+".png"))
+	if err := os.Remove(filepath.Join(root, "NES/Tater Tube/covers/Extra")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		f, _, err := idx.Cover(t.Context(), dir, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	if s := lib.Dashboard().Covers; s.Found != 2 || s.Failed != 0 || s.Error != "" || s.LastFound != "Game" || requests != 1 {
+		t.Fatal(s, requests)
+	}
+	again, err := Scan(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := again.artwork.snapshot(); s.Local != 2 || s.Eligible != 0 {
+		t.Fatal(s)
+	}
+}
+
+func TestCoverProviderResults(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	fixture(t, root, "NES/Game.nes", "rom")
+	idx, err := Scan(Settings{Root: root, OnlineCovers: true, SaveCovers: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, _ := strings.Cut(idx.Catalog.Games[0].Art, "-")
+	original := thumbnailClient
+	t.Cleanup(func() { thumbnailClient = original })
+	requests := 0
+	thumbnailClient = &http.Client{Transport: fixtureTransport(func(*http.Request) (*http.Response, error) {
+		requests++
+		status := http.StatusServiceUnavailable
+		if requests == 2 {
+			status = http.StatusNotFound
+		}
+		return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+	})}
+	for n := 0; n < 3; n++ {
+		_, _, err := idx.Cover(t.Context(), dir, id)
+		s := idx.artwork.snapshot()
+		if err == nil || s.Active != 0 || s.Found != 0 || s.Error != "" || s.Failed+s.Missing != 1 || (s.Failed == 1) != (n == 0) {
+			t.Fatal(s, err)
+		}
+	}
+	if requests != 2 {
+		t.Fatal("expected 404 to be remembered")
+	}
+	assertMissing(t, filepath.Join(dir, "covers", id+".png"))
+	assertMissing(t, filepath.Join(root, "NES/Tater Tube"))
 }

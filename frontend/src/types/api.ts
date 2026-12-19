@@ -401,6 +401,7 @@ export interface ProviderStatus {
 }
 
 export interface ActiveStream {
+	seek_preview?: string;
 	media_title?: string;
 	series_title?: string;
 	poster?: string;

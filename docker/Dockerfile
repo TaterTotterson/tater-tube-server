@@ -103,6 +103,7 @@ RUN apt-get update && \
         ca-certificates \
         curl \
         gnupg \
+        unzip \
         wget && \
     media_ffmpeg_vendor="jelly""fin" && \
     install -d -m 0755 /etc/apt/keyrings && \
@@ -183,6 +184,8 @@ RUN ffmpeg -hide_banner -filters 2>&1 | grep -Eq '[[:space:]]zscale[[:space:]]' 
 RUN chmod +x /app/tater-tube-server
 
 # Copy s6-overlay service configuration
+COPY docker/install-public-access.sh /tmp/install-public-access.sh
+RUN bash /tmp/install-public-access.sh /usr/local/bin "linux-$TARGETARCH" && rm /tmp/install-public-access.sh
 COPY docker/root/ /
 
 # Expose port for web interface

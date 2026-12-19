@@ -646,6 +646,7 @@
 	min-width: 0;
 }
 .playing-card {
+	container-type: inline-size;
 	position: relative;
 	isolation: isolate;
 	overflow: hidden;
@@ -686,6 +687,39 @@
 	border-radius: 6px;
 	background: #0b182598;
 	box-shadow: 0 4px 14px #0309114a;
+}
+.playing-preview {
+	display: none;
+}
+.with-preview .playing-preview {
+	display: block;
+	width: min(45%, 320px);
+	aspect-ratio: 16 / 9;
+	object-fit: contain;
+	background: #070d13;
+	border-radius: 7px;
+	box-shadow: 0 4px 14px #0309114a;
+}
+.with-preview .playing-cover {
+	width: clamp(60px, 13%, 92px);
+}
+@container (max-width: 475px) {
+	.playing-body.with-preview {
+		display: grid;
+		grid-template-columns: 62px minmax(0, 1fr);
+		gap: 14px;
+	}
+	.with-preview .playing-preview {
+		grid-area: 1 / 1 / 2 / -1;
+		width: 100%;
+		max-height: 210px;
+	}
+	.with-preview .playing-cover {
+		width: 100%;
+	}
+	.playing-card:not(.with-poster) .with-preview .playing-copy {
+		grid-column: 1 / -1;
+	}
 }
 .playing-copy {
 	display: flex;

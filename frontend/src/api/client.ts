@@ -1,4 +1,5 @@
 import type { RetroCoverAction, RetroCoverStatus } from "../types/retroCovers";
+import type { PublicLibrary } from "../types/publicAccess";
 import type { GameDashboard, GameSettings } from "../types/config";
 import type {
 	CleanupAction,
@@ -1047,6 +1048,12 @@ class APIClient {
 		return this.request<RetroCoverStatus>(
 			"/retro-covers",
 			action ? { method: "POST", body: JSON.stringify(action) } : {},
+		);
+	}
+	async publicAccess(settings?: Pick<PublicLibrary, "revision" | "playlists">) {
+		return this.request<PublicLibrary>(
+			"/public-access",
+			settings ? { method: "POST", body: JSON.stringify(settings) } : {},
 		);
 	}
 	async gameLibrary(settings?: GameSettings) {

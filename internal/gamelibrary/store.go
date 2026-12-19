@@ -16,30 +16,39 @@ import (
 )
 
 type Library struct {
-	mu      sync.Mutex
-	idx     *Index
-	dir     string
-	running bool
-	failure string
+	mu        sync.Mutex
+	idx       *Index
+	importing *Index
+	dir       string
+	running   bool
+	failure   string
 }
 type Dashboard struct {
-	Settings Settings  `json:"settings"`
-	Folders  []Folder  `json:"folders"`
-	Systems  []System  `json:"systems"`
-	Games    int       `json:"games"`
-	BIOS     int       `json:"biosCount"`
-	Skipped  int       `json:"skipped"`
-	Scanned  time.Time `json:"scanned"`
-	Running  bool      `json:"running"`
-	Failure  string    `json:"failure"`
+	Covers   CoverProgress `json:"covers"`
+	Settings Settings      `json:"settings"`
+	Folders  []Folder      `json:"folders"`
+	Systems  []System      `json:"systems"`
+	Games    int           `json:"games"`
+	BIOS     int           `json:"biosCount"`
+	Skipped  int           `json:"skipped"`
+	Scanned  time.Time     `json:"scanned"`
+	Running  bool          `json:"running"`
+	Failure  string        `json:"failure"`
 }
 
 func (l *Library) Dashboard() Dashboard {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	d := Dashboard{Settings: Settings{Automatic: true}, Systems: Systems, Running: l.running, Failure: l.failure}
-	if idx := l.idx; idx != nil {
+	idx := l.idx
+	// Show the import while players continue to use the previous snapshot.
+	if l.importing != nil {
+		idx = l.importing
+	}
+	if idx != nil {
 		d.Settings = idx.Settings
+		d.Covers = idx.artwork.snapshot()
+		d.Covers.Importing = l.importing != nil
 		d.Folders = idx.Folders
 		d.Games = len(idx.Catalog.Games)
 		d.Skipped = idx.Skipped
@@ -128,11 +137,15 @@ func (l *Library) start(ctx context.Context, dir string, requested *Settings, pl
 		if err == nil && requested != nil {
 			err = store(filepath.Join(dir, "settings.json"), cfg)
 			if err == nil && cfg.OnlineCovers && cfg.SaveCovers {
+				l.mu.Lock()
+				l.importing = idx
+				l.mu.Unlock()
 				idx.saveCachedCovers(dir)
 			}
 		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
+		l.importing = nil
 		l.running = false
 		if ctx.Err() != nil {
 			return

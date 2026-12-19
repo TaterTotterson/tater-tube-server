@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/artwork"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 )
 
@@ -177,11 +178,11 @@ func writeTaterTVArtworkSidecar(
 ) error {
 	category, ok := taterLocalMediaCategory(cfg, video.CategoryID)
 	if !ok {
-		return fmt.Errorf("local TV category is unavailable")
+		return artwork.CannotWrite(video.Path, fmt.Errorf("local TV category is unavailable"))
 	}
 	roots := taterLocalMediaCategoryPaths(category)
 	if video.SourceIndex < 0 || video.SourceIndex >= len(roots) {
-		return fmt.Errorf("local TV source is unavailable")
+		return artwork.CannotWrite(video.Path, fmt.Errorf("local TV source is unavailable"))
 	}
 	target, err := safeLocalPath(roots[video.SourceIndex], relativePath)
 	if err != nil {
@@ -211,6 +212,9 @@ func refreshTaterTVSupplementalArtwork(
 				err = writeTaterTVArtworkSidecar(
 					cfg, video, filepath.ToSlash(filepath.Join(showPath, "backdrop"+taterArtworkExtension(contentType))), raw,
 				)
+			}
+			if artwork.WriteMessage(err) != "" {
+				return err
 			}
 			if err != nil && firstErr == nil {
 				firstErr = err
@@ -256,6 +260,9 @@ func refreshTaterTVSupplementalArtwork(
 					raw,
 				)
 			}
+			if artwork.WriteMessage(downloadErr) != "" {
+				return downloadErr
+			}
 			if downloadErr != nil && firstErr == nil {
 				firstErr = downloadErr
 			}
@@ -272,6 +279,9 @@ func refreshTaterTVSupplementalArtwork(
 				extension := filepath.Ext(episodePath)
 				stem := strings.TrimSuffix(episodePath, extension) + "-thumb" + taterArtworkExtension(contentType)
 				downloadErr = writeTaterTVArtworkSidecar(cfg, video, stem, raw)
+			}
+			if artwork.WriteMessage(downloadErr) != "" {
+				return downloadErr
 			}
 			if downloadErr != nil && firstErr == nil {
 				firstErr = downloadErr

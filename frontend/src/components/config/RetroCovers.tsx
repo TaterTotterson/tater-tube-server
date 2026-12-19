@@ -44,12 +44,36 @@ export function RetroCovers() {
 	return (
 		<div className="space-y-4">
 			<section className="workspace-panel space-y-4">
+				<div className="space-y-3">
+					<h2 className="font-semibold">Set up pixel art for Retro</h2>
+					<ol className="list-decimal space-y-2 pl-5 text-sm">
+						<li>
+							Install <strong>Tater Tube Core</strong> in Tater and keep Tater running.
+						</li>
+						<li>
+							In <strong>Tater → Images</strong>, enable both <strong>Generate</strong> and{" "}
+							<strong>Edit</strong>. Edit redraws existing covers. Generate creates a scene in the
+							style of Tater Picks when artwork is missing.
+						</li>
+						<li>
+							<Link className="tube-link font-semibold" to="/config/tater">
+								Link Tater Tube Server to Tater
+							</Link>{" "}
+							using the pairing PIN. If you’re already paired, skip this step.
+						</li>
+					</ol>
+					<p className="tube-muted text-sm">
+						Give the server write access to your media and ROM folders. It saves covers in{" "}
+						<strong>Tater Pixel</strong> beside your media or inside each game system’s folder. Your
+						originals stay in place.
+					</p>
+				</div>
 				<label className="flex items-center justify-between gap-4">
 					<span>
 						<strong>Make pixel covers for Retro</strong>
 						<span className="tube-muted block">
-							Work through the library one cover at a time. Pause during playback and pick up new
-							titles after scans.
+							Core makes one cover at a time and pauses during playback. Retro shows regular art
+							until each cover is ready. Turning this off keeps the files and restores regular art.
 						</span>
 					</span>
 					<input
@@ -60,18 +84,6 @@ export function RetroCovers() {
 						onChange={(e) => save.mutate({ enabled: e.target.checked })}
 					/>
 				</label>
-				<p>
-					With <strong>Edit</strong> enabled in Tater → Images, Core redraws your existing artwork,
-					including TMDB posters and Libretro box art. When there’s no image,{" "}
-					<strong>Generate</strong> creates a scene from the title and library details in the style
-					of Tater Picks.
-				</p>
-				<p className="tube-muted">
-					Retro uses regular artwork until a pixel cover is ready. Other players always keep the
-					original. Retro copies go in a separate <strong>Tater Pixel</strong> folder beside the
-					media or inside each game system. Read-only libraries use server storage. Turning this off
-					keeps your copies.
-				</p>
 			</section>
 			{error && (
 				<p className="alert alert-error" role="alert">
@@ -80,14 +92,27 @@ export function RetroCovers() {
 			)}
 			{data.enabled && (
 				<>
+					{data.writeError && (
+						<div className="workspace-panel flex flex-col gap-3 sm:flex-row sm:items-center">
+							<p role="alert" className="alert alert-error min-w-0 flex-1 [overflow-wrap:anywhere]">
+								{data.writeError}
+							</p>
+							<button
+								type="button"
+								className="btn btn-sm shrink-0"
+								disabled={save.isPending}
+								onClick={() => save.mutate({ retry: true })}
+							>
+								Retry failed covers
+							</button>
+						</div>
+					)}
 					{!data.connected ? (
 						<p className="alert">
 							<span>
-								<Link className="tube-link" to="/config/tater">
-									Pair an updated Tater Tube Core
-								</Link>
-								, turn on Pixel art for Retro in Core, then enable Generate and Edit in Tater →
-								Images.
+								Waiting for Tater Tube Core. If the steps above are complete, check{" "}
+								<strong>Tater Tube Core → Settings → Art &amp; voice → Pixel art for Retro</strong>.
+								This is on by default.
 							</span>
 						</p>
 					) : (
@@ -145,8 +170,8 @@ export function RetroCovers() {
 						</div>
 						{data.failures > 0 && (
 							<p className="tube-muted">
-								{data.failures} could not be processed. Tater will retry automatically after 15
-								minutes.
+								{data.failures} {data.failures === 1 ? "cover needs" : "covers need"} another
+								attempt. Core retries automatically after 15 minutes.
 							</p>
 						)}
 					</section>

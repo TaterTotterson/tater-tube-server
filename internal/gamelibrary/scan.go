@@ -64,6 +64,7 @@ type entry struct {
 }
 type Index struct {
 	covers   map[string]coverSource
+	artwork  coverTracker
 	Revision string
 	Settings Settings
 	Folders  []Folder
@@ -631,7 +632,9 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 	for i := range idx.Catalog.Games {
 		g := &idx.Catalog.Games[i]
 		idx.games[g.ID] = g
-		if cfg.OnlineCovers && g.Art == "" {
+		if g.Art != "" {
+			idx.artwork.stats.Local++
+		} else if cfg.OnlineCovers {
 			rel := idx.files[g.Files[0].ID].rel
 			idx.onlineCover(g, parents[path.Dir(rel)], rel)
 		}

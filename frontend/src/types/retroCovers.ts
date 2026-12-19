@@ -1,5 +1,8 @@
 type Library = "movie" | "show" | "game";
-export type RetroCoverAction = { enabled: boolean } | { regenerate: Library | "all" };
+export type RetroCoverAction =
+	| { retry: true }
+	| { enabled: boolean }
+	| { regenerate: Library | "all" };
 export type RetroCoverStatus = {
 	enabled: boolean;
 	connected: boolean;
@@ -7,5 +10,6 @@ export type RetroCoverStatus = {
 	paused: boolean;
 	current: string;
 	failures: number;
+	writeError?: string;
 	libraries: Record<Library, { ready: number; total: number }> | null;
 };

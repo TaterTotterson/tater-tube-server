@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/artwork"
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/gofiber/fiber/v2"
 )
@@ -75,6 +76,7 @@ type taterVideoArtworkCandidate struct {
 }
 
 type taterVideoArtworkProgress struct {
+	WriteError      string
 	VideosProcessed int
 	VideosTotal     int
 	ArtworkFound    int
@@ -667,14 +669,13 @@ func taterArtworkExtension(contentType string) string {
 	}
 }
 
-func writeTaterArtworkFile(path string, raw []byte) error {
+func writeTaterArtworkFile(path string, raw []byte) (err error) {
 	if len(raw) == 0 {
 		return fmt.Errorf("artwork is empty")
 	}
+	// A missing share must not turn into a new directory on the server.
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
+	defer func() { err = artwork.CannotWrite(dir, err) }()
 	tmp, err := os.CreateTemp(dir, ".tater-artwork-*.tmp")
 	if err != nil {
 		return err
@@ -706,11 +707,11 @@ func writeTaterArtworkFile(path string, raw []byte) error {
 func writeTaterVideoArtworkSidecar(cfg *config.Config, video taterLocalVideoIndex, raw []byte, contentType string) (string, error) {
 	cat, ok := taterLocalMediaCategory(cfg, video.CategoryID)
 	if !ok {
-		return "", fmt.Errorf("local media category is unavailable")
+		return "", artwork.CannotWrite(video.Path, os.ErrNotExist)
 	}
 	roots := taterLocalMediaCategoryPaths(cat)
 	if video.SourceIndex < 0 || video.SourceIndex >= len(roots) {
-		return "", fmt.Errorf("local media source is unavailable")
+		return "", artwork.CannotWrite(video.Path, os.ErrNotExist)
 	}
 	target, err := safeLocalPath(roots[video.SourceIndex], video.Path)
 	if err != nil {
@@ -752,28 +753,28 @@ func writeTaterMusicArtworkSidecar(
 	album taterLocalMusicAlbumIndex,
 	raw []byte,
 	contentType string,
-) (string, bool, error) {
+) (string, error) {
 	cat, ok := taterLocalMediaCategory(cfg, album.CategoryID)
 	if !ok {
-		return "", false, nil
+		return "", artwork.CannotWrite(album.Path, os.ErrNotExist)
 	}
 	roots := taterLocalMediaCategoryPaths(cat)
 	if album.SourceIndex < 0 || album.SourceIndex >= len(roots) {
-		return "", false, nil
+		return "", artwork.CannotWrite(album.Path, os.ErrNotExist)
 	}
 	albumDirectory, err := safeLocalPath(roots[album.SourceIndex], album.Path)
 	if err != nil {
-		return "", true, err
+		return "", artwork.CannotWrite(roots[album.SourceIndex], err)
 	}
 	artworkPath := filepath.Join(albumDirectory, "cover"+taterArtworkExtension(contentType))
 	if err := writeTaterArtworkFile(artworkPath, raw); err != nil {
-		return "", true, fmt.Errorf("save cover beside album: %w", err)
+		return "", fmt.Errorf("save cover beside album: %w", err)
 	}
 	rel, err := filepath.Rel(roots[album.SourceIndex], artworkPath)
 	if err != nil {
-		return "", true, err
+		return "", err
 	}
-	return cleanLocalRelativePath(filepath.ToSlash(rel)), true, nil
+	return cleanLocalRelativePath(filepath.ToSlash(rel)), nil
 }
 
 func refreshTaterVideoArtwork(ctx context.Context, cfg *config.Config, index *taterLocalLibraryIndex, video *taterLocalVideoIndex, force bool) error {
@@ -829,8 +830,14 @@ func refreshTaterVideoArtwork(ctx context.Context, cfg *config.Config, index *ta
 			}
 		}
 	}
+	if artwork.WriteMessage(posterErr) != "" {
+		return posterErr
+	}
 	supplementalErr := refreshTaterTVSupplementalArtwork(ctx, cfg, index, *video, details, force)
 	refreshTaterLibraryArtworkStats(index)
+	if artwork.WriteMessage(supplementalErr) != "" {
+		return supplementalErr
+	}
 	if posterErr != nil {
 		return posterErr
 	}
@@ -883,7 +890,10 @@ func scrapeTaterMissingVideoArtwork(ctx context.Context, cfg *config.Config, ind
 			status.MetadataFound++
 		}
 		if err != nil {
-			slog.Debug("Video artwork enrichment did not find a confident match", "title", video.Title, "year", video.Year, "error", err)
+			if status.WriteError == "" {
+				status.WriteError = artwork.WriteMessage(err)
+			}
+			slog.Debug("Video artwork enrichment did not finish", "title", video.Title, "year", video.Year, "error", err)
 		}
 		if progress != nil {
 			progress(status)
@@ -1039,6 +1049,10 @@ func (s *Server) handleTaterDiscoveryArtwork(c *fiber.Ctx) error {
 		markTaterDiscoveryArtworkMissing(cfg, key)
 		return RespondNotFound(c, "Discovery artwork", title)
 	}
+	// Discovery entries have no local library folder.
+	if err := os.MkdirAll(taterDiscoveryArtworkCacheDir(cfg), 0755); err != nil {
+		return RespondInternalError(c, "Could not save Discovery artwork", "")
+	}
 	path := filepath.Join(taterDiscoveryArtworkCacheDir(cfg), key+taterArtworkExtension(contentType))
 	if err := writeTaterArtworkFile(path, raw); err != nil {
 		return RespondInternalError(c, "Failed to cache Discovery artwork", err.Error())
@@ -1069,6 +1083,9 @@ func (s *Server) handleLocalMediaVideoArtworkRefresh(c *fiber.Ctx) error {
 		return RespondNotFound(c, "Movie or TV show", request.MediaID)
 	}
 	if err := refreshTaterVideoArtwork(c.Context(), cfg, &index, video, request.Force); err != nil {
+		if message := artwork.WriteMessage(err); message != "" {
+			return RespondValidationError(c, message, "")
+		}
 		return RespondValidationError(c, "No confident media match was found", err.Error())
 	}
 	if err := writeTaterJSON(taterLocalLibraryIndexPath(cfg), index); err != nil {
