@@ -38,10 +38,11 @@ import {
 	Users,
 	Zap,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { PlaybackProcessingBadges } from "../components/playback/PlaybackProcessingBadges";
 import { LocalMediaScanProgress } from "../components/system/LocalMediaScanProgress";
 import {
+	useActiveGames,
 	useActiveStreams,
 	useLocalMediaScanStatus,
 	usePoolMetrics,
@@ -50,7 +51,7 @@ import {
 	useSystemStats,
 } from "../hooks/useApi";
 import { useConfig, useTranscodingStatus } from "../hooks/useConfig";
-import type { ActiveStream, HealthStats, SystemInfo } from "../types/api";
+import type { ActiveGame, ActiveStream, HealthStats, SystemInfo } from "../types/api";
 
 function formatBytes(value?: number) {
 	if (!value || value <= 0) return "0 B";
@@ -375,12 +376,81 @@ function PlaybackCard({ stream, details }: { stream: ActiveStream; details: () =
 	);
 }
 
+function GameElapsed({ seconds, sampledAt }: { seconds: number; sampledAt: number }) {
+	const [now, setNow] = useState(Date.now);
+	useEffect(() => {
+		const timer = window.setInterval(() => setNow(Date.now()), 1000);
+		return () => window.clearInterval(timer);
+	}, []);
+	return <>{formatDuration(seconds + Math.max(0, Math.floor((now - sampledAt) / 1000)))} played</>;
+}
+
+function GamePlaybackCard({
+	game,
+	sampledAt,
+	details,
+}: {
+	game: ActiveGame;
+	sampledAt: number;
+	details?: () => void;
+}) {
+	const [failed, setFailed] = useState<string>();
+	const artwork = game.artwork_id && apiClient.activeGameArtworkURL(game.artwork_id);
+	const cover = artwork && artwork !== failed ? artwork : undefined;
+	return (
+		<article
+			className={`tube-landscape playing-card ${cover ? "with-poster" : ""}`}
+			aria-label={`${game.player_name} · ${game.title}`}
+		>
+			{cover && <img className="playing-backdrop" src={cover} alt="" aria-hidden="true" />}
+			<div className="flex w-full items-center justify-between">
+				<span>
+					<Gamepad2 size={14} />
+					Now playing
+				</span>
+				{details && (
+					<button type="button" onClick={details}>
+						Details <ChevronRight size={13} />
+					</button>
+				)}
+			</div>
+			<div className="playing-body">
+				{cover ? (
+					<img
+						className="playing-cover"
+						src={cover}
+						alt={`${game.title} cover`}
+						onError={() => setFailed(cover)}
+					/>
+				) : (
+					<span className="playing-cover playing-game-icon" aria-hidden="true">
+						<Gamepad2 size={36} strokeWidth={1.5} />
+					</span>
+				)}
+				<div className="playing-copy">
+					<strong className="truncate" title={game.player_name}>
+						{game.player_name}
+					</strong>
+					<h2 className="line-clamp-3" title={game.title}>
+						{game.title}
+					</h2>
+					{game.system_label && <p>{game.system_label}</p>}
+					<small>
+						<GameElapsed seconds={game.elapsed_seconds} sampledAt={sampledAt} />
+					</small>
+				</div>
+			</div>
+		</article>
+	);
+}
+
 export function Dashboard() {
 	const { data: config } = useConfig();
 	const { data: localMediaScan } = useLocalMediaScanStatus();
 	const { data: queueStats } = useQueueStats(10000);
 	const { data: poolMetrics } = usePoolMetrics();
 	const { data: activeStreamData } = useActiveStreams();
+	const { data: activeGameData, dataUpdatedAt: gameSampledAt } = useActiveGames();
 	const { data: streamHistoryData } = useStreamHistory();
 	const { data: systemStats } = useSystemStats();
 	const { data: transcoding, isPending: isTranscodingPending } = useTranscodingStatus();
@@ -405,6 +475,9 @@ export function Dashboard() {
 		() => streamsByPlayer(Array.isArray(activeStreamData) ? activeStreamData : []),
 		[activeStreamData],
 	);
+	const activeGames = Array.isArray(activeGameData) ? activeGameData : [];
+	const activeGameByPlayer = new Map(activeGames.map((game) => [game.player_id, game]));
+	const playbackCount = activeStreams.length + activeGames.length;
 	const streamHistory = Array.isArray(streamHistoryData) ? streamHistoryData : [];
 	const providerMetrics = Array.isArray(poolMetrics?.providers) ? poolMetrics.providers : [];
 	const configuredProviders = Array.isArray(config?.providers) ? config.providers : [];
@@ -624,7 +697,7 @@ export function Dashboard() {
 				label="Overview sections"
 				tabs={[
 					{ id: "summary", label: "At a glance" },
-					{ id: "playback", label: "Playback", count: activeStreams.length },
+					{ id: "playback", label: "Playback", count: playbackCount },
 					{ id: "players", label: "Player status" },
 					{ id: "health", label: "Server health" },
 				]}
@@ -633,13 +706,21 @@ export function Dashboard() {
 			/>
 			{view === "summary" && (
 				<>
-					<div className={activeStreams.length > 1 ? "space-y-5" : "tube-overview"}>
-						{activeStreams.length ? (
+					<div className={playbackCount > 1 ? "space-y-5" : "tube-overview"}>
+						{playbackCount ? (
 							<div className="playing-grid">
 								{activeStreams.map((stream) => (
 									<PlaybackCard
 										key={stream.id}
 										stream={stream}
+										details={() => setView("playback")}
+									/>
+								))}
+								{activeGames.map((game) => (
+									<GamePlaybackCard
+										key={`game:${game.player_id}:${game.session_id}`}
+										game={game}
+										sampledAt={gameSampledAt}
 										details={() => setView("playback")}
 									/>
 								))}
@@ -773,6 +854,17 @@ export function Dashboard() {
 					<section className="min-w-0">
 						<Panel title="Active Playback" icon={Gauge}>
 							<div className="space-y-3">
+								{activeGames.length > 0 && (
+									<div className="playing-grid">
+										{activeGames.map((game) => (
+											<GamePlaybackCard
+												key={`${game.player_id}:${game.session_id}`}
+												game={game}
+												sampledAt={gameSampledAt}
+											/>
+										))}
+									</div>
+								)}
 								{activeStreams.length > 0 ? (
 									activeStreams.map((stream) => {
 										const mode = playbackMode(stream);
@@ -822,9 +914,9 @@ export function Dashboard() {
 											</div>
 										);
 									})
-								) : (
+								) : activeGames.length === 0 && (
 									<div className="rounded-md border border-base-300 border-dashed p-4 text-base-content/60 text-sm">
-										No active streams.
+										Nothing playing.
 									</div>
 								)}
 							</div>
@@ -1053,7 +1145,7 @@ export function Dashboard() {
 							<StatTile
 								icon={Activity}
 								label="Now Playing"
-								value={String(activeStreams.length)}
+								value={String(playbackCount)}
 								detail={`${formatRate(poolMetrics?.download_speed_bytes_per_sec)} current server pull`}
 							/>
 							<StatTile
@@ -1087,7 +1179,9 @@ export function Dashboard() {
 										lastStreamByPlayerID.get(player.id) ||
 										(canUseLegacyName ? lastStreamByPlayerName.get(playerKey) : undefined);
 									const mode = playbackMode(stream);
-									const playerOnline = Boolean(stream) || isOnline(player.last_seen_at);
+								const game = activeGameByPlayer.get(player.id);
+								const playing = Boolean(game || stream);
+								const playerOnline = playing || isOnline(player.last_seen_at);
 									return (
 										<div
 											key={player.id}
@@ -1106,13 +1200,20 @@ export function Dashboard() {
 													</div>
 												</div>
 												<span
-													className={`badge ${stream ? "badge-primary" : playerOnline ? "badge-success" : "badge-ghost"}`}
+												className={`badge ${playing ? "badge-primary" : playerOnline ? "badge-success" : "badge-ghost"}`}
 												>
-													{stream ? "Playing" : playerOnline ? "Online" : "Idle"}
+												{playing ? "Playing" : playerOnline ? "Online" : "Idle"}
 												</span>
 											</div>
 											<div className="mt-3 border-base-300 border-t pt-3 text-base-content/70 text-sm">
-												{stream ? (
+											{game ? (
+												<div className="min-w-0">
+													<div className="dashboard-line-clamp">Playing {game.title}</div>
+													<div className="mt-1 text-base-content/50 text-xs">
+														<GameElapsed seconds={game.elapsed_seconds} sampledAt={gameSampledAt} />
+													</div>
+												</div>
+											) : stream ? (
 													<div className="flex min-w-0 flex-wrap items-center gap-2">
 														<span className="dashboard-line-clamp min-w-0 flex-1">
 															Playing {playingTitle(stream)}
@@ -1131,7 +1232,7 @@ export function Dashboard() {
 												) : (
 													"No playback yet"
 												)}
-												{mode?.detail && (
+											{!game && mode?.detail && (
 													<div className="dashboard-line-clamp mt-1 text-base-content/50 text-xs">
 														{mode.detail}
 													</div>

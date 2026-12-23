@@ -1,16 +1,5 @@
-import type { PublicLibrary } from "../types/publicAccess";
-import type { GameDashboard, GameSettings } from "../types/config";
 import type {
-	CleanupAction,
-	CleanupFinding,
-	CleanupResults,
-	ProcessingNode,
-	ProcessorPolicy,
-	ProcessorLink,
-	ProcessorReport,
-	Workspace,
-} from "../types/processing";
-import type {
+	ActiveGame,
 	ActiveStream,
 	APIResponse,
 	AuthResponse,
@@ -42,6 +31,12 @@ import type {
 	ConfigResponse,
 	ConfigSection,
 	ConfigUpdateRequest,
+	FoilSettings,
+	FoilStatus,
+	GameDashboard,
+	GameSettings,
+	GameShareSettings,
+	GameShareStatus,
 	HDREnhancementCompatibilityDetection,
 	LibraryOptimizerAnalysis,
 	LibraryOptimizerCapabilities,
@@ -51,6 +46,7 @@ import type {
 	LocalMediaMusicAlbum,
 	LocalMediaScanStatus,
 	LocalMediaVideo,
+	ManagedGame,
 	MediaMarkerStatus,
 	PipelineTuneResponse,
 	ProviderConfig,
@@ -73,6 +69,17 @@ import type {
 	TubeTVLogoSearchResponse,
 	UpscalingCompatibilityDetection,
 } from "../types/config";
+import type {
+	CleanupAction,
+	CleanupFinding,
+	CleanupResults,
+	ProcessingNode,
+	ProcessorLink,
+	ProcessorPolicy,
+	ProcessorReport,
+	Workspace,
+} from "../types/processing";
+import type { PublicLibrary } from "../types/publicAccess";
 import type { UpdateChannel, UpdateStatusResponse } from "../types/update";
 
 export interface LogEntry {
@@ -686,6 +693,14 @@ class APIClient {
 		return this.request<ActiveStream[]>("/files/active-streams?artwork=dashboard");
 	}
 
+	async getActiveGames() {
+		return this.request<ActiveGame[]>("/game-library/now-playing");
+	}
+
+	activeGameArtworkURL(id: string) {
+		return `${this.baseURL}/game-library/now-playing/artwork/${encodeURIComponent(id)}`;
+	}
+
 	async getStreamHistory() {
 		return this.request<ActiveStream[]>("/files/streams/history");
 	}
@@ -1049,6 +1064,61 @@ class APIClient {
 			settings ? { method: "POST", body: JSON.stringify(settings) } : {},
 		);
 	}
+
+	async taterFoil(settings?: FoilSettings & { password?: string }) {
+		return this.request<FoilStatus>(
+			"/game-library/tater-foil",
+			settings ? { method: "POST", body: JSON.stringify(settings) } : {},
+		);
+	}
+
+	async gameShare(
+		service: "netiso" | "mister" | "xbox360" | "rom-share",
+		settings?: GameShareSettings & { password?: string },
+	) {
+		return this.request<GameShareStatus>(
+			"/game-library/" + service,
+			settings ? { method: "POST", body: JSON.stringify(settings) } : {},
+		);
+	}
+
+	async cancelGamePacking() {
+		return this.request<GameDashboard>("/game-library/taterpak", {
+			method: "POST",
+			body: JSON.stringify({ action: "cancel" }),
+		});
+	}
+
+	async managedGames(system: string) {
+		return this.request<ManagedGame[]>(
+			"/game-library/taterpak?system=" + encodeURIComponent(system),
+		);
+	}
+
+	async uploadSwitchKeys(file: File) {
+		return this.request<GameDashboard>("/game-library/taterpak/switch-keys", {
+			method: "POST",
+			headers: { "Content-Type": "application/octet-stream" },
+			body: file,
+		});
+	}
+
+	gameDownload(id: string, format: "tpak" | "rom") {
+		return `${this.baseURL}/game-library/taterpak/${encodeURIComponent(id)}/${format}`;
+	}
+
+	async manageGames(
+		action: "manage" | "restore" | "discard",
+		system: string,
+		revision: string,
+		options: { id?: string; deleteOriginals?: boolean; backupsOnly?: boolean } = {},
+	) {
+		return this.request<GameDashboard>("/game-library/taterpak", {
+			method: "POST",
+			body: JSON.stringify({ action, system, revision, ...options, confirmed: true }),
+		});
+	}
+
 	async gameLibrary(settings?: GameSettings) {
 		return this.request<GameDashboard>(
 			"/game-library",

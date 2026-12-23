@@ -12,7 +12,7 @@ dependencies:
 
 ```bash
 xcode-select --install
-brew install ffmpeg-full molten-vk go
+brew install ffmpeg-full molten-vk go cmake zstd lz4 flac libogg
 ```
 
 The runner needs:
@@ -20,6 +20,9 @@ The runner needs:
 - macOS 14 or newer.
 - Xcode/Swift and the Xcode Command Line Tools.
 - Go 1.26 or newer.
+- CMake and static Zstandard, LZ4, FLAC and Ogg libraries for TaterPak.
+  Check the build log for deployment target warnings and test the oldest
+  supported macOS version before publishing.
 - Homebrew `ffmpeg-full`, ffprobe, and `molten-vk`. The release build requires
   VideoToolbox, zscale, and libplacebo support and bundles MoltenVK so FSRCNNX
   works without Homebrew on the installed Mac.

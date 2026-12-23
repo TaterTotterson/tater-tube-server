@@ -1,0 +1,179 @@
+// Package tatermount presents archived games as playable files in Samba shares.
+package tatermount
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
+	"golang.org/x/sync/singleflight"
+)
+
+type file struct {
+	source  fs.FileInfo
+	archive *taterpak.Archive
+	name    string
+	size    int64
+}
+
+type listing struct {
+	files   map[string]file
+	packed  map[string]*taterpak.Archive
+	names   []string
+	expires time.Time
+}
+
+type View struct {
+	Root    string
+	Cache   *taterpak.Store
+	mu      sync.Mutex
+	dirs    map[string]*listing
+	pending singleflight.Group
+	uploads bool
+	writes  sync.RWMutex
+	imports map[string]bool
+}
+
+func (v *View) invalidate(dir string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, key := range []string{dir, "\x00" + dir} {
+		if previous := v.dirs[key]; previous != nil {
+			expired := *previous
+			expired.expires = time.Time{}
+			v.dirs[key] = &expired
+		}
+	}
+}
+
+func (v *View) list(ctx context.Context, dir string) (*listing, error) {
+	if v.uploads {
+		v.writes.RLock()
+		defer v.writes.RUnlock()
+	}
+	key := dir
+	disabled := v.Cache.Options().Disabled
+	if disabled {
+		key = "\x00" + dir
+	}
+	v.mu.Lock()
+	found := v.dirs[key]
+	v.mu.Unlock()
+	if found != nil && time.Now().Before(found.expires) {
+		return found, nil
+	}
+	result, err, _ := v.pending.Do(key, func() (any, error) {
+		root, err := os.OpenRoot(v.Root)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		children, err := fs.ReadDir(root.FS(), dir)
+		if err != nil {
+			return nil, err
+		}
+		d := &listing{files: map[string]file{}}
+		var previous map[string]*taterpak.Archive
+		if found != nil {
+			previous = found.packed
+		}
+		reserved := map[string]bool{}
+		var packed []string
+		for _, child := range children {
+			name := child.Name()
+			if strings.HasPrefix(name, ".") || strings.ContainsAny(name, "\\:") {
+				continue
+			}
+			reserved[strings.ToLower(name)] = true
+			if !child.IsDir() && !child.Type().IsRegular() {
+				continue
+			}
+			if child.Type().IsRegular() && strings.EqualFold(path.Ext(name), ".tpak") {
+				if !disabled {
+					packed = append(packed, name)
+				}
+				continue
+			}
+			info, err := child.Info()
+			if err != nil {
+				continue
+			}
+			d.files[name] = file{source: info, name: name, size: info.Size()}
+		}
+		if len(packed) > 0 {
+			d.packed = make(map[string]*taterpak.Archive, len(packed))
+		}
+		for _, p := range packed {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			rel := path.Join(dir, p)
+			a, err := taterpak.Refresh(ctx, v.Root, rel, previous[rel])
+			if err != nil {
+				continue
+			}
+			d.packed[rel] = a
+			collision := false
+			for _, m := range a.Members {
+				if reserved[strings.ToLower(m.Name)] {
+					collision = true
+				}
+			}
+			if collision {
+				continue
+			}
+			for _, m := range a.Members {
+				reserved[strings.ToLower(m.Name)] = true
+				d.files[m.Name] = file{source: a.Source, name: m.Name, size: m.Size, archive: a}
+			}
+		}
+		for name := range d.files {
+			d.names = append(d.names, name)
+		}
+		slices.Sort(d.names)
+		d.expires = time.Now().Add(30 * time.Second)
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		if v.dirs == nil {
+			v.dirs = map[string]*listing{}
+		}
+		if len(v.dirs) >= 512 {
+			for name, old := range v.dirs {
+				if time.Now().After(old.expires) {
+					delete(v.dirs, name)
+				}
+			}
+			if len(v.dirs) >= 512 {
+				clear(v.dirs)
+			}
+		}
+		v.dirs[key] = d
+		return d, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result.(*listing), nil
+}
+
+func (v *View) open(ctx context.Context, rel string, item file) (taterpak.ReadHandle, error) {
+	if item.archive != nil {
+		return v.Cache.Open(ctx, item.archive, item.name, true)
+	}
+	f, err := os.OpenInRoot(v.Root, rel)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(fi, item.source) || fi.Size() != item.size || !fi.ModTime().Equal(item.source.ModTime()) {
+		f.Close()
+		return nil, fs.ErrNotExist
+	}
+	return f, nil
+}

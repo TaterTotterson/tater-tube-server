@@ -3,6 +3,16 @@ DOCKER_IMAGE_TAG ?= latest
 
 .DEFAULT_GOAL := check
 
+.PHONY: build-taterpak test-taterpak
+build-taterpak:
+	cmake -S native/taterpak -B build/taterpak -DCMAKE_BUILD_TYPE=Release
+	cmake --build build/taterpak --parallel 3
+
+test-taterpak: build-taterpak
+	TATERPAK_WORKER="$(CURDIR)/build/taterpak/taterpak-worker" $(GO) test -count=1 \
+		./internal/taterpak ./internal/tatermount ./internal/gamelibrary ./internal/api \
+		-run 'Test(ArchiveRevision|Playback|RandomAndDisk|Corrupt|Reservations|ShareProjection|Packing|GamePacking|Managed|Switch|TaterFoil)'
+
 .PHONY: proto
 proto:
 	protoc --go_out=./internal/metadata/proto/ internal/metadata/proto/metadata.proto

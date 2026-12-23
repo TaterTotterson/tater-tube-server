@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -218,7 +220,8 @@ func setupAPIServer(
 	cacheSource *segcache.Source,
 ) *api.Server {
 	apiConfig := &api.Config{
-		Prefix: "/api",
+		Prefix:  "/api",
+		DataDir: filepath.Dir(configFile),
 	}
 
 	apiServer := api.NewServer(
@@ -240,8 +243,10 @@ func setupAPIServer(
 	)
 
 	apiServer.SetupRoutes(app)
-	if err := apiServer.StartTaterDisplayDiscovery(); err != nil {
-		slog.Warn("Companion Display discovery is unavailable", "error", err)
+	if !loopbackOnly() {
+		if err := apiServer.StartTaterDisplayDiscovery(); err != nil {
+			slog.Warn("Companion Display discovery is unavailable", "error", err)
+		}
 	}
 
 	// Add simple liveness endpoint for Docker health checks
@@ -356,6 +361,7 @@ func createHTTPServer(apiServer *api.Server, app *fiber.App, streamHandler *api.
 	).GetHTTPHandler()
 	taterTVStreamHTTPHandler := api.NewTaterTVStreamHandler(configGetter, streamTracker).GetHTTPHandler()
 	taterBumperStreamHTTPHandler := api.NewTaterBumperStreamHandler(configGetter, streamTracker).GetHTTPHandler()
+	foil := apiServer.TaterFoilHandler()
 
 	// Create a handler that routes between Stream and Fiber
 	mainHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -375,6 +381,11 @@ func createHTTPServer(apiServer *api.Server, app *fiber.App, streamHandler *api.
 			return
 		}
 
+		// Serve multi-gigabyte Switch packages without buffering in the Fiber adapter.
+		if strings.HasPrefix(path, api.FoilPath) {
+			foil.ServeHTTP(w, r)
+			return
+		}
 		// Route stream requests directly to stream handler
 		if isDirectFileStreamPath(path) {
 			streamHTTPHandler.ServeHTTP(w, r)
@@ -415,12 +426,25 @@ func createHTTPServer(apiServer *api.Server, app *fiber.App, streamHandler *api.
 
 	// Create and configure the HTTP server
 	return &http.Server{
-		Addr:         fmt.Sprintf(":%d", port),
+		Addr:         listenAddress(port),
 		Handler:      mainHandler,
 		IdleTimeout:  time.Minute * 5,
 		WriteTimeout: time.Minute * 30,
 		ReadTimeout:  time.Minute * 5,
 	}
+}
+
+// Allow isolated app tests without changing the normal LAN server or its
+// advertised host. A local test instance also skips display discovery.
+func loopbackOnly() bool {
+	return os.Getenv("TATER_TUBE_SERVER_LOOPBACK_ONLY") == "1"
+}
+
+func listenAddress(port int) string {
+	if loopbackOnly() {
+		return fmt.Sprintf("127.0.0.1:%d", port)
+	}
+	return fmt.Sprintf(":%d", port)
 }
 
 func isDirectFileStreamPath(path string) bool {

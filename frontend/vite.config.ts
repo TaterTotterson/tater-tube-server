@@ -28,7 +28,8 @@ export default defineConfig({
 		react(),
 		tailwindcss(),
 		VitePWA({
-			registerType: "prompt",
+			registerType: "autoUpdate",
+			injectRegister: "script",
 			includeAssets: [
 				"favicon.ico",
 				"favicon-16x16.png",
@@ -71,6 +72,8 @@ export default defineConfig({
 				],
 			},
 			workbox: {
+				skipWaiting: true,
+				clientsClaim: true,
 				navigateFallback: null,
 				// Exclude html: index.html must NOT be precached so every navigation
 				// reaches the network (and Authelia can check the session).
@@ -93,6 +96,10 @@ export default defineConfig({
 								statuses: [200],
 							},
 						},
+					},
+					{
+						urlPattern: ({ url }) => url.pathname === "/api/game-library/now-playing",
+						handler: "NetworkOnly",
 					},
 					// redirect: "manual" prevents the SW from following auth-proxy 302s
 					// cross-origin (which would CORS-fail). The opaque redirect is passed

@@ -325,6 +325,21 @@ func (s *Server) publicStream(c *fiber.Ctx) error {
 			stream.tracker.SetPlayerID(stream.id, c.Locals("publicPlayer").(string))
 			stream.tracker.SetCancelFunc(stream.id, cancel)
 		}
+		if c.Query("retro_output") == xboxRetroFormat {
+			if requested != "" || s.configManager == nil {
+				_ = stream.Close()
+				return c.SendStatus(400)
+			}
+			out, err := xboxPublic(ctx, effectiveFFmpegPath(s.configManager.GetConfig().Transcoding.FFmpegPath), stream)
+			if err != nil {
+				return c.SendStatus(503)
+			}
+			c.Response().Header.Del("Content-Length")
+			c.Response().Header.Del("Accept-Ranges")
+			c.Set("Content-Type", "video/x-msvideo")
+			c.Set("X-Tater-Output", xboxRetroFormat)
+			return c.SendStream(out)
+		}
 		return c.SendStream(stream, int(resp.ContentLength))
 	}
 	return c.SendStatus(502)

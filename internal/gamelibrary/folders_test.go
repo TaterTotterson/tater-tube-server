@@ -83,6 +83,64 @@ func TestSystemFolderRootAndOverrides(t *testing.T) {
 	}
 }
 
+func TestMicrosoftSystemFolders(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{
+		"microsoft/xbox/iso/stellar-netiso/Disc.CsO",
+		"microsoft/xbox/Disc 2.xiso",
+		"microsoft/xbox/games/Disc 3.iso",
+		"microsoft/xbox360/extra/Tools.zip",
+		"microsoft/xbox360/games/arcade/Update.bin",
+		"Collections/Mystery/Files.zip",
+		"Collections/NES/Game.nes",
+		"microsoft/msx2/Title.mx2",
+		"microsoft/msxplus/Game.rom",
+		"microsoft/msxturbor/Cart.rom",
+		"sony/psp/Handheld.cso",
+		"Unknown/Disc.cso",
+	} {
+		fixture(t, root, name, "data")
+	}
+	idx, err := Scan(Settings{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Folder{
+		{"Collections/Mystery", "", 1},
+		{"Collections/NES", "nes", 1},
+		{"Unknown", "", 1},
+		{"microsoft/msx2", "msx", 1},
+		{"microsoft/msxplus", "msx", 1},
+		{"microsoft/msxturbor", "msx", 1},
+		{"microsoft/xbox", "xbox", 3},
+		{"microsoft/xbox360", "xbox360", 0},
+		{"sony/psp", "psp", 1},
+	}
+	if !slices.Equal(idx.Folders, want) || len(idx.Catalog.Games) != 8 || idx.Skipped != 2 {
+		t.Fatalf("incorrect system groups: %+v, games %d, skipped %d", idx.Folders, len(idx.Catalog.Games), idx.Skipped)
+	}
+	for _, g := range idx.Catalog.Games {
+		switch g.Files[0].Name {
+		case "Disc.CsO":
+			if g.System != "xbox" || g.Folder != "iso/stellar-netiso" || len(idx.manageable(g)) != 1 {
+				t.Fatalf("wrong Xbox CSO handling: %+v", g)
+			}
+		case "Handheld.cso":
+			if g.System != "psp" || len(idx.manageable(g)) != 0 {
+				t.Fatalf("wrong PSP CSO handling: %+v", g)
+			}
+		}
+	}
+	ignored, err := Scan(Settings{Root: root, Mappings: map[string]string{"microsoft": "ignore", "Unknown": "xbox"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ignored.Catalog.Games) != 3 || !slices.Contains(ignored.Folders, Folder{"microsoft", "", 0}) ||
+		!slices.ContainsFunc(ignored.Catalog.Games, func(g Game) bool { return g.System == "xbox" && g.Files[0].Name == "Disc.cso" }) {
+		t.Fatalf("explicit choices not respected: %+v", ignored.Folders)
+	}
+}
+
 func TestCustomSystemGroupsPreserveDistinctFormats(t *testing.T) {
 	root := t.TempDir()
 	fixture(t, root, "Cartridges/Blue/One.nes", "rom")

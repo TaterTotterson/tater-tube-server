@@ -1,0 +1,7 @@
+#!/usr/bin/with-contenv bash
+set -eu
+# Processor containers must never start a share.
+if [[ "${TATER_TUBE_MODE:-server}" == "processor" ]]; then
+    exec sleep infinity
+fi
+exec /app/tater-netiso "$(id -u abc)"

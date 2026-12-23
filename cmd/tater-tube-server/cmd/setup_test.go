@@ -23,3 +23,14 @@ func TestIsDirectFileStreamPath(t *testing.T) {
 		})
 	}
 }
+
+func TestLoopbackOnly(t *testing.T) {
+	t.Setenv("TATER_TUBE_SERVER_LOOPBACK_ONLY", "")
+	if listenAddress(8123) != ":8123" {
+		t.Fatal("default LAN listener changed")
+	}
+	t.Setenv("TATER_TUBE_SERVER_LOOPBACK_ONLY", "1")
+	if listenAddress(8123) != "127.0.0.1:8123" {
+		t.Fatal("isolated mode must listen only on localhost")
+	}
+}

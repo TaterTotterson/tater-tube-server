@@ -13,15 +13,39 @@ import (
 	"time"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/background"
+	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
 )
 
 type Library struct {
-	mu      sync.Mutex
-	idx     *Index
-	covers  *coverBatch
-	dir     string
-	running bool
-	failure string
+	packing           Packing
+	stopPack          context.CancelFunc
+	Paks              taterpak.Store
+	mu                sync.Mutex
+	idx               *Index
+	settings          *Settings
+	covers            *coverBatch
+	dir               string
+	active            *scanTask
+	fullAt, checkedAt time.Time
+	failure           string
+}
+
+type scanTask struct {
+	manual bool
+	quick  bool
+	cancel context.CancelFunc
+}
+
+// Explicit saves must finish applying their settings. A scheduled refresh
+// can yield to a user action against the last published catalog.
+func (l *Library) saving() bool { return l.active != nil && l.active.manual }
+
+// Called with l.mu held, only after the incoming request is accepted.
+func (l *Library) stopRefresh() {
+	if l.active != nil {
+		l.active.cancel()
+		l.active = nil
+	}
 }
 
 type coverBatch struct {
@@ -30,25 +54,48 @@ type coverBatch struct {
 }
 
 type Dashboard struct {
-	Covers   CoverProgress `json:"covers"`
-	Settings Settings      `json:"settings"`
-	Folders  []Folder      `json:"folders"`
-	Systems  []System      `json:"systems"`
-	Games    int           `json:"games"`
-	BIOS     int           `json:"biosCount"`
-	Skipped  int           `json:"skipped"`
-	Scanned  time.Time     `json:"scanned"`
-	Running  bool          `json:"running"`
-	Failure  string        `json:"failure"`
+	PackingRevision string          `json:"packingRevision"`
+	Storage         []SystemStorage `json:"storage"`
+	Packing         Packing         `json:"packing"`
+	Cache           taterpak.Stats  `json:"cache"`
+	TaterMount      bool            `json:"taterMount"`
+	Archives        int             `json:"archives"`
+	Worker          bool            `json:"taterpakAvailable"`
+	SwitchKeysReady bool            `json:"switchKeysReady"`
+	Covers          CoverProgress   `json:"covers"`
+	Settings        Settings        `json:"settings"`
+	Folders         []Folder        `json:"folders"`
+	Systems         []System        `json:"systems"`
+	Games           int             `json:"games"`
+	BIOS            int             `json:"biosCount"`
+	Skipped         int             `json:"skipped"`
+	Scanned         time.Time       `json:"scanned"`
+	Running         bool            `json:"running"`
+	Checking        bool            `json:"checking"`
+	Checked         time.Time       `json:"checked"`
+	Saving          bool            `json:"saving"`
+	Failure         string          `json:"failure"`
 }
 
 func (l *Library) Dashboard() Dashboard {
 	l.mu.Lock()
-	d := Dashboard{Settings: Settings{Automatic: true}, Systems: Systems, Running: l.running, Failure: l.failure}
+	d := Dashboard{Settings: Settings{Automatic: true}, Systems: Systems, Running: l.active != nil, Saving: l.saving(), Failure: l.failure}
+	d.Packing = l.packing
+	d.Checking = l.active != nil && l.active.quick
+	d.Checked = l.checkedAt
+	d.Cache = l.Paks.Stats()
 	idx, batch := l.idx, l.covers
+	if l.settings != nil {
+		d.Settings = *l.settings
+	}
 	l.mu.Unlock()
+	d.Worker = taterpak.Available()
 	if idx != nil {
-		d.Settings = idx.Settings
+		if idx.managed != nil {
+			d.PackingRevision = idx.managed.revision
+			d.Storage = idx.managed.summary
+		}
+		d.Archives = idx.Archives
 		d.Covers = idx.artwork.snapshot()
 		d.Covers.Downloading = batch != nil
 		d.Folders = idx.Folders
@@ -97,23 +144,54 @@ func store(file string, v any) error {
 	return write(file, data)
 }
 
+// MigrateStorage copies an older game store to its permanent location. Publish
+// the copy after all files are in place so an interrupted copy can be retried.
+func MigrateStorage(dir, legacyDir string) error {
+	if dir == legacyDir {
+		return nil
+	}
+	if info, err := os.Stat(dir); err == nil {
+		if !info.IsDir() {
+			return &fs.PathError{Op: "open game library", Path: dir, Err: fs.ErrInvalid}
+		}
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if _, err := os.Stat(legacyDir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(dir), ".games-migration-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := os.CopyFS(stage, os.DirFS(legacyDir)); err != nil {
+		return err
+	}
+	return os.Rename(stage, dir)
+}
+
 // One immutable snapshot serves readers while a replacement is built.
 func (l *Library) Start(dir string, requested *Settings) bool {
 	return l.StartManual(context.Background(), dir, requested)
 }
 
 func (l *Library) StartManual(ctx context.Context, dir string, requested *Settings) bool {
-	return l.start(ctx, dir, requested, nil)
+	return l.start(ctx, dir, requested, nil, false)
 }
 
-func (l *Library) StartAutomatic(ctx context.Context, dir string, playback background.Playback) bool {
-	return l.start(ctx, dir, nil, playback)
+func (l *Library) StartBackground(ctx context.Context, dir string, playback background.Playback) bool {
+	return l.start(ctx, dir, nil, playback, false)
 }
 
-func (l *Library) start(ctx context.Context, dir string, requested *Settings, playback background.Playback) bool {
+func (l *Library) start(ctx context.Context, dir string, requested *Settings, playback background.Playback, scheduled bool) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.running {
+	if l.packing.Running || l.saving() || (requested == nil && l.active != nil) {
 		return false
 	}
 	if requested == nil && l.covers != nil {
@@ -121,7 +199,15 @@ func (l *Library) start(ctx context.Context, dir string, requested *Settings, pl
 		return true
 	}
 	var cfg Settings
-	if requested != nil {
+	quick := false
+	if scheduled {
+		kind := l.due(time.Now())
+		if kind == noScan || l.dir != dir || ctx.Err() != nil {
+			return false
+		}
+		quick = kind == checkFolders
+		cfg = *l.settings
+	} else if requested != nil {
 		cfg = *requested
 	} else {
 		if l.dir == dir && l.idx != nil && (!l.idx.Settings.Automatic || l.idx.Settings.Root == "") && l.failure == "" {
@@ -138,46 +224,94 @@ func (l *Library) start(ctx context.Context, dir string, requested *Settings, pl
 	}
 	if l.dir != dir {
 		l.idx = nil
+		l.settings = nil
 		l.dir = dir
 	}
-	l.running = true
+	if requested == nil {
+		l.settings = &cfg
+	}
+	l.stopRefresh()
+	scanCtx, cancel := context.WithCancel(ctx)
+	task := &scanTask{manual: requested != nil, quick: quick, cancel: cancel}
+	l.active = task
 	l.failure = ""
 	previous := l.covers
 	if previous != nil {
 		previous.cancel()
 	}
-	go l.scanAndDownload(ctx, dir, cfg, requested != nil, playback, previous)
+	go l.scanAndDownload(ctx, scanCtx, dir, cfg, task, playback, previous)
 	return true
 }
 
-func (l *Library) scanAndDownload(ctx context.Context, dir string, cfg Settings, manual bool, playback background.Playback, previous *coverBatch) {
+func (l *Library) scanAndDownload(parent, ctx context.Context, dir string, cfg Settings, task *scanTask, playback background.Playback, previous *coverBatch) {
+	defer task.cancel()
 	if previous != nil {
 		<-previous.done
 	}
-	idx, err := scan(cfg, playback.Checkpoint(ctx))
-	if err == nil && manual && ctx.Err() == nil {
-		err = store(filepath.Join(dir, "settings.json"), cfg)
+	lastIndex, _ := l.Snapshot()
+	if task.manual {
+		lastIndex = nil
+	} else if lastIndex == nil && cfg.Root != "" {
+		if cached := loadCatalog(dir, cfg); cached != nil {
+			l.mu.Lock()
+			if l.active == task && ctx.Err() == nil {
+				l.idx = cached
+				l.Paks.Configure(cfg.TaterPak)
+				lastIndex = cached
+			}
+			l.mu.Unlock()
+		}
+	}
+	var idx *Index
+	var err error
+	if task.quick {
+		idx, err = checkChanges(ctx, lastIndex, playback.Checkpoint(ctx))
+	} else {
+		idx, err = scan(ctx, cfg, playback.Checkpoint(ctx), lastIndex)
+	}
+	if err == nil && idx != nil && ctx.Err() == nil {
+		err = idx.readRecords(ctx, dir, lastIndex, nil)
+	}
+	var snapshot []byte
+	if err == nil && idx != nil && ctx.Err() == nil {
+		snapshot = idx.prepareCatalog()
 	}
 	l.mu.Lock()
-	l.running = false
+	// A canceled filesystem call can return after its replacement. It must
+	// never publish or clear a newer task.
+	if l.active != task {
+		l.mu.Unlock()
+		return
+	}
+	l.active = nil
 	if ctx.Err() != nil {
 		l.mu.Unlock()
 		return
 	}
-	if err != nil {
-		l.failure = err.Error()
-		if l.idx == nil && !manual {
-			l.idx = &Index{Settings: cfg}
-		}
+	if err == nil && idx == nil {
+		l.finishedScan(true)
 		l.mu.Unlock()
 		return
 	}
+	if err == nil && task.manual {
+		err = store(filepath.Join(dir, "settings.json"), cfg)
+	}
+	if err != nil {
+		l.failure = err.Error()
+		l.finishedScan(task.quick)
+		l.mu.Unlock()
+		return
+	}
+	idx.saveCatalog(dir, snapshot)
+	l.finishedScan(task.quick)
 	l.idx = idx
+	l.Paks.Configure(cfg.TaterPak)
+	l.settings = &idx.Settings
 	if !cfg.SaveCovers || len(idx.covers) == 0 {
 		l.mu.Unlock()
 		return
 	}
-	coverCtx, cancel := context.WithCancel(ctx)
+	coverCtx, cancel := context.WithCancel(parent)
 	batch := &coverBatch{cancel: cancel, done: make(chan struct{})}
 	l.covers = batch
 	l.mu.Unlock()

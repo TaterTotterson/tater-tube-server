@@ -18,10 +18,12 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/health"
 	"github.com/TaterTotterson/tater-tube-server/internal/importer"
 	"github.com/TaterTotterson/tater-tube-server/internal/metadata"
+	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
 	"github.com/TaterTotterson/tater-tube-server/internal/nzbfilesystem"
 	"github.com/TaterTotterson/tater-tube-server/internal/nzbfilesystem/segcache"
 	"github.com/TaterTotterson/tater-tube-server/internal/pool"
 	"github.com/TaterTotterson/tater-tube-server/internal/progress"
+	"github.com/TaterTotterson/tater-tube-server/internal/taterfoil"
 	"github.com/TaterTotterson/tater-tube-server/internal/updater"
 	"github.com/TaterTotterson/tater-tube-server/internal/version"
 	"github.com/gofiber/fiber/v2"
@@ -35,6 +37,7 @@ import (
 type Config struct {
 	Prefix    string // API path prefix (default: "/api")
 	Processor bool
+	DataDir   string // Persistent directory containing config.yaml
 }
 
 // DefaultConfig returns default API configuration
@@ -48,6 +51,9 @@ func DefaultConfig() *Config {
 type Server struct {
 	retroArt            retroArtState
 	games               gamelibrary.Library
+	gamePlayback        gamePlaybackTracker
+	foil                taterfoil.Store
+	gameStorageErr      error
 	publicAccessMu      sync.Mutex
 	publicVideo         publicVideoCache
 	config              *Config
@@ -223,7 +229,7 @@ func NewServer(
 			go server.runProcessorReporting(localScanCtx)
 		}
 		if !server.config.Processor {
-			go server.runGameLibrary(localScanCtx)
+			server.startGameLibrary(localScanCtx)
 		}
 		go server.runLocalLibraryScanner(localScanCtx)
 		go server.runLocalLibraryMonitor(localScanCtx)
@@ -325,6 +331,9 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Post("/arrs/webhook", s.handleArrsWebhook)
 	api.Get("/tater/server", s.handleTaterServerInfo)
 	api.Post("/tater/players/pair", s.handleTaterPairPlayer)
+	xbox := netISOService{socket: netiso.Socket, root: netiso.ShareRoot(netiso.Root)}
+	api.Get("/v1/player/netiso", xbox.player(s))
+	api.Post("/v1/player/games/playback", s.handleGamePlaybackReport)
 	s.setupGamePlayers(api)
 	s.setupPublicAccessPlayers(api)
 	api.Get("/v1/player/home", s.handleTaterPlayerHome)
@@ -382,8 +391,27 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 
 	api.Get("/public-access", s.handlePublicAccess)
 	api.Post("/public-access", s.handlePublicAccess)
+	api.Get("/game-library/netiso", xbox.settings)
+	api.Post("/game-library/netiso", xbox.settings)
+	mister := netISOService{socket: netiso.Socket, route: netiso.MiSTerPath}
+	api.Get("/game-library/mister", mister.settings)
+	api.Post("/game-library/mister", mister.settings)
+	connectX := netISOService{socket: netiso.Socket, route: netiso.ConnectXPath}
+	api.Get("/game-library/xbox360", connectX.settings)
+	api.Post("/game-library/xbox360", connectX.settings)
+	romShare := netISOService{socket: netiso.Socket, route: netiso.ROMSharePath}
+	api.Get("/game-library/rom-share", romShare.settings)
+	api.Post("/game-library/rom-share", romShare.settings)
+	api.Get("/game-library/tater-foil", s.foilSettings)
+	api.Post("/game-library/tater-foil", s.foilSettings)
 	api.Get("/game-library", s.handleGameDashboard)
 	api.Post("/game-library", s.handleGameDashboard)
+	api.Get("/game-library/now-playing", s.handleActiveGames)
+	api.Get("/game-library/now-playing/artwork/:id", s.handleActiveGameArtwork)
+	api.Post("/game-library/taterpak", s.handleGamePacking)
+	api.Get("/game-library/taterpak", s.handleGamePacking)
+	api.Post("/game-library/taterpak/switch-keys", s.handleSwitchKeysUpload)
+	api.Get("/game-library/taterpak/:id/:format", s.handleGameDownload)
 	api.Get("/tater/players", s.handleTaterPlayers)
 	api.Post("/tater/players/codes", s.handleTaterCreatePairingCode)
 	api.Patch("/tater/players/:id", s.handleTaterUpdatePlayer)

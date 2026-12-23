@@ -5,7 +5,6 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { Layout } from "./components/layout/Layout";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
-import { PWAUpdatePrompt } from "./components/ui/PWAUpdatePrompt";
 import { ToastContainer } from "./components/ui/ToastContainer";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ModalProvider } from "./contexts/ModalContext";
@@ -105,7 +104,6 @@ function App() {
 								</div>
 							</ErrorBoundary>
 							<ToastContainer />
-							<PWAUpdatePrompt />
 						</BrowserRouter>
 					</AuthProvider>
 				</ModalProvider>

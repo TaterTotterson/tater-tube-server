@@ -33,6 +33,7 @@ example/
 
 /tater-tube-server
 /tater-tube-server.exe
+/build/taterpak/
 *.db*
 *node_modules*
 .git

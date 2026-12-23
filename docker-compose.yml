@@ -4,6 +4,32 @@ services:
     container_name: tater-tube-server
     volumes:
       - ./config:/config
+      # Optional scanned ROM library. Keep :ro for playback and downloads.
+      # Remove :ro for in-place packing or ROM Share uploads.
+      # - /path/to/roms:/media/roms:ro
+      # Optional Xbox NetISO. Mount only the Xbox disc image folder.
+      # - /path/to/xbox-games:/xbox:ro
+      # Optional Aurora ConnectX. Keep each GoD package next to its .data folder.
+      # - /path/to/roms/microsoft/xbox360/games:/xbox360/games:ro
+      # Optional MiSTer. Map the folder containing SNES, NES, PSX, etc.
+      # - /path/to/mister-games:/mister/games:ro
+      # Optional writable location for the TaterPak cache.
+      # - /path/to/ssd-cache:/cache
+      # Optional alternative to uploading prod.keys in the TaterPak dashboard.
+      # - /path/to/prod.keys:/run/secrets/prod.keys:ro
+    # Configure /cache under TaterPak → Playback & cache. For HTTP only, omit TATERMOUNT,
+    # devices and cap_add. The FUSE options below are for virtual SMB shares.
+    # environment:
+    #   TATERMOUNT: "1"
+    #   TATERPAK_SWITCH_KEYS: /run/secrets/prod.keys
+    # devices:
+    #   - /dev/fuse:/dev/fuse
+    # cap_add:
+    #   - SYS_ADMIN
     ports:
       - "8080:8080"
+      # ROM Share, MiSTer, Xbox NetISO and Xbox 360 use one LAN port. Choose an IP where 445 is free.
+      # For ConnectX, the container must see the console's own source IP.
+      # - "LAN_IP:445:445/tcp"
+      # On Unraid use Custom: br0 and a fixed IP for Tater. See docker/README.md.
     restart: unless-stopped

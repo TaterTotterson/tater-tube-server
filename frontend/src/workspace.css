@@ -688,6 +688,11 @@
 	background: #0b182598;
 	box-shadow: 0 4px 14px #0309114a;
 }
+.playing-game-icon {
+	display: grid;
+	place-items: center;
+	color: #ffb27b;
+}
 .playing-preview {
 	display: none;
 }
@@ -817,17 +822,6 @@
 	background: var(--tube-tint);
 	color: var(--tube-hot);
 	border-radius: 8px;
-}
-@media (max-width: 580px) {
-	.tube-mapping {
-		flex-wrap: wrap;
-	}
-	.tube-mapping > svg {
-		display: none;
-	}
-	.tube-mapping .select {
-		width: 100%;
-	}
 }
 
 .tube-state {

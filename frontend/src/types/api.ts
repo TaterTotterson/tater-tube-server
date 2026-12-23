@@ -400,6 +400,17 @@ export interface ProviderStatus {
 	quota_exceeded?: boolean;
 }
 
+export interface ActiveGame {
+	session_id: string;
+	player_id: string;
+	player_name: string;
+	title: string;
+	system: string;
+	system_label: string;
+	artwork_id?: string;
+	elapsed_seconds: number;
+}
+
 export interface ActiveStream {
 	seek_preview?: string;
 	media_title?: string;

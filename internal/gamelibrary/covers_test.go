@@ -287,7 +287,7 @@ func TestGameScanDownloadsAllMissingCoversInBackground(t *testing.T) {
 	require.False(t, lib.Dashboard().Running)
 	require.True(t, lib.Dashboard().Covers.Downloading)
 	// A periodic scan must leave the in-progress pass alone.
-	require.True(t, lib.StartAutomatic(ctx, dir, func() bool { return true }))
+	require.True(t, lib.StartBackground(ctx, dir, func() bool { return true }))
 	close(release)
 	require.Eventually(t, func() bool { return !lib.Dashboard().Covers.Downloading }, 2*time.Second, 5*time.Millisecond)
 	status := lib.Dashboard().Covers
@@ -305,7 +305,7 @@ func TestGameScanDownloadsAllMissingCoversInBackground(t *testing.T) {
 
 	// Later automatic scans reuse saved art and remember provider misses.
 	fixture(t, root, "NES/New.nes", "game")
-	require.True(t, lib.StartAutomatic(ctx, dir, nil))
+	require.True(t, lib.StartBackground(ctx, dir, nil))
 	require.Eventually(t, func() bool {
 		status := lib.Dashboard()
 		return !status.Running && !status.Covers.Downloading

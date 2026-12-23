@@ -46,4 +46,13 @@ if [[ "${TATER_TUBE_MODE:-server}" == "processor" ]]; then
     exec s6-setuidgid abc /app/tater-tube-server processor --config=/config/processor/config.yaml
 fi
 
+if [[ "${TATERMOUNT:-0}" == "1" ]]; then
+    install -d -m 0755 /run/tatermount
+    for target in /run/tatermount/mister /run/tatermount/xbox /run/tatermount/media/roms; do
+        if mountpoint -q "$target"; then
+            fusermount3 -uz "$target" || exit 1
+        fi
+        install -d -o abc -m 0755 "$target"
+    done
+fi
 exec s6-setuidgid abc /app/tater-tube-server serve --config=/config/config.yaml

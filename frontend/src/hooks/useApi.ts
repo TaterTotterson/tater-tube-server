@@ -370,6 +370,14 @@ export const useActiveStreams = () => {
 	});
 };
 
+export const useActiveGames = () => {
+	return useQuery({
+		queryKey: ["game-library", "now-playing"],
+		queryFn: () => apiClient.getActiveGames(),
+		refetchInterval: 3000,
+	});
+};
+
 export const useStreamHistory = () => {
 	return useQuery({
 		queryKey: ["files", "streams", "history"],

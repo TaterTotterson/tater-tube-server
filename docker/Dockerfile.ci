@@ -17,6 +17,15 @@ RUN apt-get -o Acquire::Retries=3 update && \
     apt-get -o Acquire::Retries=3 install --reinstall mime-support -y && \
     rm -rf /var/lib/apt/lists/*
 
+# Isolate native codec dependencies from the Go toolchain.
+FROM custom-base AS taterpak-builder
+RUN apt-get -o Acquire::Retries=3 update && \
+    apt-get install -y --no-install-recommends cmake g++ make libzstd-dev liblz4-dev \
+        libflac-dev libogg-dev libssl-dev zlib1g-dev
+COPY native/taterpak /codec
+RUN cmake -S /codec -B /build -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build /build --parallel 2 && strip /build/taterpak-worker
+
 # Backend build stage with Debian for reliable ARM64 QEMU support
 FROM golang:1.26-bookworm AS backend-builder
 
@@ -63,6 +72,10 @@ RUN --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
     -ldflags "-linkmode external -extldflags \"-static\" -X 'github.com/TaterTotterson/tater-tube-server/internal/version.Version=${VERSION}' -X 'github.com/TaterTotterson/tater-tube-server/internal/version.GitCommit=${COMMIT}' -X 'github.com/TaterTotterson/tater-tube-server/internal/version.Timestamp=${BUILD_TIMESTAMP}'" \
     -o tater-tube-server cmd/tater-tube-server/main.go
 
+# A small local controller keeps Samba privileges separate from the dashboard.
+RUN --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -o /app/tater-netiso ./cmd/tater-netiso
+
 # Final stage - use custom base image with pre-installed packages
 ARG TARGETARCH
 FROM custom-base
@@ -85,6 +98,9 @@ WORKDIR /app
 
 # Copy web binary from builder
 COPY --from=backend-builder /app/tater-tube-server /app/tater-tube-server
+COPY --from=backend-builder /app/tater-netiso /app/tater-netiso
+COPY --from=taterpak-builder /build/taterpak-worker /usr/local/bin/taterpak-worker
+COPY --from=taterpak-builder /codec/licenses/ /usr/local/share/licenses/taterpak/
 COPY --from=backend-builder /app/frontend/dist ./frontend/dist
 
 # Install required packages for runtime (mime-support already in custom-base)
@@ -107,8 +123,13 @@ RUN apt-get update && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
         "${media_ffmpeg_vendor}-ffmpeg8" \
+        samba fuse3 libflac8 libogg0 liblz4-1 libzstd1 libssl3 zlib1g python3 python3-pip mame-tools \
         v4l-utils \
         vainfo && \
+    echo user_allow_other >> /etc/fuse.conf && \
+    useradd --system --no-create-home --shell /usr/sbin/nologin tatermister && \
+    useradd --system --no-create-home --shell /usr/sbin/nologin tater360 && \
+    useradd --system --no-create-home --shell /usr/sbin/nologin taterroms && \
     ln -sf "/usr/lib/${media_ffmpeg_vendor}-ffmpeg/ffmpeg" /usr/local/bin/tater-ffmpeg && \
     ln -sf "/usr/lib/${media_ffmpeg_vendor}-ffmpeg/ffprobe" /usr/local/bin/tater-ffprobe && \
     ln -sf "/usr/lib/${media_ffmpeg_vendor}-ffmpeg/ffmpeg" /usr/local/bin/ffmpeg && \
@@ -158,6 +179,9 @@ RUN apt-get update && \
     install -m 0644 /tmp/Anime4K_Upscale_CNN_x2_L.glsl /usr/share/tater-tube-server/ai-upscaling/Anime4K_Upscale_CNN_x2_L.glsl && \
     rm -f /tmp/FSRCNNX_x2_8-0-4-1.glsl /tmp/FSRCNNX_x2_16-0-4-1.glsl /tmp/ArtCNN_C4F16.glsl /tmp/ArtCNN_C4F16_DS.glsl /tmp/ArtCNN_C4F32.glsl /tmp/Anime4K_Upscale_CNN_x2_M.glsl /tmp/Anime4K_Upscale_CNN_x2_L.glsl && \
     rm -rf /var/lib/apt/lists/*
+
+# Revision 4 Switch archives use NSZ for verified reconstruction.
+RUN python3 -m pip install --no-cache-dir nsz==5.0.0 && nsz --help >/dev/null
 
 # Fail image builds if the bundled FFmpeg loses a required portable filter or,
 # on x86_64, one of the advertised hardware backends.

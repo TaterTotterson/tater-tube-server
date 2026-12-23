@@ -1,58 +1,150 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Folder, FolderOpen, Plus, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Archive, Folder, FolderOpen, Plus, RefreshCw } from "lucide-react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { apiClient } from "../../api/client";
 import { useConfirm } from "../../contexts/ModalContext";
-import { useGameLibrary } from "../../hooks/useWorkspace";
+import { useGameSettings } from "../../hooks/useGameSettings";
+import { scanIntervals } from "../../lib/taterpak";
 import type { GameDashboard, GameSettings } from "../../types/config";
 import { ConfigMiniTabs } from "./ConfigMiniTabs";
 import { FolderPickerModal } from "./FolderPickerModal";
+import { GameSharing } from "./GameSharing";
+import { folderSystemIcon, SystemIcon } from "./TaterPakSystemIcon";
+import "./TaterPakManager.css";
+import "./GameLibrary.css";
+import { TaterFoil } from "./TaterFoil";
 
 export function GameLibrary() {
-	const client = useQueryClient();
-	const [tab, setTab] = useState<"systems" | "folders" | "options">();
+	const [params] = useSearchParams();
+	const [tab, setTab] = useState<
+		| "systems"
+		| "folders"
+		| "options"
+		| "netiso"
+		| "mister"
+		| "xbox360"
+		| "rom-share"
+		| "switch"
+		| undefined
+	>(
+		params.get("section") === "switch"
+			? "switch"
+			: params.get("section") === "scanning"
+				? "options"
+				: undefined,
+	);
 	const [draft, setDraft] = useState<GameSettings>();
 	const [picker, setPicker] = useState<"root" | "bios">();
-	const [params] = useSearchParams();
 	const [review, setReview] = useState(() => params.has("review"));
 	const { confirmAction } = useConfirm();
-	const query = useGameLibrary(true, tab === "options");
-	const save = useMutation({
-		mutationFn: (settings: GameSettings) => apiClient.gameLibrary(settings),
-		onSuccess: (next: GameDashboard) => {
-			client.setQueryData(["game-library"], next);
-		},
-	});
-	const data = query.data;
-	useEffect(() => {
-		if (save.isSuccess && !data?.running && !data?.failure) {
+	const { data, saving, scanStatus, submit, failure } = useGameSettings(
+		draft,
+		() => {
 			setDraft(undefined);
-			setTab((previous) => (previous === "options" ? previous : undefined));
+			setTab((previous) =>
+				previous === "options" ||
+				previous === "netiso" ||
+				previous === "mister" ||
+				previous === "rom-share" ||
+				previous === "switch" ||
+				previous === "xbox360"
+					? previous
+					: undefined,
+			);
 			setReview(false);
-			save.reset();
-		}
-	}, [save.isSuccess, data?.running, data?.failure, save.reset]);
-	if (!data) return <output>{query.error?.message || "Loading game library…"}</output>;
+		},
+		tab === "options",
+	);
+	if (!data) return <output>{failure || "Loading game library…"}</output>;
 	const view = tab ?? (data.settings.root ? "systems" : "folders");
+	const sharing =
+		view === "netiso" || view === "mister" || view === "xbox360" || view === "rom-share";
 	const cfg = draft ?? data.settings;
-	const busy = save.isPending || data.running;
+	const { hours, minutes } = scanIntervals(cfg);
+	const fullScanRunning = data.running && !data.checking;
+
 	const rootChanged = cfg.root !== data.settings.root;
 	const rows = rootChanged ? [] : (data.folders ?? []);
 	const mappings = cfg.mappings || {};
 	const unresolved = rows.filter((f) => !f.match && !mappings[f.path]).length;
 	const shown = rows.filter((f) => !review || (!f.match && !data.settings.mappings?.[f.path]));
-	const failure = save.error?.message || query.error?.message || data.failure;
+
+	const showMatching = view === "systems" && !rootChanged && !!data.settings.root;
+	const catalogUpdated =
+		data.scanned && !data.scanned.startsWith("0001")
+			? "Last catalog update " + new Date(data.scanned).toLocaleString()
+			: "";
+	const scanActions = (
+		<>
+			<button
+				type="button"
+				className={showMatching ? "pak-button pak-primary" : "btn btn-primary"}
+				disabled={
+					saving ||
+					(fullScanRunning && !draft) ||
+					data.packing?.running ||
+					(!cfg.root && !data.settings.root)
+				}
+				onClick={async () => {
+					if (
+						rootChanged &&
+						data.settings.root &&
+						!(await confirmAction(
+							cfg.root ? "Change ROM folder?" : "Disable game sharing?",
+							cfg.root
+								? "Your folder assignments will reset when you change the ROM folder. Your files will stay in place."
+								: "Paired players will no longer see this library. Saved games will stay on the server.",
+							{
+								type: "warning",
+								confirmText: cfg.root ? "Change and scan" : "Disable sharing",
+							},
+						))
+					)
+						return;
+					await submit({
+						...cfg,
+						taterpak: data.settings.taterpak,
+						mappings: rootChanged ? {} : mappings,
+					});
+				}}
+			>
+				<RefreshCw size={16} className={data.running ? "animate-spin" : ""} />
+				{saving
+					? "Saving…"
+					: fullScanRunning && !draft
+						? "Scanning…"
+						: cfg.root
+							? draft
+								? "Save and scan"
+								: "Scan now"
+							: "Disable library"}
+			</button>
+			{draft && (
+				<button
+					type="button"
+					className={showMatching ? "pak-button" : "btn btn-ghost"}
+					onClick={() => setDraft(undefined)}
+				>
+					Reset form
+				</button>
+			)}
+		</>
+	);
+
 	return (
 		<div className="space-y-4">
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="tube-muted">
 					In Retro, pair once in Settings → Tater Tube Server, then open Game Center.
 				</span>
-				<Link className="btn" to="/config/players?pair=games">
-					<Plus size={16} />
-					Pair player
-				</Link>
+				<div className="flex flex-wrap gap-2">
+					<Link className="btn" to="/config/taterpak">
+						<Archive size={16} /> TaterPak
+					</Link>
+					<Link className="btn" to="/config/players?pair=games">
+						<Plus size={16} />
+						Pair player
+					</Link>
+				</div>
 			</div>
 			<ConfigMiniTabs
 				label="Game library sections"
@@ -60,11 +152,33 @@ export function GameLibrary() {
 					{ id: "systems", label: "Systems", count: unresolved || undefined },
 					{ id: "folders", label: "ROM & BIOS folders" },
 					{ id: "options", label: "Scanning & covers" },
+					{ id: "rom-share", label: "ROM Share", icon: <Folder size={16} /> },
+					{ id: "netiso", label: "Xbox NetISO", icon: <SystemIcon id="xbox" compact /> },
+					{ id: "xbox360", label: "Xbox 360", icon: <SystemIcon id="xbox360" compact /> },
+					{ id: "mister", label: "MiSTer", icon: <SystemIcon id="mister" compact /> },
+					{ id: "switch", label: "Switch", icon: <SystemIcon id="switch" compact /> },
 				]}
 				activeTab={view}
 				onChange={setTab}
 			/>
-			<fieldset className="space-y-4" disabled={busy}>
+			{sharing && <GameSharing key={view} service={view} />}
+			{view === "switch" && (
+				<TaterFoil
+					library={data}
+					scanStatus={scanStatus}
+					failure={failure}
+					dirty={!!draft}
+					busy={saving || !!data.packing?.running}
+					onFolders={() => setTab(data.settings.root ? "systems" : "folders")}
+					onAuto={(path) => {
+						const mappings = { ...data.settings.mappings };
+						delete mappings[path];
+						void submit({ ...data.settings, mappings });
+					}}
+				/>
+			)}
+			<fieldset className="space-y-4" hidden={sharing || view === "switch"}>
+				{scanStatus && <output className="tube-muted text-sm">{scanStatus}</output>}
 				{view === "folders" && (
 					<section className="workspace-panel space-y-4">
 						<p className="tube-muted">
@@ -93,6 +207,7 @@ export function GameLibrary() {
 				)}
 				{view === "options" && (
 					<section className="workspace-panel space-y-4">
+						<h2 className="font-semibold">Scan schedule</h2>
 						<label className="flex items-center gap-3 text-sm">
 							<input
 								type="checkbox"
@@ -100,8 +215,68 @@ export function GameLibrary() {
 								checked={cfg.automatic}
 								onChange={(e) => setDraft({ ...cfg, automatic: e.target.checked })}
 							/>
-							Check for changes every 10 minutes
+							Schedule library scans
 						</label>
+						<div className="grid gap-4 sm:grid-cols-2">
+							<div>
+								<label htmlFor="full-scan-hours" className="label font-semibold">
+									Full library scan
+								</label>
+								<select
+									id="full-scan-hours"
+									className="select select-bordered w-full"
+									value={hours}
+									disabled={!cfg.automatic}
+									onChange={(e) => setDraft({ ...cfg, fullScanHours: Number(e.target.value) })}
+								>
+									{Array.from(new Set([1, 3, 6, 12, 24, 48, 168, hours])).map((n) => (
+										<option key={n} value={n}>
+											{n === 1 ? "Every hour" : `Every ${n} hours`}
+											{n === 6 ? " (default)" : ""}
+										</option>
+									))}
+								</select>
+								<p className="tube-muted mt-1 text-xs">
+									Checks every ROM and BIOS file, including replacements with the same name.
+								</p>
+							</div>
+							<div>
+								<label htmlFor="change-check-minutes" className="label font-semibold">
+									ROM folder check
+								</label>
+								<select
+									id="change-check-minutes"
+									className="select select-bordered w-full"
+									value={minutes}
+									disabled={!cfg.automatic}
+									onChange={(e) => setDraft({ ...cfg, changeCheckMinutes: Number(e.target.value) })}
+								>
+									{Array.from(new Set([1, 5, 10, 15, 30, 60, minutes])).map((n) => (
+										<option key={n} value={n}>
+											{n === 1 ? "Every minute" : `Every ${n} minutes`}
+											{n === 5 ? " (default)" : ""}
+										</option>
+									))}
+								</select>
+								<p className="tube-muted mt-1 text-xs">
+									Checks folder timestamps and reads changed folders for new or removed games.
+								</p>
+							</div>
+						</div>
+						<p className="tube-muted text-sm">
+							Each interval starts when the previous scan or check finishes. A full scan resets both
+							timers.
+						</p>
+						{data.checked && !data.checked.startsWith("0001") && (
+							<p className="tube-muted text-xs">
+								Last folder check {new Date(data.checked).toLocaleString()}
+							</p>
+						)}
+					</section>
+				)}
+				{view === "options" && (
+					<section className="workspace-panel space-y-4">
+						<h2 className="font-semibold">Box art</h2>
 						<label className="flex items-center gap-3 text-sm">
 							<input
 								type="checkbox"
@@ -118,8 +293,8 @@ export function GameLibrary() {
 							<span>
 								Look up missing box art on Libretro
 								<span className="block text-xs opacity-70">
-									For games without local art, the server sends the system and filename without
-									the extension to GitHub.
+									For games without local art, the server sends the system and filename without the
+									extension to GitHub.
 								</span>
 							</span>
 						</label>
@@ -181,135 +356,137 @@ export function GameLibrary() {
 					</p>
 				)}
 
-				{view === "systems" && !rootChanged && data.settings.root && (
-					<>
-						<div className="grid grid-cols-3 gap-3">
+				{showMatching && (
+					<section className="pak-manager" aria-labelledby="match-systems-heading">
+						<div className="pak-heading">
+							<div>
+								<h2 id="match-systems-heading">Match folders to systems</h2>
+								{catalogUpdated && <p>{catalogUpdated}</p>}
+							</div>
+							<div className="pak-actions">{scanActions}</div>
+						</div>
+						{failure && (
+							<p className="alert alert-error mt-3" role="alert">
+								{failure}
+							</p>
+						)}
+						<div className="pak-stats game-match-stats">
 							{[
 								[data.games, "Games"],
 								[data.biosCount, "BIOS files"],
 								[unresolved, "Need review"],
 							].map(([value, label]) => (
-								<div className="workspace-panel" key={label}>
-									<strong className="block text-xl">{value.toLocaleString()}</strong>
-									<small className="tube-muted">{label}</small>
+								<div className="pak-stat" key={label}>
+									<span className="pak-statTitle">{label}</span>
+									<strong>{value.toLocaleString()}</strong>
 								</div>
 							))}
 						</div>
-						<section className="workspace-panel">
-							<div className="flex flex-wrap items-center justify-between gap-2">
-								<h2 className="font-semibold text-base">Match folders to systems</h2>
-								<label className="tube-actions text-sm">
-									<input
-										type="checkbox"
-										className="checkbox checkbox-sm"
-										checked={review}
-										onChange={(e) => setReview(e.target.checked)}
-									/>
-									Needs review only
-								</label>
-							</div>
-							<p className="tube-muted mt-2">
-								Match the system folder once. Games in its subfolders use the same system. Choose
-								Ignore to leave a folder out.
+						<div className="game-match-tools">
+							<p className="tube-muted">
+								Use Auto to detect systems in subfolders. Choose a system to apply it to a whole
+								folder. Ignore skips the folder and all its subfolders.
 							</p>
-							{data.skipped > 0 && (
-								<p className="tube-muted">
-									{data.skipped} files skipped due to missing tracks, unmatched folders or
-									unsupported formats.
+							<label className="tube-actions text-sm">
+								<input
+									type="checkbox"
+									className="checkbox checkbox-sm"
+									checked={review}
+									onChange={(e) => setReview(e.target.checked)}
+								/>
+								Needs review only
+							</label>
+						</div>
+						{data.skipped > 0 && (
+							<p className="tube-muted mb-3">
+								{data.skipped} files skipped due to missing tracks, unmatched folders or unsupported
+								formats.
+							</p>
+						)}
+						<div className="pak-list">
+							{shown.length ? (
+								<>
+									<div className="game-match-row pak-labels" aria-hidden="true">
+										<span>Folder</span>
+										<span>System</span>
+									</div>
+									{shown.map((f) => {
+										const assignment = mappings[f.path] || f.match;
+										const icon = folderSystemIcon(f.path, data.systems, assignment);
+										const name = f.path === "." ? "ROM root" : f.path;
+										const previouslyIgnored =
+											(data.settings.mappings?.[f.path] || f.match) === "ignore";
+										return (
+											<div key={f.path} className="game-match-row">
+												<div className="pak-sysname">
+													{icon ? (
+														<SystemIcon id={icon} />
+													) : (
+														<span className="pak-console game-match-folder-icon" aria-hidden="true">
+															<Folder />
+														</span>
+													)}
+													<div className="game-match-folder">
+														<strong>{name}</strong>
+														<small>
+															{assignment === "ignore" ? (
+																"Folder and subfolders excluded"
+															) : previouslyIgnored ? (
+																"Save and scan to check this folder"
+															) : (
+																<>
+																	{f.count.toLocaleString()} {f.count === 1 ? "file" : "files"}
+																	{!assignment && (
+																		<span className="text-primary"> · Needs review</span>
+																	)}
+																</>
+															)}
+														</small>
+													</div>
+												</div>
+												<select
+													className="select select-bordered"
+													aria-label={"System for " + name}
+													value={mappings[f.path] || ""}
+													onChange={(e) => {
+														const next = { ...mappings };
+														if (e.target.value) next[f.path] = e.target.value;
+														else delete next[f.path];
+														setDraft({ ...cfg, mappings: next });
+													}}
+												>
+													<option value="">
+														{f.match
+															? "Auto · " +
+																(data.systems.find((s) => s.id === f.match)?.label ?? "Ignore")
+															: "Auto · Detect systems"}
+													</option>
+													<option value="ignore">Ignore</option>
+													{data.systems.map((s) => (
+														<option key={s.id} value={s.id}>
+															{s.label}
+														</option>
+													))}
+												</select>
+											</div>
+										);
+									})}
+								</>
+							) : (
+								<p className="pak-empty">
+									{review ? "All folders have been reviewed." : "No ROM folders found."}
 								</p>
 							)}
-							<div className="mt-3 max-h-[55vh] overflow-auto">
-								{!shown.length && (
-									<p className="py-4">
-										{review ? "All folders have been reviewed." : "No ROM folders found."}
-									</p>
-								)}
-								{shown.map((f) => (
-									<div key={f.path} className="tube-item tube-mapping">
-										<span className="tube-symbol">
-											<Folder />
-										</span>
-										<span className="flex-1">
-											<strong>{f.path === "." ? "ROM root" : f.path}</strong>
-											<small>
-												{f.count.toLocaleString()} {f.count === 1 ? "file" : "files"}{" "}
-												{!f.match && !mappings[f.path] && (
-													<span className="text-primary"> · Needs review</span>
-												)}
-											</small>
-										</span>
-										<ArrowRight size={15} />
-										<select
-											className="select select-bordered w-60 max-w-full"
-											aria-label={"System for " + f.path}
-											value={mappings[f.path] || ""}
-											onChange={(e) => {
-												const next = { ...mappings };
-												if (e.target.value) next[f.path] = e.target.value;
-												else delete next[f.path];
-												setDraft({ ...cfg, mappings: next });
-											}}
-										>
-											<option value="">
-												{f.match
-													? "Auto · " +
-														(data.systems.find((s) => s.id === f.match)?.label ?? "Ignore")
-													: "Choose a system"}
-											</option>
-											<option value="ignore">Ignore</option>
-											{data.systems.map((s) => (
-												<option key={s.id} value={s.id}>
-													{s.label}
-												</option>
-											))}
-										</select>
-									</div>
-								))}
-							</div>
-						</section>
-					</>
+						</div>
+					</section>
 				)}
-				<div className="tube-actions workspace-panel">
-					<button
-						type="button"
-						className="btn btn-primary"
-						disabled={!cfg.root && !data.settings.root}
-						onClick={async () => {
-							if (
-								rootChanged &&
-								data.settings.root &&
-								!(await confirmAction(
-									cfg.root ? "Change ROM folder?" : "Disable game sharing?",
-									cfg.root
-										? "Your folder assignments will reset when you change the ROM folder. Your files will stay in place."
-										: "Paired players will no longer see this library. Saved games will stay on the server.",
-									{
-										type: "warning",
-										confirmText: cfg.root ? "Change and scan" : "Disable sharing",
-									},
-								))
-							)
-								return;
-							const next = { ...cfg, mappings: rootChanged ? {} : mappings };
-							setDraft(next);
-							save.mutate(next);
-						}}
-					>
-						<RefreshCw size={16} className={busy ? "animate-spin" : ""} />
-						{busy ? "Scanning…" : cfg.root ? "Save and scan" : "Disable library"}
-					</button>
-					{draft && (
-						<button type="button" className="btn btn-ghost" onClick={() => setDraft(undefined)}>
-							Reset form
-						</button>
-					)}
-					<output className="text-base-content/70 text-sm">
-						{data.scanned && !data.scanned.startsWith("0001")
-							? "Last scan " + new Date(data.scanned).toLocaleString()
-							: ""}
-					</output>
-				</div>
-				{failure && (
+				{!showMatching && (
+					<div className="tube-actions workspace-panel">
+						{scanActions}
+						{catalogUpdated && <output className="tube-muted">{catalogUpdated}</output>}
+					</div>
+				)}
+				{!showMatching && failure && (
 					<p className="alert alert-error" role="alert">
 						{failure}
 					</p>
@@ -344,20 +521,20 @@ function GameArtProgress({
 	const remaining = Math.max(eligible - checked, 0);
 	const unsupported = Math.max(games - local - eligible, 0);
 	const status = active
-			? active > 1
-				? "Checking " + active + " covers"
-				: "Checking “" + current + "”"
-			: !games
-				? "Scan your ROM folder to get started."
-				: !eligible
-					? "No games need a Libretro lookup."
-					: !remaining
-						? "All eligible games checked."
-						: stats.downloading
-							? "Checking for missing covers…"
-							: saving
-								? "Choose Save and scan to check for missing covers."
-								: "Covers load when needed.";
+		? active > 1
+			? "Checking " + active + " covers"
+			: "Checking “" + current + "”"
+		: !games
+			? "Scan your ROM folder to get started."
+			: !eligible
+				? "No games need a Libretro lookup."
+				: !remaining
+					? "All eligible games checked."
+					: stats.downloading
+						? "Checking for missing covers…"
+						: saving
+							? "Choose Save and scan to check for missing covers."
+							: "Covers load when needed.";
 	return (
 		<section className="workspace-panel space-y-3" aria-label="Game art">
 			<div className="flex flex-wrap items-center justify-between gap-2">

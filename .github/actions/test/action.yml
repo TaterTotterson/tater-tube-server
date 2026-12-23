@@ -22,7 +22,15 @@ runs:
       run: |
         go version
         go env
-      # test
+
+    - name: Build TaterPak integration worker
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends cmake g++ zlib1g-dev libssl-dev libzstd-dev liblz4-dev libflac-dev libogg-dev mame-tools
+        make build-taterpak
+        printf 'TATERPAK_WORKER=%s\n' "$GITHUB_WORKSPACE/build/taterpak/taterpak-worker" >> "$GITHUB_ENV"
 
     - name: Tests
       shell: bash

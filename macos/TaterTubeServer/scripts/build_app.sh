@@ -62,6 +62,8 @@ else
   fi
   (
     cd "${REPO_ROOT}"
+    CGO_CFLAGS="${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET}" \
+    CGO_CXXFLAGS="${CGO_CXXFLAGS:--O2 -g} -mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET}" \
     CGO_ENABLED=1 go build \
       -trimpath \
       -tags=cli \
@@ -71,6 +73,24 @@ else
   )
 fi
 chmod 755 "${SERVER_DIR}/tater-tube-server"
+
+# The server locates the worker beside its own executable. Keep the app
+# independent of Homebrew on the player's Mac.
+WORKER_BUILD="${PROJECT_DIR}/build/taterpak"
+WORKER="${SERVER_DIR}/taterpak-worker"
+cmake -S "${REPO_ROOT}/native/taterpak" -B "${WORKER_BUILD}" \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOS_DEPLOYMENT_TARGET}" \
+  -DTATERPAK_STATIC_CODECS=ON
+cmake --build "${WORKER_BUILD}" --config Release --target taterpak-worker --parallel 3
+install -m 755 "${WORKER_BUILD}/taterpak-worker" "${WORKER}"
+cp -R "${REPO_ROOT}/native/taterpak/licenses" "${RESOURCES_DIR}/TaterPak Licenses"
+worker_dependencies="$(otool -L "${WORKER}" | tail -n +2 | awk '{print $1}')"
+while IFS= read -r dep; do
+  case "${dep}" in
+    /System/*|/usr/lib/*) ;;
+    *) echo "Non-system TaterPak dependency: ${dep}" >&2; exit 1 ;;
+  esac
+done <<< "${worker_dependencies}"
 
 bundle_ffmpeg() {
   local ffmpeg_path="${TATER_FFMPEG_PATH:-$(command -v ffmpeg || true)}"
@@ -281,6 +301,7 @@ while IFS= read -r -d '' payload; do
 done < <(find "${RESOURCES_DIR}" -type f -print0)
 
 sign_payload "${MACOS_DIR}/TaterTubeServer"
+"${WORKER}" --version
 "${FFMPEG_BIN_DIR}/yt-dlp" --version
 "${FFMPEG_BIN_DIR}/deno" --version
 if [[ -x "${FFMPEG_BIN_DIR}/ffmpeg" ]]; then

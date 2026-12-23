@@ -44,7 +44,7 @@ export function useGameLibrary(enabled = true, watchCovers = false) {
 		enabled,
 		refetchInterval: (q) => {
 			const data = q.state.data;
-			if (data?.running) return 1500;
+			if (data?.running || data?.packing?.running) return 1500;
 			if (watchCovers && data?.settings.onlineCovers) {
 				return data.covers?.downloading || data.covers?.active ? 1500 : 4000;
 			}

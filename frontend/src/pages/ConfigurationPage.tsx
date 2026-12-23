@@ -2,6 +2,7 @@ import {
 	Activity,
 	AlertTriangle,
 	ArrowLeft,
+	Archive,
 	Cog,
 	Cpu,
 	Download,
@@ -37,6 +38,7 @@ import { HealthConfigSection } from "../components/config/HealthConfigSection";
 import { LibraryOptimizerConfigSection } from "../components/config/LibraryOptimizerConfigSection";
 import { PublicAccess } from "../components/config/PublicAccess";
 import { GameLibrary } from "../components/config/GameLibrary";
+import { TaterPak } from "../components/config/TaterPak";
 import { LocalMediaConfigSection } from "../components/config/LocalMediaConfigSection";
 import { MediaMarkersConfigSection } from "../components/config/MediaMarkersConfigSection";
 import { MetadataConfigSection } from "../components/config/MetadataConfigSection";
@@ -175,6 +177,12 @@ const groups: Record<string, Page[]> = {
 			label: "Seek previews",
 			hint: "Generate thumbnails for the timeline",
 			icon: ScanSearch,
+		},
+		{
+			name: "taterpak",
+			label: "TaterPak",
+			hint: "Pack ROMs, manage backups and restore packed games",
+			icon: Archive,
 		},
 		{
 			name: "import",
@@ -671,6 +679,7 @@ export function ConfigurationPage() {
 						/>
 					)}
 					{activeSection === "game_library" && <GameLibrary />}
+					{activeSection === "taterpak" && <TaterPak />}
 					{activeSection === "public_access" && <PublicAccess />}
 					{activeSection === "local_media" && (
 						<LocalMediaConfigSection
@@ -723,6 +732,7 @@ export function ConfigurationPage() {
 						"newznab",
 						"local_media",
 						"game_library",
+						"taterpak",
 						"public_access",
 						"tube_tv",
 						"tater_bumpers",

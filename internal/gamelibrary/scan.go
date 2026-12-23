@@ -3,6 +3,7 @@ package gamelibrary
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,17 +21,23 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
 )
 
 type Settings struct {
-	OnlineCovers bool              `json:"onlineCovers"`
-	SaveCovers   bool              `json:"saveCovers"`
-	Root         string            `json:"root"`
-	BIOS         string            `json:"bios"`
-	Mappings     map[string]string `json:"mappings"`
-	Automatic    bool              `json:"automatic"`
+	TaterPak           taterpak.Options  `json:"taterpak"`
+	OnlineCovers       bool              `json:"onlineCovers"`
+	SaveCovers         bool              `json:"saveCovers"`
+	Root               string            `json:"root"`
+	BIOS               string            `json:"bios"`
+	Mappings           map[string]string `json:"mappings"`
+	Automatic          bool              `json:"automatic"`
+	FullScanHours      int               `json:"fullScanHours,omitempty"`
+	ChangeCheckMinutes int               `json:"changeCheckMinutes,omitempty"`
 }
 type Folder struct {
 	Path  string `json:"path"`
@@ -44,6 +52,10 @@ type File struct {
 }
 type Game struct {
 	ID          string `json:"id"`
+	ContentID   string `json:"contentID,omitempty"`
+	Region      string `json:"region,omitempty"`
+	Developer   string `json:"developer,omitempty"`
+	Publisher   string `json:"publisher,omitempty"`
 	System      string `json:"system"`
 	Folder      string `json:"folder,omitempty"`
 	Title       string `json:"title"`
@@ -62,22 +74,31 @@ type entry struct {
 	file      File
 }
 type Index struct {
-	covers   map[string]coverSource
-	artwork  coverTracker
-	Revision string
-	Settings Settings
-	Folders  []Folder
-	Catalog  Catalog
-	Scanned  time.Time
-	Skipped  int
-	files    map[string]entry
-	games    map[string]*Game
+	dirs        inventory
+	recheck     map[string]bool
+	descriptors map[string][]string
+	managed     *management
+	packed      map[string]*taterpak.Archive
+	cachedPaks  map[string]cachedPak
+	Archives    int
+	covers      map[string]coverSource
+	artwork     coverTracker
+	Revision    string
+	Settings    Settings
+	Folders     []Folder
+	Catalog     Catalog
+	Scanned     time.Time
+	Skipped     int
+	files       map[string]entry
+	games       map[string]*Game
 }
 
 // GameInfo returns metadata for a known game without exposing the file list.
 func (idx *Index) GameInfo(id string) (Game, bool) {
 	if game := idx.games[id]; game != nil {
-		return Game{ID: game.ID, System: game.System, Title: game.Title, Genre: game.Genre, Description: game.Description}, true
+		info := *game
+		info.Files = nil
+		return info, true
 	}
 	return Game{}, false
 }
@@ -120,6 +141,12 @@ func safe(name string) bool {
 func version(fi fs.FileInfo) string { return fmt.Sprintf("%x-%x", fi.ModTime().UnixNano(), fi.Size()) }
 func (idx *Index) add(root, rel, name string, info fs.FileInfo) File {
 	f := File{hash(root + "\x00" + rel), name, info.Size(), version(info)}
+	if a := idx.packed[rel]; a != nil && root == idx.Settings.Root {
+		if m, ok := a.Member(path.Base(rel)); ok {
+			f.Size = m.Size
+			f.Version = m.SHA256
+		}
+	}
 	idx.files[f.ID] = entry{root, rel, f}
 	return f
 }
@@ -128,9 +155,13 @@ func (idx *Index) add(root, rel, name string, info fs.FileInfo) File {
 // root boundary at open time even if the library has changed since scanning.
 func (idx *Index) Open(id string) (*os.File, File, error) {
 	e, ok := idx.files[id]
-	if !ok {
+	if !ok || idx.IsPacked(id) {
 		return nil, File{}, fs.ErrNotExist
 	}
+	return openEntry(e)
+}
+
+func openEntry(e entry) (*os.File, File, error) {
 	f, err := os.OpenInRoot(e.root, e.rel)
 	if err != nil {
 		return nil, File{}, err
@@ -144,6 +175,9 @@ func (idx *Index) Open(id string) (*os.File, File, error) {
 }
 
 type metadata struct {
+	Region      string `xml:"region"`
+	Developer   string `xml:"developer"`
+	Publisher   string `xml:"publisher"`
 	Path        string `xml:"path"`
 	Name        string `xml:"name"`
 	Genre       string `xml:"genre"`
@@ -184,6 +218,35 @@ func short(s string, n int) string {
 }
 func (idx *Index) describe(game *Game, systemDir, rel string, m metadata, images map[string]fs.FileInfo) {
 	base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+	a := idx.packed[rel]
+	if a != nil {
+		p := a.Metadata
+		game.ContentID = p.ContentID
+		if strings.TrimSpace(m.Name) == "" {
+			m.Name = p.Title
+		}
+		if !yearPattern.MatchString(short(m.Date, 4)) {
+			m.Date = p.Year
+		}
+		if m.Genre == "" {
+			m.Genre = p.Genre
+		}
+		if m.Description == "" {
+			m.Description = p.Description
+		}
+		if m.Region == "" {
+			m.Region = p.Region
+		}
+		if m.Developer == "" {
+			m.Developer = p.Developer
+		}
+		if m.Publisher == "" {
+			m.Publisher = p.Publisher
+		}
+	}
+	game.Region = short(m.Region, 80)
+	game.Developer = short(m.Developer, 160)
+	game.Publisher = short(m.Publisher, 160)
 	game.Title = short(m.Name, 220)
 	if game.Title == "" {
 		game.Title = strings.TrimSpace(tags.ReplaceAllString(base, ""))
@@ -210,7 +273,7 @@ func (idx *Index) describe(game *Game, systemDir, rel string, m metadata, images
 		if fi := images[image]; fi != nil && fi.Size() <= 8<<20 {
 			f := idx.add(idx.Settings.Root, image, path.Base(image), fi)
 			game.Art = f.ID + "-" + f.Version
-			break
+			return
 		}
 	}
 }
@@ -222,7 +285,7 @@ var gdiTrack = regexp.MustCompile(`^\d+\s+\d+\s+\d+\s+\d+\s+(?:"([^"]+)"|(\S+))\
 
 // Keep the relative layout of playlists and CUE/GDI tracks. Never follow a
 // reference outside the game's own directory or into an ignored folder.
-func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]string, error) {
+func (idx *Index) bundle(root *os.Root, rel string, available map[string]fs.FileInfo, previous *Index, reuse inventory) ([]string, error) {
 	dir := path.Dir(rel)
 	result := []string{rel}
 	seen := map[string]bool{rel: true}
@@ -232,48 +295,40 @@ func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]stri
 		if kind != "m3u" && kind != "cue" && kind != "gdi" {
 			continue
 		}
+		if a := idx.packed[file]; a != nil {
+			// TPKX describes an exact two-member BIN/CUE pair. Never parse
+			// an archived descriptor as a reference to other host files.
+			if kind != "cue" || len(a.Members) != 2 {
+				return nil, fs.ErrInvalid
+			}
+			for _, m := range a.Members {
+				ref := path.Join(path.Dir(file), m.Name)
+				if !seen[ref] {
+					result = append(result, ref)
+					seen[ref] = true
+				}
+			}
+			continue
+		}
 		if available[file].Size() > 1<<20 {
 			return nil, errors.New("descriptor too large")
 		}
-		f, err := root.Open(file)
-		if err != nil {
-			return nil, err
+		var refs []string
+		var cached bool
+		if reuse[path.Dir(file)] != nil {
+			refs, cached = previous.descriptors[file]
 		}
-		scanner := bufio.NewScanner(io.LimitReader(f, 1<<20))
-		remaining := -1
-		for scanner.Scan() {
-			line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\ufeff"))
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
+		if !cached {
+			var err error
+			refs, err = descriptorRefs(root, file, kind)
+			if err != nil {
+				return nil, err
 			}
-			if kind == "gdi" {
-				if remaining == -1 {
-					count, err := strconv.Atoi(line)
-					if err != nil || count < 1 || count > 99 {
-						f.Close()
-						return nil, errors.New("invalid GDI track count")
-					}
-					remaining = count
-					continue
-				}
-				m := gdiTrack.FindStringSubmatch(line)
-				if remaining == 0 || m == nil || !slices.Contains([]string{"bin", "raw"}, ext(m[1]+m[2])) {
-					f.Close()
-					return nil, errors.New("invalid GDI track")
-				}
-				line = m[1] + m[2]
-				remaining--
-			} else if kind == "cue" {
-				m := cueTrack.FindStringSubmatch(line)
-				if m == nil {
-					continue
-				}
-				line = m[1] + m[2]
-			}
-			name := strings.TrimPrefix(line, "./")
-			ref := path.Join(path.Dir(file), name)
-			if !safe(name) || available[ref] == nil || !slices.Contains([]string{"cue", "chd", "gdi", "cdi", "bin", "wav", "ogg", "flac", "mp3", "iso", "pbp", "img", "raw", "ape"}, ext(ref)) || len(result) > 256 || (dir != "." && !strings.HasPrefix(ref, dir+"/")) {
-				f.Close()
+		}
+		idx.descriptors[file] = refs
+		// A playlist in an unchanged directory can refer to a changed child.
+		for _, ref := range refs {
+			if available[ref] == nil || !slices.Contains([]string{"cue", "chd", "gdi", "cdi", "bin", "wav", "ogg", "flac", "mp3", "iso", "pbp", "img", "raw", "ape"}, ext(ref)) || len(result) > 256 || (dir != "." && !strings.HasPrefix(ref, dir+"/")) {
 				return nil, errors.New("missing or invalid track")
 			}
 			if !seen[ref] {
@@ -281,15 +336,68 @@ func bundle(root *os.Root, rel string, available map[string]fs.FileInfo) ([]stri
 				result = append(result, ref)
 			}
 		}
-		f.Close()
-		if kind == "gdi" && remaining != 0 {
-			return nil, errors.New("incomplete GDI")
-		}
-		if scanner.Err() != nil {
-			return nil, scanner.Err()
-		}
 	}
 	return result, nil
+}
+
+func descriptorRefs(root *os.Root, file, kind string) ([]string, error) {
+	f, err := root.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var refs []string
+	seen := map[string]bool{}
+	scanner := bufio.NewScanner(io.LimitReader(f, 1<<20))
+	remaining := -1
+	for scanner.Scan() {
+		line := strings.TrimSpace(strings.TrimPrefix(scanner.Text(), "\ufeff"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if kind == "gdi" {
+			if remaining == -1 {
+				count, err := strconv.Atoi(line)
+				if err != nil || count < 1 || count > 99 {
+					return nil, errors.New("invalid GDI track count")
+				}
+				remaining = count
+				continue
+			}
+			m := gdiTrack.FindStringSubmatch(line)
+			if remaining == 0 || m == nil || !slices.Contains([]string{"bin", "raw"}, ext(m[1]+m[2])) {
+				return nil, errors.New("invalid GDI track")
+			}
+			line = m[1] + m[2]
+			remaining--
+		} else if kind == "cue" {
+			m := cueTrack.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			line = m[1] + m[2]
+		}
+		name := strings.TrimPrefix(line, "./")
+		ref := path.Join(path.Dir(file), name)
+		if !safe(name) {
+			return nil, errors.New("invalid track")
+		}
+		if !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+			if len(refs) > 256 {
+				return nil, errors.New("too many tracks")
+			}
+		}
+	}
+
+	if kind == "gdi" && remaining != 0 {
+		return nil, errors.New("incomplete GDI")
+	}
+	if scanner.Err() != nil {
+		return nil, scanner.Err()
+	}
+	return refs, nil
 }
 
 // Match Snes9x files by directory and ROM stem. Keep the directory case
@@ -371,10 +479,62 @@ systems:
 }
 
 func Scan(cfg Settings) (*Index, error) {
-	return scan(cfg, func() error { return nil })
+	return scan(context.Background(), cfg, func() error { return nil }, nil)
 }
 
-func scan(cfg Settings, checkpoint func() error) (*Index, error) {
+func inBackup(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	real, _ := filepath.EvalSymlinks(dir)
+	for _, name := range []string{filepath.Clean(dir), real} {
+		for _, part := range strings.Split(filepath.ToSlash(name), "/") {
+			if strings.EqualFold(part, backupDir) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Some network mounts briefly return ENOTDIR when opening a directory
+// they just listed. Retry just that directory, never publish a partial tree
+// if the share remains unavailable.
+type scanFS struct {
+	fs.FS
+	ctx context.Context
+}
+
+func (s scanFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(s.FS, name)
+	if name != "." && errors.Is(err, syscall.ENOTDIR) {
+		select {
+		case <-s.ctx.Done():
+			return nil, s.ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+			return fs.ReadDir(s.FS, name)
+		}
+	}
+	return entries, err
+}
+
+func scan(ctx context.Context, cfg Settings, checkpoint func() error, previous *Index) (*Index, error) {
+	return scanTree(ctx, cfg, checkpoint, previous, nil)
+}
+
+func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previous *Index, reuse inventory) (*Index, error) {
+	if cfg.FullScanHours < 0 || cfg.FullScanHours > 168 || cfg.ChangeCheckMinutes < 0 || cfg.ChangeCheckMinutes > 1440 {
+		return nil, errors.New("choose a full scan interval of 1–168 hours and a folder check interval of 1–1440 minutes")
+	}
+	if inBackup(cfg.Root) || inBackup(cfg.BIOS) {
+		return nil, errors.New("choose a folder outside TaterPak backups")
+	}
+	if err := cfg.TaterPak.Validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.checkCache(); err != nil {
+		return nil, err
+	}
 	if err := checkpoint(); err != nil {
 		return nil, err
 	}
@@ -403,14 +563,24 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 	images := map[string]fs.FileInfo{}
 	meta := map[string]metadata{}
 	var candidates []string
+	var archives []string
+	var packages []string
+	packageFiles := map[string][]string{}
+	occupied := map[string]bool{}
 	parents := map[string]string{}
+	systemGroups := map[string]bool{}
 	known := map[string]bool{}
+	recent := time.Now().Add(-time.Minute)
 	for _, s := range Systems {
 		for _, x := range s.extensions {
 			known[x] = true
 		}
 	}
-	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+	idx.dirs = inventory{}
+	idx.recheck = map[string]bool{}
+	idx.descriptors = map[string][]string{}
+	tree := libraryFS{scanFS{root.FS(), ctx}, root, reuse, idx.dirs}
+	err = fs.WalkDir(tree, ".", func(rel string, d fs.DirEntry, err error) error {
 		if err := checkpoint(); err != nil {
 			return err
 		}
@@ -423,6 +593,7 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			}
 			return nil
 		}
+		occupied[strings.ToLower(rel)] = true
 		if d.IsDir() {
 			key := parents[path.Dir(rel)]
 			name := d.Name()
@@ -447,6 +618,9 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			if key == "" || manual || ignored || system != nil || (key == "." && !inherited) {
 				key = rel
 			}
+			if rel != "." && !inherited && (system != nil || (manual && cfg.Mappings[rel] != "ignore")) {
+				systemGroups[path.Dir(rel)] = true
+			}
 			parents[rel] = key
 			if key == rel {
 				row := &Folder{Path: rel}
@@ -465,13 +639,73 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		fi, err := d.Info()
-		if err != nil {
-			return err
-		}
 		x := ext(rel)
+		if x == "tpak" {
+			if !cfg.TaterPak.Disabled {
+				archives = append(archives, rel)
+			}
+			return nil
+		}
+		dir := path.Dir(rel)
+		key := parents[dir]
+		systemID := cfg.Mappings[key]
+		if systemID == "" {
+			systemID = folders[key].Match
+		}
+		// Switch trees often also contain ZIPs of themes, saves and metadata.
+		if (systemID == "switch" || systemID == "switch2") && known[x] &&
+			!slices.Contains(lookup(systemID).extensions, x) {
+			return nil
+		}
+		packageHeader, packagePart := false, false
+		if systemID == "xbox360" {
+			packageHeader = x == "" && xboxPackagePath(rel)
+			packagePart = strings.HasSuffix(dir, ".data") && xboxPartName.MatchString(d.Name()) &&
+				xboxPackagePath(strings.TrimSuffix(dir, ".data"))
+			if known[x] && x != "iso" {
+				return nil
+			}
+		}
+		// Avoid a round trip per irrelevant file on network shares.
+		if !known[x] && !packageHeader && !packagePart && d.Name() != "gamelist.xml" && !slices.Contains([]string{"msu", "pcm", "png", "jpg", "jpeg", "webp", "wav", "ogg", "flac", "mp3", "img", "raw", "ape"}, x) {
+			return nil
+		}
+		listing := idx.dirs[dir]
+		fi := listing.info[rel]
+		if fi == nil {
+			fi, err = d.Info()
+			if err != nil {
+				return err
+			}
+			// A freshly closed SMB file can retain its creation timestamp in
+			// directory listings until first opened. Capture the actual version
+			// now, keeping the inexpensive directory lookup for older games.
+			if (known[x] || packageHeader || packagePart) && fi.ModTime().After(recent) {
+				if f, openErr := root.Open(rel); openErr == nil {
+					fresh, statErr := f.Stat()
+					f.Close()
+					if statErr == nil && os.SameFile(fi, fresh) && fresh.Mode().IsRegular() {
+						fi = fresh
+					}
+				}
+			}
+			listing.info[rel] = fi
+		}
 		// An empty .msu is a valid marker for music-only games.
 		if fi.Size() == 0 && x != "msu" {
+			if (known[x] || packageHeader || packagePart) && fi.ModTime().After(recent) {
+				idx.recheck[dir] = true
+			}
+			return nil
+		}
+		if packageHeader || packagePart {
+			if packageHeader {
+				if reuse[dir] == nil {
+					listing.indexXboxPackage(root, rel, fi)
+				}
+				packages = append(packages, rel)
+			}
+			info[rel] = fi
 			return nil
 		}
 		if x == "msu" || x == "pcm" {
@@ -480,7 +714,11 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			return nil
 		}
 		if d.Name() == "gamelist.xml" {
-			readMetadata(root, rel, meta)
+			if reuse[dir] == nil {
+				listing.metadata = map[string]metadata{}
+				readMetadata(root, rel, listing.metadata)
+			}
+			maps.Copy(meta, listing.metadata)
 			return nil
 		}
 		if slices.Contains([]string{"png", "jpg", "jpeg", "webp"}, x) {
@@ -498,6 +736,70 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	idx.packed = map[string]*taterpak.Archive{}
+	prior := map[string]*taterpak.Archive{}
+	if previous != nil && previous.Settings.Root == cfg.Root {
+		for _, a := range previous.packed {
+			prior[a.Rel] = a
+		}
+	}
+	for _, source := range archives {
+		if err := checkpoint(); err != nil {
+			return nil, err
+		}
+		dir := path.Dir(source)
+		a := prior[source]
+		if reuse[dir] == nil || a == nil {
+			a, err = taterpak.Refresh(ctx, cfg.Root, source, a)
+			if err != nil {
+				idx.Skipped++
+				continue
+			}
+		}
+		conflict := false
+		for _, m := range a.Members {
+			rel := path.Join(dir, m.Name)
+			if occupied[strings.ToLower(rel)] || !safe(rel) || m.Size == 0 {
+				conflict = true
+			}
+		}
+		if conflict {
+			idx.Skipped++
+			continue
+		}
+		idx.Archives++
+		for _, m := range a.Members {
+			rel := path.Join(dir, m.Name)
+			occupied[strings.ToLower(rel)] = true
+			idx.packed[rel] = a
+			info[rel] = a.Source
+			// The CUE is the sole launch entry for a paired archive. A
+			// .bin track on its own would introduce unrelated system guesses.
+			if len(a.Members) == 2 && ext(rel) == "bin" {
+				continue
+			}
+			if known[ext(rel)] {
+				candidates = append(candidates, rel)
+			}
+		}
+	}
+	for _, rel := range packages {
+		pkg, ok := idx.dirs[path.Dir(rel)].packages[rel]
+		if !ok {
+			idx.Skipped++
+			continue
+		}
+		files := pkg.files(rel, info)
+		if len(files) == 0 {
+			idx.Skipped++
+			continue
+		}
+		packageFiles[rel] = files
+		candidates = append(candidates, rel)
+	}
+	if len(archives) > 0 || len(packages) > 0 {
+		slices.Sort(candidates)
 	}
 	// For custom names, try one mapping per top-level folder. Keep evidence
 	// for its subtrees so genuinely mixed collections can still split by system.
@@ -544,9 +846,17 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 		// Choose the highest compatible folder. An ambiguous group of disc
 		// images or archives gets one review row, even with a folder per game.
 		group := key
-		if len(possible[key]) == 0 && len(possible[dir]) != 0 {
+		// Once a parent contains a named system, keep its other children
+		// separate. An ambiguous ZIP under microsoft/xbox360 should prompt
+		// for that folder, never for all of microsoft (including xbox).
+		if systemGroups[key] && dir != key {
+			child, _, _ := strings.Cut(strings.TrimPrefix(dir, key+"/"), "/")
+			group = path.Join(key, child)
+		}
+		if len(possible[group]) == 0 && len(possible[dir]) != 0 {
+			top := group
 			group = dir
-			for group != key && len(possible[path.Dir(group)]) > 0 {
+			for group != top && len(possible[path.Dir(group)]) > 0 {
 				group = path.Dir(group)
 			}
 		}
@@ -555,14 +865,29 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			folders[group] = &Folder{Path: group}
 		}
 	}
+	embedded := map[string]string{}
+	consensus := map[string]string{}
 	for _, rel := range candidates {
 		row := folders[parents[path.Dir(rel)]]
+		if a := idx.packed[rel]; a != nil && a.Metadata.System != "" {
+			if s := lookup(a.Metadata.System); s != nil && slices.Contains(s.extensions, ext(rel)) {
+				embedded[rel] = s.ID
+			}
+		}
+		if row.Count == 0 {
+			consensus[row.Path] = embedded[rel]
+		} else if consensus[row.Path] != embedded[rel] {
+			consensus[row.Path] = ""
+		}
 		row.Count++
 		if ids := possible[row.Path]; len(ids) == 1 {
 			row.Match = ids[0]
 		}
 	}
 	for _, row := range folders {
+		if id := consensus[row.Path]; id != "" {
+			row.Match = id
+		}
 		if row.Count > 0 || row.Match != "" || cfg.Mappings[row.Path] != "" {
 			idx.Folders = append(idx.Folders, *row)
 		}
@@ -576,17 +901,23 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 		key := parents[path.Dir(rel)]
 		id := cfg.Mappings[key]
 		if id == "" {
+			id = embedded[rel]
+		}
+		if id == "" {
 			id = folders[key].Match
 		}
 		system := lookup(id)
-		if system == nil || !slices.Contains(system.extensions, ext(rel)) {
+		group, packaged := packageFiles[rel]
+		if system == nil || (!slices.Contains(system.extensions, ext(rel)) && !packaged) {
 			idx.Skipped++
 			continue
 		}
-		group, err := bundle(root, rel, info)
-		if err != nil {
-			idx.Skipped++
-			continue
+		if !packaged {
+			group, err = idx.bundle(root, rel, info, previous, reuse)
+			if err != nil {
+				idx.Skipped++
+				continue
+			}
 		}
 		folder := path.Dir(rel)
 		if key != "." {
@@ -614,7 +945,11 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			}
 		}
 		game := Game{ID: hash(cfg.Root + "\x00" + saveSystem + "\x00" + rel), System: id, Folder: folder}
-		idx.describe(&game, key, rel, meta[rel], images)
+		details := meta[rel]
+		if packaged && details.Name == "" {
+			details.Name = xboxPackageTitle(rel)
+		}
+		idx.describe(&game, key, rel, details, images)
 		for _, file := range group {
 			if file != rel {
 				tracks[file] = true
@@ -638,7 +973,14 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			idx.onlineCover(g, parents[path.Dir(rel)], rel)
 		}
 	}
-	if cfg.BIOS != "" {
+	if reuse != nil {
+		idx.Catalog.BIOS = previous.Catalog.BIOS
+		for _, files := range idx.Catalog.BIOS {
+			for _, file := range files {
+				idx.files[file.ID] = previous.files[file.ID]
+			}
+		}
+	} else if cfg.BIOS != "" {
 		if !filepath.IsAbs(cfg.BIOS) || filepath.Clean(cfg.BIOS) == "/" || filepath.Clean(cfg.BIOS) == filepath.Clean(cfg.Root) {
 			return nil, errors.New("choose a separate BIOS folder")
 		}
@@ -647,12 +989,15 @@ func scan(cfg Settings, checkpoint func() error) (*Index, error) {
 			return nil, err
 		}
 		defer b.Close()
-		err = fs.WalkDir(b.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		err = fs.WalkDir(scanFS{b.FS(), ctx}, ".", func(rel string, d fs.DirEntry, err error) error {
 			if err := checkpoint(); err != nil {
 				return err
 			}
 			if err != nil {
 				return err
+			}
+			if d.IsDir() && strings.EqualFold(d.Name(), backupDir) {
+				return fs.SkipDir
 			}
 			if d.IsDir() || !safe(rel) || !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") {
 				return nil

@@ -651,6 +651,7 @@ export type ConfigSection =
 	| "stremio"
 	| "newznab"
 	| "game_library"
+	| "taterpak"
 	| "public_access"
 	| "local_media"
 	| "tube_tv"
@@ -1420,6 +1421,12 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 		icon: "Gamepad2",
 		canEdit: true,
 	},
+	taterpak: {
+		title: "TaterPak",
+		description: "Pack ROMs, manage backups and restore packed games.",
+		icon: "Archive",
+		canEdit: true,
+	},
 	local_media: {
 		title: "Local Media",
 		description: "Expose server-local folders as The Tube categories.",
@@ -1458,15 +1465,114 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 	},
 };
 
+export interface FoilSettings {
+	enabled: boolean;
+	user: string;
+	retro: boolean;
+	welcomeMessage?: string;
+}
+
+export interface FoilStatus extends FoilSettings {
+	welcomeMessage: string;
+	host?: string;
+	configured: boolean;
+	ready: boolean;
+	counts: Record<string, number>;
+	path: string;
+}
+
+export interface GameShareSettings {
+	enabled: boolean;
+	share: string;
+	user: string;
+	clientIP?: string;
+}
+
+export interface GameShareStatus extends GameShareSettings {
+	uploads?: boolean;
+	available: boolean;
+	running: boolean;
+	configured: boolean;
+	folder: boolean;
+	problem?: string;
+}
+
+export interface TaterPakSettings {
+	deleteOriginals?: boolean;
+	disabled?: boolean;
+	directory?: string;
+	memoryMiB?: number;
+	diskGiB?: number;
+	mode?: "32" | "64" | "fast";
+}
+export interface ManagedGame {
+	region?: string;
+	name: string;
+	files: number;
+	packed: boolean;
+	eligible: boolean;
+	id: string;
+	title: string;
+	original: number;
+	stored: number;
+	backup: boolean;
+}
+export interface SystemStorage {
+	system: string;
+	games: number;
+	eligible: number;
+	packed: number;
+	original: number;
+	compressed: number;
+	backups: number;
+	backupBytes: number;
+	managed: number;
+	lifetimeSaved: number;
+	restores: number;
+}
 export interface GameSettings {
+	taterpak?: TaterPakSettings;
 	onlineCovers: boolean;
 	saveCovers: boolean;
 	root: string;
 	bios: string;
 	automatic: boolean;
+	fullScanHours?: number;
+	changeCheckMinutes?: number;
 	mappings: Record<string, string> | null;
 }
 export interface GameDashboard {
+	packingRevision: string;
+	storage: SystemStorage[] | null;
+	archives: number;
+	taterpakAvailable: boolean;
+	switchKeysReady: boolean;
+	taterMount: boolean;
+	cache: { memory: number; disk: number; entries: number };
+	packing: {
+		operation?: string;
+		system?: string;
+		running: boolean;
+		refreshing?: boolean;
+		canceled: boolean;
+		current: string;
+		progress?: {
+			phase: "preparing" | "encoding" | "optimizing" | "verifying" | "saving";
+			done: number;
+			total: number;
+			member?: number;
+			members?: number;
+		};
+		failure: string;
+		warning?: string;
+		mode: string;
+		total: number;
+		packed: number;
+		skipped: number;
+		failed: number;
+		sourceBytes: number;
+		packedBytes: number;
+	};
 	covers?: {
 		downloading: boolean;
 		local: number;
@@ -1481,6 +1587,9 @@ export interface GameDashboard {
 	};
 	settings: GameSettings;
 	running: boolean;
+	checking: boolean;
+	checked: string;
+	saving: boolean;
 	failure: string;
 	scanned: string;
 	games: number;

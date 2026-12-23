@@ -68,6 +68,14 @@ func (h *LocalStreamHandler) GetHTTPHandler() http.Handler {
 			return
 		}
 
+		if r.URL.Query().Get("xbox_tuner") != "" {
+			if _, paired := findTaterPlayerByToken(cfg, token); !paired {
+				http.Error(w, "Pair this Xbox first", http.StatusUnauthorized)
+				return
+			}
+			xboxTuner(w, r, effectiveFFmpegPath(cfg.Transcoding.FFmpegPath))
+			return
+		}
 		if !taterLocalMediaEnabled(cfg) {
 			http.Error(w, "Local media is not configured", http.StatusServiceUnavailable)
 			return
@@ -156,6 +164,13 @@ func (h *LocalStreamHandler) GetHTTPHandler() http.Handler {
 			}
 		}
 
+		if format := r.URL.Query().Get("retro_output"); format == xboxRetroFormat || format == xboxAudioFormat {
+			if stream != nil {
+				h.streamTracker.SetTranscodingInfo(stream.ID, format, "Retro Xbox", "none", "", "rawvideo", false)
+			}
+			xboxLocal(streamWriter, streamReq, effectiveFFmpegPath(cfg.Transcoding.FFmpegPath), path)
+			return
+		}
 		if transcoder.shouldTranscode(r, path) {
 			transcoder.serveTranscoded(streamWriter, streamReq, streamReq.Context(), path, file)
 			return
