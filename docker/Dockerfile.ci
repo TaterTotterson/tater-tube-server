@@ -123,9 +123,11 @@ RUN apt-get update && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
         "${media_ffmpeg_vendor}-ffmpeg8" \
-        samba fuse3 libflac8 libogg0 liblz4-1 libzstd1 libssl3 zlib1g python3 python3-pip mame-tools \
+        samba avahi-daemon wsdd python3-defusedxml fuse3 libflac8 libogg0 liblz4-1 libzstd1 libssl3 zlib1g python3 python3-pip mame-tools \
         v4l-utils \
         vainfo && \
+    # Let Jammy's wsdd send its Bye messages on the same asyncio loop.
+    sed -i '/^    aio_loop = asyncio\.new_event_loop()$/a\    asyncio.set_event_loop(aio_loop)' /usr/sbin/wsdd && \
     echo user_allow_other >> /etc/fuse.conf && \
     useradd --system --no-create-home --shell /usr/sbin/nologin tatermister && \
     useradd --system --no-create-home --shell /usr/sbin/nologin tater360 && \

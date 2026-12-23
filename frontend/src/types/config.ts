@@ -1489,6 +1489,8 @@ export interface GameShareSettings {
 }
 
 export interface GameShareStatus extends GameShareSettings {
+	discoveryHost?: string;
+	library?: boolean;
 	uploads?: boolean;
 	available: boolean;
 	running: boolean;

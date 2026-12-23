@@ -19,13 +19,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -41,11 +41,12 @@ type settings struct {
 	Account []byte
 }
 
-// Each console has its own login, on/off switch and fixed source. Only the
-// smbd process and its TCP listener are shared.
+// Each share has its own login and a fixed destination in Samba. Only
+// the smbd process and its TCP listener are shared.
 type device struct {
 	name, filename, unixUser, root, folder, route string
 	cfg                                           settings
+	library                                       bool
 	problem                                       string
 }
 
@@ -57,6 +58,7 @@ type supervisor struct {
 	problem                      string
 	process                      *exec.Cmd
 	done                         chan struct{}
+	discoveryHost                atomic.Value
 }
 
 func (d *device) mounted() bool {
@@ -69,24 +71,66 @@ func (d *device) mounted() bool {
 	return true
 }
 
-// A Samba listing filter alone cannot isolate a directory from direct
-// reads. Only export a raw games mount if the backup root is outside it.
-func (d *device) checkFolder() error {
+func (d *device) shareRoot() string {
+	if d.library {
+		return netiso.LibraryShareRoot(d.route)
+	}
+	return netiso.ShareRoot(d.root)
+}
+
+func (d *device) mountGuard() string {
+	if d.library {
+		return netiso.LibraryMount
+	}
+	if root := d.shareRoot(); root != d.root {
+		return root
+	}
+	return ""
+}
+
+func fuseMounted(path string) bool {
+	var stat syscall.Statfs_t
+	return syscall.Statfs(path, &stat) == nil && stat.Type == 0x65735546
+}
+
+func (d *device) folderStatus() (os.FileInfo, error) {
+	if d.library {
+		if !netiso.MountEnabled() {
+			return nil, errors.New("Enable TATERMOUNT and FUSE access in Docker to share the Game Library.")
+		}
+		if !fuseMounted(netiso.LibraryMount) {
+			return nil, errors.New("TaterMount is unavailable. Check FUSE access and the server log.")
+		}
+		if info, err := os.Lstat(d.shareRoot()); err == nil && info.IsDir() {
+			return info, nil
+		}
+		if d.route == netiso.ROMSharePath {
+			return nil, errors.New("Choose an accessible ROM folder under Game Library → ROM & BIOS folders, then save and scan.")
+		}
+		return nil, errors.New("Scan the Game Library and match a folder containing supported games for this share under Systems.")
+	}
 	if !d.mounted() {
-		return errors.New("Mount the game folder at " + d.folder + ", then save again.")
+		return nil, errors.New("Mount the game folder at " + d.folder + ", then save again.")
 	}
-	if d.route == netiso.ROMSharePath && !netiso.MountEnabled() {
-		return errors.New("Enable TATERMOUNT and FUSE access in Docker to share the ROM library.")
-	}
-	if netiso.ShareRoot(d.root) != d.root {
-		return nil // TaterMount excludes hidden paths from its filesystem.
-	}
-	for _, p := range d.directFolders() {
-		if _, err := os.Lstat(p + "/.TaterPak-Backups"); !errors.Is(err, os.ErrNotExist) {
-			return errors.New("Use a dedicated games folder with TaterPak backups outside the share")
+	if guard := d.mountGuard(); guard != "" {
+		if !fuseMounted(guard) {
+			return nil, errors.New("TaterMount is unavailable. Check FUSE access and the server log.")
+		}
+	} else {
+		// A Samba listing filter alone cannot isolate a raw directory from
+		// direct reads. The backup root must be outside an unprojected share.
+		for _, p := range d.directFolders() {
+			if _, err := os.Lstat(p + "/.TaterPak-Backups"); !errors.Is(err, os.ErrNotExist) {
+				return nil, errors.New("Use a dedicated games folder with TaterPak backups outside the share")
+			}
 		}
 	}
-	return nil
+	return os.Lstat(d.shareRoot())
+}
+
+func (d *device) checkFolder() error {
+	_, err := d.folderStatus()
+	return err
 }
 
 func (d *device) directFolders() []string {
@@ -247,9 +291,13 @@ func (s *supervisor) apply(closeShare string) {
 		if !d.cfg.Enabled {
 			continue
 		}
-		if err := d.checkFolder(); err != nil {
-			d.problem = err.Error()
-			continue
+		// Projected paths can arrive after Samba starts or after a rescan.
+		// Keep the configuration and require the live mount at tree connect.
+		if d.mountGuard() == "" {
+			if err := d.checkFolder(); err != nil {
+				d.problem = err.Error()
+				continue
+			}
 		}
 		d.problem = ""
 		db = append(db, d.cfg.Account...)
@@ -284,10 +332,10 @@ func (s *supervisor) apply(closeShare string) {
     guest ok = no
     follow symlinks = no
     wide links = no
-`, d.cfg.Share, netiso.ShareRoot(d.root), d.unixUser, readOnly, veto)
-		if d.route == netiso.ROMSharePath {
-			fmt.Fprintf(config, "    root preexec = /usr/bin/mountpoint -q %s\n    root preexec close = yes\n", netiso.ShareRoot(d.root))
-		} else if netiso.ShareRoot(d.root) == d.root {
+`, d.cfg.Share, d.shareRoot(), d.unixUser, readOnly, veto)
+		if guard := d.mountGuard(); guard != "" {
+			fmt.Fprintf(config, "    root preexec = /usr/bin/mountpoint -q %s\n    root preexec close = yes\n", guard)
+		} else {
 			// Recheck at tree connect in case packing started after setup.
 			// All paths are fixed container paths, never client input.
 			var checks []string
@@ -452,24 +500,17 @@ func (s *supervisor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(405)
 		return
 	}
-	status := netiso.Status{Options: d.cfg.Options, Available: true, Configured: len(d.cfg.Account) > 0, Folder: d.mounted(), Problem: d.problem}
-	if status.Folder && status.Problem == "" {
-		if err := d.checkFolder(); err != nil {
-			status.Problem = err.Error()
-		}
+	info, folderErr := d.folderStatus()
+	status := netiso.Status{
+		Options: d.cfg.Options, Available: true, Configured: len(d.cfg.Account) > 0,
+		Folder: folderErr == nil, Library: d.library, Problem: d.problem,
 	}
-	if status.Folder && netiso.ShareRoot(d.root) != d.root {
-		var stat syscall.Statfs_t
-		if syscall.Statfs(netiso.ShareRoot(d.root), &stat) != nil || stat.Type != 0x65735546 {
-			status.Problem = "TaterMount is unavailable. Check FUSE access and the server log."
-		} else if d.route == netiso.ROMSharePath {
-			status.Uploads = stat.Flags&unix.ST_RDONLY == 0
-		}
+	if folderErr != nil && status.Problem == "" {
+		status.Problem = folderErr.Error()
 	}
+	status.Uploads = status.Folder && d.route == netiso.ROMSharePath && info.Mode().Perm()&0200 != 0
 	if status.Enabled && status.Problem == "" {
 		switch {
-		case !status.Folder:
-			status.Problem = "Mount the game folder at " + d.folder + ", then save again."
 		case s.problem != "":
 			status.Problem = s.problem
 		case !s.running():
@@ -477,6 +518,9 @@ func (s *supervisor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			status.Running = true
 		}
+	}
+	if d == &s.roms && status.Running {
+		status.DiscoveryHost, _ = s.discoveryHost.Load().(string)
 	}
 	_ = json.NewEncoder(w).Encode(status)
 }
@@ -513,10 +557,11 @@ func main() {
 		},
 		roms: device{
 			name: "ROM Share", route: netiso.ROMSharePath, filename: "rom-share.json", unixUser: "taterroms",
-			root: netiso.ROMRoot, folder: netiso.ROMRoot, cfg: settings{Options: netiso.ROMShareDefaults()},
+			cfg: settings{Options: netiso.ROMShareDefaults()},
 		},
 	}
 	for _, d := range s.devices() {
+		d.library = d.route == netiso.ROMSharePath || !d.mounted()
 		d.load(root)
 		if d.cfg.Enabled {
 			if err := s.checkNames(d, d.cfg.Options); err != nil {
@@ -537,11 +582,21 @@ func main() {
 	defer cancel()
 	server := &http.Server{Handler: s, ReadTimeout: 5 * time.Second, WriteTimeout: 20 * time.Second}
 	s.apply("")
+	discoveryDone := make(chan struct{})
+	go func() {
+		defer close(discoveryDone)
+		s.runROMDiscovery(ctx)
+	}()
 	go func() { <-ctx.Done(); _ = server.Close() }()
 	if err := server.Serve(sock); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Print(err)
 	}
+	cancel()
 	s.Lock()
 	s.stop()
 	s.Unlock()
+	select {
+	case <-discoveryDone:
+	case <-time.After(3 * time.Second):
+	}
 }

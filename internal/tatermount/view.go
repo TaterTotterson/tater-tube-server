@@ -11,16 +11,22 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
 	"golang.org/x/sync/singleflight"
 )
 
 type file struct {
-	source  fs.FileInfo
-	archive *taterpak.Archive
-	name    string
-	size    int64
+	source     fs.FileInfo
+	archive    *taterpak.Archive
+	name       string
+	size       int64
+	virtualDir bool
+	catalogID  string
+	rawPath    string
 }
+
+func (f file) isDir() bool { return f.virtualDir || (f.source != nil && f.source.IsDir()) }
 
 type listing struct {
 	files   map[string]file
@@ -38,7 +44,13 @@ type View struct {
 	uploads bool
 	writes  sync.RWMutex
 	imports map[string]bool
+	active  func() bool
+	catalog *gamelibrary.Index
+	console map[string]*listing
+	refresh func() *View
 }
+
+func (v *View) current() bool { return v.active == nil || v.active() }
 
 func (v *View) invalidate(dir string) {
 	v.mu.Lock()
@@ -53,6 +65,15 @@ func (v *View) invalidate(dir string) {
 }
 
 func (v *View) list(ctx context.Context, dir string) (*listing, error) {
+	if !v.current() {
+		if fresh := v.latestConsole(); fresh != nil {
+			return fresh.consoleListing(dir)
+		}
+		return nil, fs.ErrNotExist
+	}
+	if v.catalog != nil {
+		return v.consoleListing(dir)
+	}
 	if v.uploads {
 		v.writes.RLock()
 		defer v.writes.RUnlock()
@@ -163,6 +184,24 @@ func (v *View) list(ctx context.Context, dir string) (*listing, error) {
 }
 
 func (v *View) open(ctx context.Context, rel string, item file) (taterpak.ReadHandle, error) {
+	if !v.current() {
+		if fresh := v.latestConsole(); fresh != nil {
+			list, err := fresh.consoleListing(path.Dir(rel))
+			if err == nil {
+				if next, exists := list.files[path.Base(rel)]; exists && item.sameConsoleFile(next) {
+					return fresh.open(ctx, rel, next)
+				}
+			}
+		}
+		return nil, fs.ErrNotExist
+	}
+	if item.catalogID != "" {
+		handle, _, err := v.catalog.OpenConsoleFile(ctx, item.catalogID, v.Cache)
+		return handle, err
+	}
+	if item.rawPath != "" {
+		rel = item.rawPath
+	}
 	if item.archive != nil {
 		return v.Cache.Open(ctx, item.archive, item.name, true)
 	}

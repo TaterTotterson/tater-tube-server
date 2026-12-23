@@ -24,7 +24,7 @@ const (
 	ConnectXPath  = "/xbox360"
 	ConnectXGames = "/xbox360/games"
 	ROMSharePath  = "/rom-share"
-	ROMRoot       = "/media/roms"
+	LibraryMount  = "/run/tatermount/library"
 )
 
 type Options struct {
@@ -39,12 +39,14 @@ type Update struct {
 }
 type Status struct {
 	Options
-	Available  bool   `json:"available"`
-	Running    bool   `json:"running"`
-	Configured bool   `json:"configured"`
-	Folder     bool   `json:"folder"`
-	Uploads    bool   `json:"uploads,omitempty"`
-	Problem    string `json:"problem,omitempty"`
+	Available     bool   `json:"available"`
+	Running       bool   `json:"running"`
+	Configured    bool   `json:"configured"`
+	Folder        bool   `json:"folder"`
+	Uploads       bool   `json:"uploads,omitempty"`
+	Library       bool   `json:"library,omitempty"`
+	DiscoveryHost string `json:"discoveryHost,omitempty"`
+	Problem       string `json:"problem,omitempty"`
 }
 
 func Defaults() Options { return Options{Share: "TaterXbox", User: "xbox"} }
@@ -176,8 +178,21 @@ func List(root string) (Library, error) {
 // requested projection must never fall back to exposing compressed files.
 func MountEnabled() bool { return os.Getenv("TATERMOUNT") == "1" }
 func ShareRoot(root string) string {
-	if root == ROMRoot || (MountEnabled() && (root == Root || root == MiSTerRoot)) {
+	if MountEnabled() && (root == Root || root == MiSTerRoot) {
 		return "/run/tatermount" + root
 	}
 	return root
+}
+
+func LibraryShareRoot(route string) string {
+	switch route {
+	case ROMSharePath:
+		return LibraryMount + "/roms"
+	case MiSTerPath:
+		return LibraryMount + "/mister"
+	case ConnectXPath:
+		return LibraryMount + "/xbox360"
+	default:
+		return LibraryMount + "/xbox"
+	}
 }

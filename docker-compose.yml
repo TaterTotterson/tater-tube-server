@@ -7,20 +7,21 @@ services:
       # Optional scanned ROM library. Keep :ro for playback and downloads.
       # Remove :ro for in-place packing or ROM Share uploads.
       # - /path/to/roms:/media/roms:ro
-      # Optional Xbox NetISO. Mount only the Xbox disc image folder.
+      # Optional dedicated Xbox NetISO override.
       # - /path/to/xbox-games:/xbox:ro
-      # Optional Aurora ConnectX. Keep each GoD package next to its .data folder.
+      # Optional dedicated Aurora ConnectX override.
       # - /path/to/roms/microsoft/xbox360/games:/xbox360/games:ro
-      # Optional MiSTer. Map the folder containing SNES, NES, PSX, etc.
+      # Optional dedicated MiSTer core folder override.
       # - /path/to/mister-games:/mister/games:ro
       # Optional writable location for the TaterPak cache.
       # - /path/to/ssd-cache:/cache
       # Optional alternative to uploading prod.keys in the TaterPak dashboard.
       # - /path/to/prod.keys:/run/secrets/prod.keys:ro
     # Configure /cache under TaterPak → Playback & cache. For HTTP only, omit TATERMOUNT,
-    # devices and cap_add. The FUSE options below are for virtual SMB shares.
+    # devices and cap_add. The FUSE options let SMB shares use the scanned library.
     # environment:
     #   TATERMOUNT: "1"
+    #   TATER_SMB_DISCOVERY: "0" # Optional. Use a LAN IP for multicast discovery.
     #   TATERPAK_SWITCH_KEYS: /run/secrets/prod.keys
     # devices:
     #   - /dev/fuse:/dev/fuse

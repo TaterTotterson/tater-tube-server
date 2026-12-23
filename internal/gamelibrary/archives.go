@@ -58,6 +58,10 @@ func (idx *Index) IsPacked(id string) bool {
 }
 
 func (idx *Index) Download(ctx context.Context, id string, cache *taterpak.Store) (taterpak.ReadHandle, File, error) {
+	return idx.download(ctx, id, cache, false)
+}
+
+func (idx *Index) download(ctx context.Context, id string, cache *taterpak.Store, seek bool) (taterpak.ReadHandle, File, error) {
 	if idx.managed != nil {
 		if source, ok := idx.managed.moves.Load(id); ok {
 			e, found := idx.files[id]
@@ -66,7 +70,7 @@ func (idx *Index) Download(ctx context.Context, id string, cache *taterpak.Store
 			}
 			next := source.(downloadSource)
 			if next.archive != nil {
-				r, err := cache.Open(ctx, next.archive, path.Base(e.rel), false)
+				r, err := cache.Open(ctx, next.archive, path.Base(e.rel), seek)
 				return r, e.file, err
 			}
 			e.file.Version = version(next.raw)
@@ -91,6 +95,6 @@ func (idx *Index) Download(ctx context.Context, id string, cache *taterpak.Store
 		}
 		a = current
 	}
-	r, err := cache.Open(ctx, a, path.Base(e.rel), false)
+	r, err := cache.Open(ctx, a, path.Base(e.rel), seek)
 	return r, e.file, err
 }

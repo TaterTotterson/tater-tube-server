@@ -188,16 +188,24 @@ SNES (SFC), 32X (32X), Game Gear (GG), Master System (SMS) and Genesis (MD).
 For eligible single-file TaterPak games, the server delivers the original ROM.
 Saves, themes, BIOS files, backups, ZIPs and multi-file games are excluded.
 
+### SMB shares and folder matching
+
+[Configure TaterMount and SMB networking](../docker/README.md#rom-share-and-console-sharing)
+in Server Docker. ROM Share uses the ROM folder selected in **ROM & BIOS
+folders**. Xbox NetISO and Xbox 360 follow matching under **Systems**. MiSTer
+groups games from the systems it supports into core folders. The share picks
+up completed scans and packing jobs. Existing dedicated console mounts
+retain their own layouts.
+
 ### MiSTer FPGA
 
 Load ROMs from Tater Tube Server using the [MiSTer CIFS script](https://mister-devel.github.io/MkDocs_MiSTer/advanced/network/).
 MiSTer uses its own menu and cores. Each SMB share has its own switch and login.
 
-1. In the Server Docker container, map the folder containing your core folders
-   to `/mister/games` with **read-only** access. A game inside `SNES` would
-   appear at `/mister/games/SNES/Game.sfc`. Use [MiSTer’s core folder names](https://mister-devel.github.io/MkDocs_MiSTer/cores/paths/).
-   Tater shares the folder as it is, including all subfolders. Avoid mapping
-   an entire SD card. Keep saves and writable disk images on MiSTer.
+1. Scan your library and review system matches. The share groups supported
+   games under [MiSTer’s core folder names](https://mister-devel.github.io/MkDocs_MiSTer/cores/paths/),
+   such as `games/SNES`. Keep saves and writable disk images on MiSTer.
+   A dedicated `/mister/games` mount can still serve a custom core layout.
 2. Set up [SMB networking](../docker/README.md#smb-networking-and-port-445)
    for the server. The SMB shares can use the same server IP and port.
 3. Open **Game library → MiSTer**, turn on **Share MiSTer games over SMB**
@@ -237,9 +245,9 @@ With Project Stellar, an original Xbox can play your own disc images directly
 from Tater Tube Server. This optional feature is off by default and runs in
 the Server Docker container.
 
-1. Map the folder containing your Xbox ISO, XISO or CSO files to `/xbox`
-   with **read-only** access. Subfolders work. Use a dedicated folder because
-   the Xbox can read everything inside it.
+1. Scan the ROM library and match your original Xbox folders to **Xbox**.
+   The share keeps the library-relative paths of ISO, XISO and CSO games.
+   A dedicated `/xbox` mount still serves its existing layout.
 2. Set up [SMB networking](../docker/README.md#smb-networking-and-port-445).
    Use the server's LAN address for the console. The dashboard uses that
    same address with its web port (default `8080`).
@@ -262,27 +270,29 @@ Turning off Xbox NetISO leaves the other shares and game files in place.
 The Linux Docker **Server** includes an optional read-only share for
 [Aurora ConnectX](https://github.com/retronas/retronas/wiki/XBox360).
 The macOS app can catalog these games. The Docker container runs Samba.
-No TaterMount or player pairing is needed for ConnectX.
+The Game Library source requires TaterMount. Aurora connects with its share
+login.
 
 1. Give the server and Xbox 360 separate, reserved LAN addresses. Use a private,
    isolated network. Keep TCP 445 off the internet. ConnectX requires
    [legacy SMB1](https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3).
    Tater enables it only for one console address. Use a network that preserves
    the console's IP. Never enter a router or shared proxy address.
-2. Map the games folder read-only. For a RetroNAS layout, use
-   `/path/to/roms/microsoft/xbox360/games:/xbox360/games:ro`. Keep backups,
-   profiles and saves outside the share. Every file under the mount is
-   intended to be readable by the console.
+2. Scan your ROM library and match your Xbox 360 folders under **Systems**.
+   Keep each native package and its data together, or put each extracted
+   game in its own folder with `default.xex`. The share preserves these
+   paths beneath the ROM library. An existing `/xbox360/games` mount still
+   serves its own folder.
 3. In **Game library → Xbox 360**, enable sharing and enter the **console**
    IP. The default share and username are both `xbox360`. Set a unique
    password, save and check for **Running**.
 4. With ConnectX installed in Aurora, open **Settings → Modules → ConnectX**.
    Enable loading at boot. Enter the **server** IP as Computer Name, then
    the share name and login from step 3. Restart the console.
-5. Under **Content → Manage Paths**, select ConnectX and scan. Try depth 4
-   for `retail/Game/00007000` and `arcade/Game/000D0000`. Keep each GoD
-   header next to its matching `.data` directory with all the numbered
-   parts. Test one title before moving a collection.
+5. Under **Content → Manage Paths**, select the Xbox 360 folder inside the
+   ConnectX share and scan. For a RetroNAS layout, select
+   `microsoft/xbox360/games` and try depth 4 for
+   `retail/Game/00007000` and `arcade/Game/000D0000`.
 
 RetroNAS documents extracted games with `default.xex`. The share also serves
 unmodified GoD and Arcade packages. Verify launch on your Aurora setup.

@@ -161,7 +161,14 @@ export function GameLibrary() {
 				activeTab={view}
 				onChange={setTab}
 			/>
-			{sharing && <GameSharing key={view} service={view} />}
+			{sharing && (
+				<GameSharing
+					key={view}
+					service={view}
+					onFolders={() => setTab("folders")}
+					onSystems={() => setTab("systems")}
+				/>
+			)}
 			{view === "switch" && (
 				<TaterFoil
 					library={data}

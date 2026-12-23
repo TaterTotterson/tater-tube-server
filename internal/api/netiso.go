@@ -119,7 +119,11 @@ func (n netISOService) player(s *Server) fiber.Handler {
 		if !status.Folder || !status.Running {
 			return RespondServiceUnavailable(c, "Check Xbox NetISO in Game Library", "")
 		}
-		lib, err := netiso.List(n.root)
+		root := n.root
+		if status.Library {
+			root = netiso.LibraryShareRoot(n.route)
+		}
+		lib, err := netiso.List(root)
 		if err != nil {
 			return RespondServiceUnavailable(c, "Cannot read the Xbox folder", "")
 		}

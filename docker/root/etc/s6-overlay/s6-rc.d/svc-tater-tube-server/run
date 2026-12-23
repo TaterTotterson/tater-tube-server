@@ -48,7 +48,7 @@ fi
 
 if [[ "${TATERMOUNT:-0}" == "1" ]]; then
     install -d -m 0755 /run/tatermount
-    for target in /run/tatermount/mister /run/tatermount/xbox /run/tatermount/media/roms; do
+    for target in /run/tatermount/mister /run/tatermount/xbox /run/tatermount/library; do
         if mountpoint -q "$target"; then
             fusermount3 -uz "$target" || exit 1
         fi

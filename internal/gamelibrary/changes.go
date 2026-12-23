@@ -15,11 +15,12 @@ import (
 // Directory listings live only in memory. Startup always establishes a fresh
 // baseline, even when a saved catalog is already serving players.
 type directory struct {
-	modified time.Time
-	entries  []fs.DirEntry
-	info     map[string]fs.FileInfo
-	metadata map[string]metadata
-	packages map[string]xboxPackage
+	modified       time.Time
+	entries        []fs.DirEntry
+	info           map[string]fs.FileInfo
+	metadata       map[string]metadata
+	packages       map[string]xboxPackage
+	xboxExecutable bool
 }
 
 type inventory map[string]*directory

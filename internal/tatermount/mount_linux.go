@@ -10,11 +10,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
 	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"golang.org/x/sys/unix"
 )
 
 type node struct {
@@ -27,7 +27,7 @@ type node struct {
 }
 
 func (n *node) mode(item file) uint32 {
-	if item.source.IsDir() {
+	if item.isDir() {
 		if n.view.uploads {
 			return fuse.S_IFDIR | 0755
 		}
@@ -40,10 +40,34 @@ func (n *node) attributes(out *fuse.Attr) {
 	out.Size = uint64(n.item.size)
 	out.Blocks = (out.Size + 511) / 512
 	out.Nlink = 1
-	t := n.item.source.ModTime()
+	t := time.Time{}
+	if n.item.source != nil {
+		t = n.item.source.ModTime()
+	} else if n.view.catalog != nil {
+		t = n.view.catalog.Scanned
+	}
 	out.SetTimes(&t, &t, &t)
 }
 func (n *node) Getattr(ctx context.Context, h fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
+	if h == nil && !n.view.current() {
+		fresh := n.view.latestConsole()
+		if fresh == nil {
+			return syscall.ESTALE
+		}
+		if n.rel != "." {
+			list, err := fresh.consoleListing(path.Dir(n.rel))
+			if err != nil {
+				return fs.ToErrno(err)
+			}
+			item, ok := list.files[path.Base(n.rel)]
+			if !ok || item.isDir() != n.item.isDir() || (!item.isDir() && !n.item.sameConsoleFile(item)) {
+				return syscall.ESTALE
+			}
+			current := node{view: fresh, item: item}
+			current.attributes(&out.Attr)
+			return 0
+		}
+	}
 	if n.created {
 		if open, ok := h.(fs.FileGetattrer); ok {
 			return open.Getattr(ctx, out)
@@ -136,46 +160,44 @@ func (f *opened) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadRes
 }
 func (f *opened) Release(context.Context) syscall.Errno { f.h.Close(); return 0 }
 
-func mount(root, target string, store *taterpak.Store) (*fuse.Server, error) {
-	fi, err := os.Lstat(root)
-	if err != nil || !fi.IsDir() {
-		return nil, os.ErrInvalid
-	}
-	view := &View{Root: root, Cache: store}
+func mount(target string, root fs.InodeEmbedder, readOnly bool) (*fuse.Server, error) {
 	options := []string{"noexec", "nodev", "nosuid", "default_permissions"}
-	view.uploads = root == netiso.ROMRoot && unix.Access(root, unix.W_OK) == nil
-	if !view.uploads {
+	if readOnly {
 		options = append(options, "ro")
 	}
-	n := &node{view: view, rel: ".", item: file{source: fi}}
 	ttl := time.Second
-	return fs.Mount(target, n, &fs.Options{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), AttrTimeout: &ttl, EntryTimeout: &ttl, MountOptions: fuse.MountOptions{
+	return fs.Mount(target, root, &fs.Options{UID: uint32(os.Getuid()), GID: uint32(os.Getgid()), AttrTimeout: &ttl, EntryTimeout: &ttl, MountOptions: fuse.MountOptions{
 		FsName: "TaterMount", Name: "tatermount", AllowOther: true, Options: options,
 	}})
 }
 
-// Only fixed paths selected by the operator may become shares. The server
-// runs as abc and uses fusermount3. No device or mount access is needed for HTTP.
-func Start(ctx context.Context, store *taterpak.Store) {
+// The server runs as abc and uses fusermount3. Samba sees fixed mount
+// destinations while the unprivileged server reads the selected library.
+func Start(ctx context.Context, games *gamelibrary.Library, dataDir string) {
 	if !netiso.MountEnabled() {
 		return
 	}
-	for _, source := range []string{netiso.Root, netiso.MiSTerRoot, netiso.ROMRoot} {
-		if _, err := os.Stat(source); os.IsNotExist(err) {
-			continue
-		}
-		dest := netiso.ShareRoot(source)
-		server, err := mount(source, dest, store)
+	start := func(target string, root fs.InodeEmbedder, readOnly bool) {
+		server, err := mount(target, root, readOnly)
 		if err != nil {
-			slog.Error("TaterMount unavailable", "root", source, "error", err)
-			continue
+			slog.Error("TaterMount unavailable", "target", target, "error", err)
+			return
 		}
-		slog.Info("Serving TaterMount share", "root", source)
+		slog.Info("Serving TaterMount share", "target", target)
 		go func() {
 			<-ctx.Done()
 			if err := server.Unmount(); err != nil {
-				slog.Warn("TaterMount unmount failed", "error", err)
+				slog.Warn("TaterMount unmount failed", "target", target, "error", err)
 			}
 		}()
+	}
+	start(netiso.LibraryMount, &libraryNode{games: games, dataDir: dataDir}, false)
+	for _, source := range []string{netiso.Root, netiso.MiSTerRoot} {
+		info, err := os.Lstat(source)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		view := &View{Root: source, Cache: &games.Paks}
+		start(netiso.ShareRoot(source), &node{view: view, rel: ".", item: file{source: info}}, true)
 	}
 }

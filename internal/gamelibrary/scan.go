@@ -469,6 +469,9 @@ systems:
 			continue
 		}
 		for format := range formats {
+			if format == xboxContentFormat && system.ID == "xbox360" {
+				continue
+			}
 			if !slices.Contains(system.extensions, format) {
 				continue systems
 			}
@@ -566,6 +569,8 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 	var archives []string
 	var packages []string
 	packageFiles := map[string][]string{}
+	extracted := map[string]bool{}
+	extractedDirs := map[string]string{}
 	occupied := map[string]bool{}
 	parents := map[string]string{}
 	systemGroups := map[string]bool{}
@@ -658,13 +663,13 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			return nil
 		}
 		packageHeader, packagePart := false, false
-		if systemID == "xbox360" {
+		if systemID == "xbox360" || systemID == "" {
 			packageHeader = x == "" && xboxPackagePath(rel)
 			packagePart = strings.HasSuffix(dir, ".data") && xboxPartName.MatchString(d.Name()) &&
 				xboxPackagePath(strings.TrimSuffix(dir, ".data"))
-			if known[x] && x != "iso" {
-				return nil
-			}
+		}
+		if systemID == "xbox360" && known[x] && x != "iso" {
+			return nil
 		}
 		// Avoid a round trip per irrelevant file on network shares.
 		if !known[x] && !packageHeader && !packagePart && d.Name() != "gamelist.xml" && !slices.Contains([]string{"msu", "pcm", "png", "jpg", "jpeg", "webp", "wav", "ogg", "flac", "mp3", "img", "raw", "ape"}, x) {
@@ -707,6 +712,17 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			}
 			info[rel] = fi
 			return nil
+		}
+		if systemID == "" && strings.EqualFold(d.Name(), "default.xex") {
+			if reuse[dir] == nil {
+				listing.xboxExecutable = xboxExecutable(root, rel)
+			}
+			if listing.xboxExecutable {
+				extracted[rel] = true
+				extractedDirs[dir] = key
+				candidates = append(candidates, rel)
+				return nil
+			}
 		}
 		if x == "msu" || x == "pcm" {
 			info[rel] = fi
@@ -801,6 +817,24 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 	if len(archives) > 0 || len(packages) > 0 {
 		slices.Sort(candidates)
 	}
+	if len(extractedDirs) > 0 {
+		// An extracted title can contain .bin and other game-like files.
+		// Its launcher identifies the entire tree for system matching.
+		candidates = slices.DeleteFunc(candidates, func(rel string) bool {
+			if extracted[rel] {
+				return false
+			}
+			key := parents[path.Dir(rel)]
+			for dir := path.Dir(rel); ; dir = path.Dir(dir) {
+				if extractedDirs[dir] == key {
+					return true
+				}
+				if dir == "." {
+					return false
+				}
+			}
+		})
+	}
 	// For custom names, try one mapping per top-level folder. Keep evidence
 	// for its subtrees so genuinely mixed collections can still split by system.
 	formats := map[string]map[string]bool{}
@@ -817,6 +851,9 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			dir = key
 		}
 		format := ext(rel)
+		if packageFiles[rel] != nil || extracted[rel] {
+			format = xboxContentFormat
+		}
 		for {
 			// The first occurrence already propagated to all ancestors.
 			if formats[dir][format] {
@@ -897,6 +934,9 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 	for _, rel := range candidates {
 		if err := checkpoint(); err != nil {
 			return nil, err
+		}
+		if extracted[rel] {
+			continue // Its directory is served to ConnectX as an extracted game.
 		}
 		key := parents[path.Dir(rel)]
 		id := cfg.Mappings[key]

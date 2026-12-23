@@ -24,7 +24,7 @@ The server saves the [game library catalog](docs/GAME-LIBRARY.md#game-library-sc
 | Paired Retro and Linux players | The original filenames, sizes and game bytes | TaterPak worker and an ordinary scanned ROM library |
 | MiSTer | Core folders with ordinary files such as games/NES/Example.nes | Linux Docker, TaterMount and the MiSTer SMB share |
 | Xbox with Project Stellar | An ISO, XISO or CSO at the NetISO share path | Linux Docker, TaterMount and Xbox sharing |
-| Xbox 360 with Aurora | Native GoD and Arcade packages with their original filenames | Linux Docker and [ConnectX sharing](docs/GAME-LIBRARY.md#xbox-360-aurora-connectx) |
+| Xbox 360 with Aurora | Native GoD and Arcade packages with their original filenames | Linux Docker, TaterMount and [ConnectX sharing](docs/GAME-LIBRARY.md#xbox-360-aurora-connectx) |
 | ROM Share | The library folder tree, with ordinary files and playable files from TPAKs | Linux Docker, TaterMount and the ROM Share SMB login |
 
 Use a server build containing this change. Both Dockerfiles build the worker. For a native macOS or Linux build, see [Build and test](#build-and-test). The clients keep their normal emulator, file format and network requirements.
@@ -125,9 +125,6 @@ Use the existing [Compose example](docker-compose.yml). The following settings g
 volumes:
   - ./config:/config
   - /path/to/roms:/media/roms:ro
-  - /path/to/mister-games:/mister/games:ro
-  - /path/to/xbox-games:/xbox:ro
-  - /path/to/roms/microsoft/xbox360/games:/xbox360/games:ro
   - /path/to/ssd-cache:/cache
 environment:
   TATERMOUNT: "1"
@@ -139,13 +136,17 @@ cap_add:
 
 For HTTP-only delivery, omit `TATERMOUNT`, `devices` and `cap_add`. The SMB projection is opt-in because it requires `/dev/fuse` in Docker's Linux environment and permission to mount inside the container. SYS_ADMIN grants broad Linux capabilities. Enable it only for a trusted deployment that needs these shares. No host mount propagation is needed. If the host policy blocks FUSE, check the server log. The requested virtual share fails closed when the mount is unavailable.
 
-Set the cache folder to `/cache` on the dashboard. Point each read-only share at the directory containing its games. Recreate the container after changing volume mounts or environment variables. Follow the [MiSTer](docs/GAME-LIBRARY.md#mister-fpga) or [Xbox](docs/GAME-LIBRARY.md#xbox-netiso) steps to configure private LAN networking, logins and SMB clients. TaterMount does not enable these services by itself. Without TaterMount, Samba shares the original directory directly.
-
-ConnectX reads the native Xbox 360 games folder directly even when TaterMount is enabled for MiSTer and the original Xbox. Keep the package files and their data directories together. The server leaves these packages out of managed compression.
+Set the cache folder to `/cache` on the dashboard. Add the ROM mount’s container
+path under **Game Library → ROM & BIOS folders** and scan. The console shares
+use the library’s system matches. Existing dedicated console mounts remain
+available. Follow the [console setup guide](docs/GAME-LIBRARY.md#console-setup)
+to enable shares and set logins.
 
 ### ROM Share
 
-Mount your library at `/media/roms`. Publish the container’s TCP port 445 on your LAN and enable TaterMount with the FUSE settings above. Open **Game Library → ROM Share**, enable sharing and save a dedicated SMB username and password. Open the displayed SMB address in Finder or connect to `\\server\TaterROMs` in File Explorer. Configure a writable cache directory for archives that need full reconstruction.
+ROM Share uses the folder selected under **Game Library → ROM & BIOS folders**. Make TCP port 445 reachable on your LAN and enable TaterMount with the FUSE settings above. Open **Game Library → ROM Share**, enable sharing and save a dedicated SMB username and password. Open the displayed SMB address in Finder or connect to `\\server\TaterROMs` in File Explorer. Configure a writable cache directory for archives that need full reconstruction.
+
+ROM Share can also appear in your file manager’s network view on a multicast-capable LAN. See [ROM Share discovery](docker/README.md#rom-share-discovery).
 
 If your computer already uses port 445, see [SMB networking and port 445](docker/README.md#smb-networking-and-port-445) for Mac and Windows settings and dedicated LAN IP options.
 

@@ -172,6 +172,9 @@ func (h *uploadHandle) Release(ctx context.Context) syscall.Errno {
 }
 
 func (v *View) createUpload(ctx context.Context, rel string, flags int) (*uploadHandle, fs.FileInfo, error) {
+	if !v.current() {
+		return nil, nil, syscall.ESTALE
+	}
 	if !v.uploads {
 		return nil, nil, syscall.EROFS
 	}
@@ -253,6 +256,9 @@ func (n *node) Setattr(ctx context.Context, h fusefs.FileHandle, in *fuse.SetAtt
 }
 
 func (n *node) Mkdir(ctx context.Context, name string, _ uint32, out *fuse.EntryOut) (*fusefs.Inode, syscall.Errno) {
+	if !n.view.current() {
+		return nil, syscall.ESTALE
+	}
 	if !n.view.uploads {
 		return nil, syscall.EROFS
 	}

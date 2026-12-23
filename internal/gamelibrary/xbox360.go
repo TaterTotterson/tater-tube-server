@@ -16,6 +16,19 @@ import (
 var xboxPackageName = regexp.MustCompile(`^[0-9a-fA-F]{8,64}$`)
 var xboxPartName = regexp.MustCompile(`^Data[0-9]{4}$`)
 
+const xboxContentFormat = "xbox360-content"
+
+func xboxExecutable(root *os.Root, rel string) bool {
+	f, err := root.Open(rel)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	_, err = io.ReadFull(f, magic[:])
+	return err == nil && (string(magic[:]) == "XEX2" || string(magic[:]) == "XEX1")
+}
+
 func xboxPackagePath(rel string) bool {
 	switch strings.ToUpper(path.Base(path.Dir(rel))) {
 	case "000D0000", "00007000":

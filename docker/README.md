@@ -53,6 +53,21 @@ port mapping.
 
 For SMB game sharing, see [SMB networking and port 445](#smb-networking-and-port-445).
 
+### Game sharing on Unraid
+
+1. In **Docker**, edit the container. Map your ROM library once, such as
+   `/mnt/user/roms` to `/media/roms`. Any container path works. Keep your
+   existing mapping if Game Library already scans it.
+2. Add a **Variable** named `TATERMOUNT` with value `1`. In **Advanced View**,
+   add `--device=/dev/fuse --cap-add=SYS_ADMIN` to **Extra Parameters**.
+3. Use an unused fixed LAN IP on **Custom: br0** if Unraid already serves SMB.
+   See [SMB networking and port 445](#smb-networking-and-port-445).
+   A dedicated LAN IP also lets devices on that network discover ROM Share.
+4. Apply the changes and check **Game Library → ROM & BIOS folders**.
+   Once your library is scanned, enable the shares you want in Game Library.
+   Choose **Read Only** for downloads or **Read/Write** for ROM Share uploads
+   and in-place packing.
+
 ## Switch
 
 Use **Game library → Switch** to set up [Tater Foil](../docs/GAME-LIBRARY.md#switch).
@@ -66,34 +81,27 @@ replacements that reuse the `/config` volume. For an environment-based setup,
 mount a keys file read-only and set `TATERPAK_SWITCH_KEYS` to its absolute path
 inside the container. [Switch packing and backups](../TATERPAK.md#nintendo-switch)
 
-## MiSTer, Xbox and Xbox 360 sharing
+## ROM Share and console sharing
 
-Use the Server container to serve a read-only games folder. Each console
-has its own switch and login under **Game library**.
+Set your ROM folder in **Game Library → ROM & BIOS folders** and scan it.
+Enable [TaterMount](../TATERPAK.md#configure-docker) and make TCP port 445
+reachable on your LAN. Every share has its own switch and login.
 
-- [MiSTer](../docs/GAME-LIBRARY.md#mister-fpga) uses `/mister/games`. Map the folder
-  that contains your core directories and download the MiSTer setup file.
-- [Xbox NetISO](../docs/GAME-LIBRARY.md#xbox-netiso) uses `/xbox` for disc images.
-- [Xbox 360 ConnectX](../docs/GAME-LIBRARY.md#xbox-360-aurora-connectx) uses
-  `/xbox360/games` for native packages and extracted games. Only the
-  configured console IP can negotiate SMB1. Use a private LAN with a
-  reserved console IP and preserve client source addresses.
+- [ROM Share](../TATERPAK.md#rom-share) shows the library’s folder tree and
+  streams playable files from TPAKs.
+- [MiSTer](../docs/GAME-LIBRARY.md#mister-fpga) puts matched games under the
+  supported core folders.
+- [Xbox NetISO](../docs/GAME-LIBRARY.md#xbox-netiso) serves discs matched to
+  **Xbox**.
+- [Xbox 360 ConnectX](../docs/GAME-LIBRARY.md#xbox-360-aurora-connectx) serves
+  native packages and extracted games from **Xbox 360** folders. Legacy SMB
+  is limited to the configured console IP.
 
-Mount only the games intended for each console. Keep backup directories
-outside all shares. The controller checks the raw mount roots at setup
-and when a client connects. If `.TaterPak-Backups` is present there, map
-the system's games subfolder instead of the whole ROM library.
-
-The image includes the [TaterPak worker](../TATERPAK.md) for server-side
-compression and delivery. HTTP clients need no mount privileges. For virtual
-MiSTer and original Xbox shares, see the opt-in FUSE configuration in
-[docker-compose.yml](../docker-compose.yml). The server keeps the normal
-read-only Samba configuration when TaterMount is off.
-
-Use **Game Library → ROM Share** to share the full ROM library with Finder
-or File Explorer. Mount the library at `/media/roms`, enable TaterMount and
-publish TCP port 445 on your LAN. A writable ROM mount allows uploads directly
-into system folders. [ROM Share guide](../TATERPAK.md#rom-share)
+Existing dedicated mounts at `/mister/games`, `/xbox`, and `/xbox360/games`
+still take priority for their respective shares. Remove the dedicated mapping
+if you want that share to follow the Game Library catalog. Keep backups
+outside any dedicated mount. The server checks for the backup folder before
+exposing a raw share.
 
 The scanned ROM library can stay read-only for playback and downloads.
 For in-place packing, give the server write access to that library. On SMB
@@ -102,6 +110,27 @@ the game being processed. Select one system or all systems
 under **Settings → Background jobs → TaterPak** and confirm to start packing.
 [Managed packing](../TATERPAK.md#manage-games-in-place) keeps originals in a
 hidden backup folder unless you choose deletion.
+
+## ROM Share discovery
+
+A running **ROM Share** announces the server over local IPv4 multicast. In
+Finder and Linux file managers that browse SMB via mDNS, look for
+**Tater Tube ROM Share**. In Windows File Explorer, turn on **Network
+discovery** on your private network and open **Network**. Look for the
+`tater-….local` name shown on the ROM Share screen, then open **TaterROMs**
+or the share name you chose. Sign in with your ROM Share login.
+
+Use a container with its own LAN IP, such as Unraid **Custom: br0** or a Linux
+macvlan or ipvlan network that passes multicast. The clients and server must
+be on the same multicast-capable IPv4 network. Ordinary Docker bridge
+publishing forwards SMB traffic. For that setup, use the direct SMB address
+shown on the dashboard.
+
+Bonjour uses UDP 5353. Windows WS-Discovery uses UDP 3702 and TCP 5357 for
+metadata. These and SMB’s TCP 445 belong on your private LAN. Set
+`TATER_SMB_DISCOVERY=0` to turn announcements off. For a container with
+multiple interfaces, set `TATER_SMB_DISCOVERY_INTERFACE` to the LAN interface
+inside the container.
 
 ## SMB networking and port 445
 

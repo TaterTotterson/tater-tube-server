@@ -39,8 +39,8 @@ func (s *Server) startGameLibrary(ctx context.Context) {
 		slog.WarnContext(ctx, "Could not clean TaterPak staging", "error", err)
 	}
 	playback := s.BackgroundPlayback()
-	tatermount.Start(ctx, &s.games.Paks)
 	s.games.StartBackground(ctx, dir, playback)
+	tatermount.Start(ctx, &s.games, dir)
 	go func() {
 		defer s.games.Paks.Close()
 		s.games.RunSchedule(ctx, dir, playback)

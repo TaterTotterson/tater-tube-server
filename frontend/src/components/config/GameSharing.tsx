@@ -10,21 +10,19 @@ import { SystemIcon } from "./TaterPakSystemIcon";
 
 export function GameSharing({
 	service,
+	onFolders,
+	onSystems,
 }: {
 	service: "netiso" | "mister" | "xbox360" | "rom-share";
+	onFolders: () => void;
+	onSystems: () => void;
 }) {
 	const mister = service === "mister";
 	const connectX = service === "xbox360";
 	const roms = service === "rom-share";
 	const name = roms ? "ROM library" : mister ? "MiSTer" : connectX ? "Xbox 360" : "Xbox";
 	const key = ["game-share", service];
-	const folder = roms
-		? "/media/roms"
-		: mister
-			? "/mister/games"
-			: connectX
-				? "/xbox360/games"
-				: "/xbox";
+	const legacyFolder = mister ? "/mister/games" : connectX ? "/xbox360/games" : "/xbox";
 	const [setupPassword, setSetupPassword] = useState("");
 	const client = useQueryClient();
 	const [draft, setDraft] = useState<GameShareSettings>();
@@ -142,12 +140,8 @@ export function GameSharing({
 						{roms ? "Share ROM library over SMB" : `Share ${name} games over SMB`}
 					</label>
 				)}
-				{roms && saved.available && (
+				{roms && saved.available && saved.folder && (
 					<div className="space-y-2 text-sm">
-						<p>
-							Mount the Game Library ROM folder at <code>/media/roms</code> and enable TaterMount in
-							Docker.
-						</p>
 						{saved.uploads ? (
 							<p>
 								Copy ROMs and TPAKs directly into their system folders. Wait for transfers to finish
@@ -155,6 +149,13 @@ export function GameSharing({
 							</p>
 						) : (
 							<p>Mount the ROM folder with write access to allow uploads.</p>
+						)}
+						{saved.discoveryHost && (
+							<p>
+								On the same LAN, look for <strong>Tater Tube ROM Share</strong> or{" "}
+								<code>{saved.discoveryHost}</code> in your file manager’s network view, then open{" "}
+								<code>{saved.share}</code>.
+							</p>
 						)}
 						{saved.running && (
 							<p>
@@ -180,45 +181,38 @@ export function GameSharing({
 				<fieldset disabled={save.isPending} className="workspace-panel space-y-4">
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<h3 className="flex items-center gap-2 font-semibold">
-							<Folder size={17} /> {roms ? "ROM folder" : `${name} game folder`}
+							<Folder size={17} /> Game source
 						</h3>
 						<span className="tube-muted text-sm">
-							{saved.folder ? `Mounted at ${folder}` : "Folder needed"}
+							{saved.library ? "Game Library" : `Dedicated mount · ${legacyFolder}`}
 						</span>
 					</div>
-					<p className="tube-muted text-sm">
-						{roms ? (
-							<>
-								Set <code>/media/roms</code> as the ROM folder in Game Library.
-							</>
-						) : mister ? (
-							<>
-								Map the folder containing your core folders to <code>/mister/games</code> in Docker
-								with read-only access. For example, an SNES game should appear at{" "}
-								<code>/mister/games/SNES/Demo.sfc</code>. Use the{" "}
-								<a
-									className="link"
-									href="https://mister-devel.github.io/MkDocs_MiSTer/cores/paths/"
-									target="_blank"
-									rel="noreferrer"
-								>
-									folder names expected by each core
-								</a>
-								. Everything in this folder is shared.
-							</>
-						) : connectX ? (
-							<>
-								Map the Xbox 360 games folder to <code>/xbox360/games</code> read-only. For
-								RetroNAS, use <code>roms/microsoft/xbox360/games</code>. Keep each{" "}
-								<code>.data</code> folder next to its package. Everything in this folder is shared.
-							</>
-						) : (
-							<>
-								Map only the folder containing your ISO, XISO or CSO games to <code>/xbox</code> in
-								Docker. Set access to read-only. The Xbox can read everything in this folder.
-							</>
-						)}
-					</p>
+					{saved.library && (
+						<p className="tube-muted text-sm">
+							{roms ? (
+								<>
+									Uses your library from{" "}
+									<button className="link" type="button" onClick={onFolders}>
+										ROM &amp; BIOS folders
+									</button>
+									.
+								</>
+							) : (
+								<>
+									{mister
+										? "Serves supported systems in MiSTer’s core folders."
+										: connectX
+											? "Serves Xbox 360 packages and extracted games."
+											: "Serves Xbox ISO, XISO and CSO discs."}{" "}
+									Review folder matches under{" "}
+									<button className="link" type="button" onClick={onSystems}>
+										Systems
+									</button>
+									.
+								</>
+							)}
+						</p>
+					)}
 					{settings.enabled && (
 						<>
 							{connectX && (
