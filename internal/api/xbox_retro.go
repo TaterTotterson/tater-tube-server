@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
@@ -13,8 +14,28 @@ import (
 // H.264 preset remains available to XBMC. AVI is streamed without seeking.
 const xboxRetroFormat = "xbox-avi-v1"
 const xboxAudioFormat = "xbox-pcm-v1"
+const xboxDVDStandard = "xbox-dvd-4x3-v1"
+const xboxDVDWide = "xbox-dvd-16x9-v1"
 
-func xboxArgs(input string, start, duration float64, music bool) []string {
+func xboxVideoFormat(quality, display string) string {
+	if quality != "dvd" {
+		return xboxRetroFormat
+	}
+	if display == "wide" {
+		return xboxDVDWide
+	}
+	return xboxDVDStandard
+}
+
+func xboxVideoCodec(format string) string {
+	if format == xboxDVDStandard || format == xboxDVDWide {
+		return "mjpeg"
+	}
+	return "rawvideo"
+}
+
+func xboxArgs(input string, start, duration float64, format string) []string {
+	music := format == xboxAudioFormat
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	if start > 0 && start < 86400 {
 		args = append(args, "-ss", strconv.FormatFloat(start, 'f', 3, 64))
@@ -30,9 +51,27 @@ func xboxArgs(input string, start, duration float64, music bool) []string {
 	if music {
 		args = append(args, "-vn", "-map", "0:a:0")
 	} else {
-		args = append(args, "-map", "0:v:0", "-map", "0:a:0?", "-vf",
-			"fps=24,scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb555le",
-			"-c:v", "rawvideo", "-threads:v", "1")
+		width, height, sarNum, sarDen, fps := 320, 240, 1, 1, 24
+		codec, pixelFormat := xboxVideoCodec(format), "rgb555le"
+		switch format {
+		case xboxDVDStandard:
+			width, height, sarNum, sarDen = 720, 480, 8, 9
+		case xboxDVDWide:
+			width, height, sarNum, sarDen = 720, 480, 32, 27
+		}
+		if codec == "mjpeg" {
+			// Keep each DVD frame within the original Xbox's decode budget.
+			pixelFormat, fps = "yuvj420p", 15
+		}
+		// Fit the input display aspect into the output pixel shape before padding.
+		// Use scale expressions so FFmpeg builds without reset_sar work too.
+		filters := fmt.Sprintf(
+			"fps=%d,scale=w='max(2,trunc(min(%d,%d*dar*%d/%d)/2)*2)':h='max(2,trunc(min(%d,%d*%d/%d/dar)/2)*2)',pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=%d/%d,format=%s",
+			fps, width, height, sarDen, sarNum, height, width, sarNum, sarDen, width, height, sarNum, sarDen, pixelFormat)
+		args = append(args, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filters, "-c:v", codec, "-threads:v", "1")
+		if codec == "mjpeg" {
+			args = append(args, "-q:v", "5")
+		}
 	}
 	args = append(args, "-sn", "-dn", "-map_metadata", "-1", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", "-f")
 	if music {
@@ -43,12 +82,11 @@ func xboxArgs(input string, start, duration float64, music bool) []string {
 	return append(args, "pipe:1")
 }
 
-func xboxLocal(w http.ResponseWriter, r *http.Request, ffmpeg, path string) {
-	music := r.URL.Query().Get("retro_output") == xboxAudioFormat
+func xboxLocal(w http.ResponseWriter, r *http.Request, ffmpeg, path, format string) {
 	start, _ := strconv.ParseUint(r.URL.Query().Get("retro_start"), 10, 32)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ffmpeg, xboxArgs(path, float64(start), 0, music)...)
+	cmd := exec.CommandContext(ctx, ffmpeg, xboxArgs(path, float64(start), 0, format)...)
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		http.Error(w, "FFmpeg is unavailable", http.StatusServiceUnavailable)
@@ -64,10 +102,9 @@ func xboxLocal(w http.ResponseWriter, r *http.Request, ffmpeg, path string) {
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "video/x-msvideo")
-	w.Header().Set("X-Tater-Output", xboxRetroFormat)
-	if music {
+	w.Header().Set("X-Tater-Output", format)
+	if format == xboxAudioFormat {
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("X-Tater-Output", xboxAudioFormat)
 	}
 	if _, err := w.Write(buf[:n]); err == nil {
 		_, _ = io.Copy(w, out)
@@ -87,8 +124,8 @@ func (s *xboxPublicStream) Close() error {
 	_ = s.cmd.Wait()
 	return err
 }
-func xboxPublic(ctx context.Context, ffmpeg string, source *publicReader) (*xboxPublicStream, error) {
-	cmd := exec.CommandContext(ctx, ffmpeg, xboxArgs("pipe:0", 0, 0, false)...)
+func xboxPublic(ctx context.Context, ffmpeg string, source *publicReader, format string) (*xboxPublicStream, error) {
+	cmd := exec.CommandContext(ctx, ffmpeg, xboxArgs("pipe:0", 0, 0, format)...)
 	cmd.Stdin = source
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.StdoutPipe()

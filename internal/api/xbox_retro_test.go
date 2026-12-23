@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/binary"
+	"image/jpeg"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
@@ -15,12 +16,12 @@ func TestRetroXboxStreams(t *testing.T) {
 		t.Skip("ffmpeg required")
 	}
 	input := filepath.Join(t.TempDir(), "bars.mkv")
-	if out, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=384x216:rate=24", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "1", "-c:v", "ffv1", "-c:a", "pcm_s16le", input).CombinedOutput(); err != nil {
+	if out, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "color=red:size=360x240:rate=24", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "1", "-vf", "setsar=32/27", "-c:v", "ffv1", "-c:a", "pcm_s16le", input).CombinedOutput(); err != nil {
 		t.Fatalf("create fixture %v %s", err, out)
 	}
-	for _, profile := range []string{xboxRetroFormat, xboxAudioFormat} {
+	for _, profile := range []string{xboxRetroFormat, xboxAudioFormat, xboxDVDStandard, xboxDVDWide} {
 		w := httptest.NewRecorder()
-		xboxLocal(w, httptest.NewRequest("GET", "/?retro_output="+profile, nil), ffmpeg, input)
+		xboxLocal(w, httptest.NewRequest("GET", "/", nil), ffmpeg, input, profile)
 		data := w.Body.Bytes()
 		if w.Code != 200 || w.Header().Get("X-Tater-Output") != profile {
 			t.Fatal(w.Code)
@@ -40,8 +41,35 @@ func TestRetroXboxStreams(t *testing.T) {
 			size := int(binary.LittleEndian.Uint32(data[pos+4:]))
 			switch string(data[pos : pos+4]) {
 			case "00dc", "00db":
-				if size != 320*240*2 {
-					t.Fatalf("frame size %d", size)
+				if profile == xboxRetroFormat {
+					if size != 320*240*2 {
+						t.Fatalf("frame size %d", size)
+					}
+					if frames == 0 {
+						pixels := data[pos+8 : pos+8+size]
+						red := func(y int) bool {
+							return binary.LittleEndian.Uint16(pixels[(y*320+160)*2:])&0x7c00 > 0x6000
+						}
+						if red(26) || !red(34) || !red(205) || red(213) {
+							t.Fatal("legacy AVI did not letterbox the anamorphic source to 16:9")
+						}
+					}
+				} else if frames == 0 {
+					image, err := jpeg.Decode(bytes.NewReader(data[pos+8 : pos+8+size]))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if image.Bounds().Dx() != 720 || image.Bounds().Dy() != 480 {
+						t.Fatalf("DVD JPEG frame %v", image.Bounds())
+					}
+					red := func(y int) bool {
+						r, g, b, _ := image.At(360, y).RGBA()
+						return r > 50000 && g < 10000 && b < 10000
+					}
+					if !red(68) || !red(411) ||
+						red(52) != (profile == xboxDVDWide) || red(427) != (profile == xboxDVDWide) {
+						t.Fatalf("%s lost the source's 16:9 display aspect", profile)
+					}
 				}
 				frames++
 			case "01wb":
@@ -49,7 +77,11 @@ func TestRetroXboxStreams(t *testing.T) {
 			}
 			pos += 8 + size + size%2
 		}
-		if frames != 24 || samples != 192000 {
+		wantFrames := 24
+		if profile != xboxRetroFormat {
+			wantFrames = 15
+		}
+		if frames != wantFrames || samples != 192000 {
 			t.Fatalf("%d frames %d bytes", frames, samples)
 		}
 	}

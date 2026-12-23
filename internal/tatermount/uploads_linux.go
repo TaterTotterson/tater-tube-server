@@ -320,7 +320,7 @@ func (v *View) checkDestination(ctx context.Context, root *os.Root, dir string, 
 			if previous != nil {
 				cached = previous.packed[rel]
 			}
-			a, err := taterpak.Refresh(ctx, v.Root, rel, cached)
+			a, err := taterpak.RefreshInRoot(ctx, root, rel, cached)
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()

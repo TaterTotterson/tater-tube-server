@@ -165,10 +165,15 @@ func (h *LocalStreamHandler) GetHTTPHandler() http.Handler {
 		}
 
 		if format := r.URL.Query().Get("retro_output"); format == xboxRetroFormat || format == xboxAudioFormat {
-			if stream != nil {
-				h.streamTracker.SetTranscodingInfo(stream.ID, format, "Retro Xbox", "none", "", "rawvideo", false)
+			videoCodec := ""
+			if format == xboxRetroFormat {
+				format = xboxVideoFormat(r.URL.Query().Get("retro_quality"), r.URL.Query().Get("retro_display"))
+				videoCodec = xboxVideoCodec(format)
 			}
-			xboxLocal(streamWriter, streamReq, effectiveFFmpegPath(cfg.Transcoding.FFmpegPath), path)
+			if stream != nil {
+				h.streamTracker.SetTranscodingInfo(stream.ID, format, "Retro Xbox", "none", "", videoCodec, false)
+			}
+			xboxLocal(streamWriter, streamReq, effectiveFFmpegPath(cfg.Transcoding.FFmpegPath), path, format)
 			return
 		}
 		if transcoder.shouldTranscode(r, path) {

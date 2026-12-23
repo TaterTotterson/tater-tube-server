@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
 	"github.com/stretchr/testify/require"
 )
@@ -49,4 +50,39 @@ func TestShareProjection(t *testing.T) {
 	d, err = v.list(t.Context(), ".")
 	require.NoError(t, err)
 	require.Equal(t, []string{"Plain.nes", "demo.nes"}, d.names)
+}
+
+func TestROMShareReusesCurrentArchiveMetadata(t *testing.T) {
+	if !taterpak.Available() {
+		t.Skip("build taterpak-worker first")
+	}
+	root, src := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(src, "Demo.nes"), []byte("packed bytes"), 0600))
+	out, err := os.OpenRoot(root)
+	require.NoError(t, err)
+	defer out.Close()
+	_, _, err = taterpak.Pack(t.Context(), src, []string{"Demo.nes"}, out, taterpak.Options{})
+	require.NoError(t, err)
+	idx, err := gamelibrary.Scan(gamelibrary.Settings{Root: root})
+	require.NoError(t, err)
+	require.NotNil(t, idx.ArchiveSource("Demo.tpak"))
+	// A cold SMB listing should work with the scan's index and no worker.
+	t.Setenv("TATERPAK_WORKER", filepath.Join(t.TempDir(), "missing-worker"))
+	var cache taterpak.Store
+	defer cache.Close()
+	v := &View{Root: root, Cache: &cache, romCatalog: func() *gamelibrary.Index { return idx }}
+	list, err := v.list(t.Context(), ".")
+	require.NoError(t, err)
+	require.Equal(t, []string{"Demo.nes"}, list.names)
+	require.Same(t, idx.ArchiveSource("Demo.tpak"), list.files["Demo.nes"].archive)
+	v.invalidate(".")
+	list, err = v.list(t.Context(), ".")
+	require.NoError(t, err)
+	require.Equal(t, []string{"Demo.nes"}, list.names)
+
+	require.NoError(t, os.WriteFile(filepath.Join(root, "Demo.tpak"), []byte("replacement"), 0600))
+	v.invalidate(".")
+	list, err = v.list(t.Context(), ".")
+	require.NoError(t, err)
+	require.Empty(t, list.names)
 }

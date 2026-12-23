@@ -79,6 +79,7 @@ type Index struct {
 	descriptors map[string][]string
 	managed     *management
 	packed      map[string]*taterpak.Archive
+	sourcePaks  map[string]*taterpak.Archive
 	cachedPaks  map[string]cachedPak
 	Archives    int
 	covers      map[string]coverSource
@@ -754,11 +755,10 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 		return nil, err
 	}
 	idx.packed = map[string]*taterpak.Archive{}
-	prior := map[string]*taterpak.Archive{}
+	idx.sourcePaks = make(map[string]*taterpak.Archive, len(archives))
+	var prior map[string]*taterpak.Archive
 	if previous != nil && previous.Settings.Root == cfg.Root {
-		for _, a := range previous.packed {
-			prior[a.Rel] = a
-		}
+		prior = previous.sourcePaks
 	}
 	for _, source := range archives {
 		if err := checkpoint(); err != nil {
@@ -767,7 +767,7 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 		dir := path.Dir(source)
 		a := prior[source]
 		if reuse[dir] == nil || a == nil {
-			a, err = taterpak.Refresh(ctx, cfg.Root, source, a)
+			a, err = taterpak.RefreshInRoot(ctx, root, source, a)
 			if err != nil {
 				idx.Skipped++
 				continue
@@ -784,6 +784,7 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			idx.Skipped++
 			continue
 		}
+		idx.sourcePaks[source] = a
 		idx.Archives++
 		for _, m := range a.Members {
 			rel := path.Join(dir, m.Name)

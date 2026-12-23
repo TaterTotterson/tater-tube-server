@@ -15,6 +15,12 @@ type downloadSource struct {
 	raw     fs.FileInfo
 }
 
+// ArchiveSource supplies immutable scan metadata for a physical archive path.
+// Callers recheck the source file before projecting its members.
+func (idx *Index) ArchiveSource(rel string) *taterpak.Archive {
+	return idx.sourcePaks[rel]
+}
+
 // A dashboard download can only address a game in the current catalog.
 // The client never supplies a filesystem path or an individual backup name.
 func (idx *Index) DownloadFiles(id string) []File {

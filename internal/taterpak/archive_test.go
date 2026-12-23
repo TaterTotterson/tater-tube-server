@@ -61,6 +61,30 @@ func TestPlayback(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestDeferredMemberPinsArchiveWithoutPreparingIt(t *testing.T) {
+	a, data := fixture(t, 150000)
+	var store Store
+	defer store.Close()
+	metadataOnly, err := store.OpenDeferred(a, "Game.iso")
+	require.NoError(t, err)
+	require.NoError(t, metadataOnly.Close())
+	require.Zero(t, store.Stats().Entries)
+
+	reader, err := store.OpenDeferred(a, "Game.iso")
+	require.NoError(t, err)
+	defer reader.Close()
+	require.NoError(t, os.Rename(filepath.Join(a.Root, a.Rel), filepath.Join(a.Root, "moved.tpak")))
+	require.Zero(t, store.Stats().Entries)
+	got := make([]byte, 128)
+	n, err := reader.ReadAt(t.Context(), got, 64)
+	require.NoError(t, err)
+	require.Equal(t, len(got), n)
+	require.Equal(t, data[64:64+len(got)], got)
+	require.Equal(t, 1, store.Stats().Entries)
+	_, err = store.OpenDeferred(a, "Game.iso")
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestArchiveRevision(t *testing.T) {
 	a, _ := fixture(t, 1000)
 	archive, err := os.ReadFile(filepath.Join(a.Root, a.Rel))

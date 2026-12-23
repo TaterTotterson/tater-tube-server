@@ -277,6 +277,10 @@ func (h *TaterTVStreamHandler) serveChannel(w http.ResponseWriter, r *http.Reque
 	}
 
 	xbox := r.URL.Query().Get("retro_output") == xboxRetroFormat
+	xboxFormat := ""
+	if xbox {
+		xboxFormat = xboxVideoFormat(r.URL.Query().Get("retro_quality"), r.URL.Query().Get("retro_display"))
+	}
 	profileID, profile := taterTVRequestedTranscodeProfile(cfg, r)
 	requestedCodec := requestedTranscodeCodec(r)
 	requestedAccel := strings.TrimSpace(r.URL.Query().Get("hwaccel"))
@@ -318,7 +322,7 @@ func (h *TaterTVStreamHandler) serveChannel(w http.ResponseWriter, r *http.Reque
 		h.streamTracker.SetPlayerID(stream.ID, player.ID)
 		h.streamTracker.SetCancelFunc(stream.ID, cancel)
 		if xbox {
-			profileID, profile.Name, videoCodec = xboxRetroFormat, "Retro Xbox", "rawvideo"
+			profileID, profile.Name, videoCodec = xboxFormat, "Retro Xbox", xboxVideoCodec(xboxFormat)
 		}
 		h.streamTracker.SetTranscodingInfo(stream.ID, profileID, profile.Name, effectiveAccel, hardwareDevice, videoCodec, effectiveAccel != "" && effectiveAccel != "none")
 		defer h.streamTracker.Remove(stream.ID)
@@ -328,7 +332,7 @@ func (h *TaterTVStreamHandler) serveChannel(w http.ResponseWriter, r *http.Reque
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Disposition", `inline; filename="TaterTube-CH`+channel.Number+`.ts"`)
 	if xbox {
-		w.Header().Set("X-Tater-Output", xboxRetroFormat)
+		w.Header().Set("X-Tater-Output", xboxFormat)
 		w.Header().Set("Content-Type", "video/x-msvideo")
 		w.Header().Del("Content-Disposition")
 	}
@@ -339,7 +343,7 @@ func (h *TaterTVStreamHandler) serveChannel(w http.ResponseWriter, r *http.Reque
 	}
 
 	writer := taterTVStreamWriter{
-		xbox:          xbox,
+		xboxFormat:    xboxFormat,
 		w:             w,
 		stream:        stream,
 		streamTracker: h.streamTracker,
@@ -447,9 +451,9 @@ func runTaterTVChannelSegments(ctx context.Context, ffmpegPath string, cfg confi
 		}
 		args := buildTaterTVChannelTranscodeArgsWithCodec(cfg, profile, accel, preferredCodec, item.Path, item.StartSeconds, item.DurationSeconds, taterTVLogoForItem(item, logoFile), channel.LogoPosition)
 		videoCodec, _ := transcodeVideoSettingsForCodec(accel, cfg.HardwareDevice, profile, preferredCodec)
-		if writer.xbox {
-			args = xboxArgs(item.Path, item.StartSeconds, item.DurationSeconds, false)
-			videoCodec = "rawvideo"
+		if writer.xboxFormat != "" {
+			args = xboxArgs(item.Path, item.StartSeconds, item.DurationSeconds, writer.xboxFormat)
+			videoCodec = xboxVideoCodec(writer.xboxFormat)
 		}
 		var stderr limitedBuffer
 		cmd := exec.CommandContext(ctx, ffmpegPath, args...)
@@ -489,7 +493,7 @@ func runTaterTVChannelSegments(ctx context.Context, ffmpegPath string, cfg confi
 }
 
 type taterTVStreamWriter struct {
-	xbox          bool
+	xboxFormat    string
 	w             http.ResponseWriter
 	stream        *nzbfilesystem.ActiveStream
 	streamTracker *StreamTracker

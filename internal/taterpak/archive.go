@@ -166,9 +166,30 @@ func Inspect(ctx context.Context, root, rel string) (*Archive, error) {
 }
 
 // Reuse an immutable index on repeated directory listings and automatic scans.
-// Always open inside the root and check identity before reusing the metadata.
 func Refresh(ctx context.Context, root, rel string, previous *Archive) (*Archive, error) {
-	f, err := os.OpenInRoot(root, rel)
+	directory, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	return RefreshInRoot(ctx, directory, rel, previous)
+}
+
+// RefreshInRoot lets callers check an entire directory with one root handle.
+func RefreshInRoot(ctx context.Context, root *os.Root, rel string, previous *Archive) (*Archive, error) {
+	if previous != nil && previous.Root == root.Name() && previous.Rel == rel {
+		fi, err := root.Stat(rel)
+		if err != nil {
+			return nil, err
+		}
+		if !fi.Mode().IsRegular() {
+			return nil, fs.ErrInvalid
+		}
+		if previous.matches(fi) {
+			return previous, nil
+		}
+	}
+	f, err := root.Open(rel)
 	if err != nil {
 		return nil, err
 	}
@@ -177,10 +198,7 @@ func Refresh(ctx context.Context, root, rel string, previous *Archive) (*Archive
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, fs.ErrInvalid
 	}
-	if previous != nil && previous.Root == root && previous.Rel == rel && previous.matches(fi) {
-		return previous, nil
-	}
-	a := &Archive{Root: root, Rel: rel, Source: fi}
+	a := &Archive{Root: root.Name(), Rel: rel, Source: fi}
 	var out bytes.Buffer
 	if err = run(ctx, f, &out, "info"); err != nil {
 		return nil, err
@@ -208,7 +226,7 @@ func Refresh(ctx context.Context, root, rel string, previous *Archive) (*Archive
 		}
 		a.Bytes += m.Size
 	}
-	a.key = fmt.Sprintf("%s\x00%s\x00%d:%d:%x", root, rel, fi.Size(), fi.ModTime().UnixNano(), sha256.Sum256(out.Bytes()))
+	a.key = fmt.Sprintf("%s\x00%s\x00%d:%d:%x", a.Root, rel, fi.Size(), fi.ModTime().UnixNano(), sha256.Sum256(out.Bytes()))
 	return a, nil
 }
 

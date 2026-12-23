@@ -127,7 +127,10 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	return n.NewInode(ctx, child, fs.StableAttr{Mode: child.mode(item) & syscall.S_IFMT}), 0
 }
 
-type opened struct{ h taterpak.ReadHandle }
+type opened struct {
+	io.Closer
+	readAt func(context.Context, []byte, int64) (int, error)
+}
 
 func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
 	if n.staged != "" {
@@ -144,21 +147,37 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 		}
 		item.source, item.size = info, info.Size()
 	}
-	h, err := n.view.open(ctx, n.rel, item)
+	var handle *opened
+	var err error
+	if n.view.romCatalog != nil && item.archive != nil && n.view.current() {
+		var h *taterpak.DeferredMember
+		h, err = n.view.Cache.OpenDeferred(item.archive, item.name)
+		if err == nil {
+			handle = &opened{Closer: h, readAt: h.ReadAt}
+		}
+	} else {
+		var h taterpak.ReadHandle
+		h, err = n.view.open(ctx, n.rel, item)
+		if err == nil {
+			handle = &opened{Closer: h, readAt: func(_ context.Context, dst []byte, off int64) (int, error) {
+				return h.ReadAt(dst, off)
+			}}
+		}
+	}
 	if err != nil {
 		slog.Warn("TaterMount open failed", "game", n.rel, "error", err)
 		return nil, 0, syscall.EIO
 	}
-	return &opened{h}, fuse.FOPEN_DIRECT_IO, 0
+	return handle, fuse.FOPEN_DIRECT_IO, 0
 }
 func (f *opened) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
-	n, err := f.h.ReadAt(dest, off)
+	n, err := f.readAt(ctx, dest, off)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, syscall.EIO
 	}
 	return fuse.ReadResultData(dest[:n]), 0
 }
-func (f *opened) Release(context.Context) syscall.Errno { f.h.Close(); return 0 }
+func (f *opened) Release(context.Context) syscall.Errno { f.Close(); return 0 }
 
 func mount(target string, root fs.InodeEmbedder, readOnly bool) (*fuse.Server, error) {
 	options := []string{"noexec", "nodev", "nosuid", "default_permissions"}

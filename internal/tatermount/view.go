@@ -36,18 +36,19 @@ type listing struct {
 }
 
 type View struct {
-	Root    string
-	Cache   *taterpak.Store
-	mu      sync.Mutex
-	dirs    map[string]*listing
-	pending singleflight.Group
-	uploads bool
-	writes  sync.RWMutex
-	imports map[string]bool
-	active  func() bool
-	catalog *gamelibrary.Index
-	console map[string]*listing
-	refresh func() *View
+	Root       string
+	Cache      *taterpak.Store
+	mu         sync.Mutex
+	dirs       map[string]*listing
+	pending    singleflight.Group
+	uploads    bool
+	writes     sync.RWMutex
+	imports    map[string]bool
+	active     func() bool
+	romCatalog func() *gamelibrary.Index
+	catalog    *gamelibrary.Index
+	console    map[string]*listing
+	refresh    func() *View
 }
 
 func (v *View) current() bool { return v.active == nil || v.active() }
@@ -90,6 +91,12 @@ func (v *View) list(ctx context.Context, dir string) (*listing, error) {
 		return found, nil
 	}
 	result, err, _ := v.pending.Do(key, func() (any, error) {
+		v.mu.Lock()
+		found := v.dirs[key]
+		v.mu.Unlock()
+		if found != nil && time.Now().Before(found.expires) {
+			return found, nil
+		}
 		root, err := os.OpenRoot(v.Root)
 		if err != nil {
 			return nil, err
@@ -130,12 +137,20 @@ func (v *View) list(ctx context.Context, dir string) (*listing, error) {
 		if len(packed) > 0 {
 			d.packed = make(map[string]*taterpak.Archive, len(packed))
 		}
+		var catalog *gamelibrary.Index
+		if len(packed) > 0 && v.romCatalog != nil {
+			catalog = v.romCatalog()
+		}
 		for _, p := range packed {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 			rel := path.Join(dir, p)
-			a, err := taterpak.Refresh(ctx, v.Root, rel, previous[rel])
+			cached := previous[rel]
+			if cached == nil && catalog != nil {
+				cached = catalog.ArchiveSource(rel)
+			}
+			a, err := taterpak.RefreshInRoot(ctx, root, rel, cached)
 			if err != nil {
 				continue
 			}

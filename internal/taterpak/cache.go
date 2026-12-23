@@ -170,29 +170,38 @@ func (h *handle) Close() error { h.close(); return nil }
 // disc image after validating the compressed stream and its block references.
 func (s *Store) Open(ctx context.Context, a *Archive, name string, seek bool) (ReadHandle, error) {
 	o := s.Options()
-	if o.Disabled {
-		return nil, os.ErrNotExist
-	}
-	m, ok := a.Member(name)
-	if !ok {
-		return nil, os.ErrNotExist
-	}
-	f, err := a.open()
+	m, f, err := openMemberSource(a, name, o)
 	if err != nil {
 		return nil, err
 	}
+	h, err := s.prepareMember(ctx, a, m, f, seek, o)
+	if err != nil {
+		f.Close()
+	}
+	return h, err
+}
+
+func openMemberSource(a *Archive, name string, o Options) (Member, *os.File, error) {
+	if o.Disabled {
+		return Member{}, nil, os.ErrNotExist
+	}
+	m, ok := a.Member(name)
+	if !ok {
+		return Member{}, nil, os.ErrNotExist
+	}
+	f, err := a.open()
+	return m, f, err
+}
+
+// prepareMember consumes f on success. On failure the caller still owns it.
+func (s *Store) prepareMember(ctx context.Context, a *Archive, m Member, f *os.File, seek bool, o Options) (ReadHandle, error) {
 	if (seek || isSwitchSystem(a.Metadata.System)) && len(a.Members) == 1 &&
 		(!m.Mapped || m.Reconstruction == "switch") && a.Bytes > min(64<<20, int64(o.MemoryMiB)<<20) {
 		references, mapLimit, window := a.rangeLayout()
 		if max(4096, references+mapLimit)+max(4096, window) <= int64(o.MemoryMiB)<<20 {
-			h, err := s.random(ctx, a, f)
-			if err != nil {
-				f.Close()
-			}
-			return h, err
+			return s.random(ctx, a, f)
 		}
 	}
-	defer f.Close()
 	tier := 0
 	key := "ram:" + a.key
 	if a.Bytes > min(64<<20, int64(o.MemoryMiB)<<20) {
@@ -220,20 +229,22 @@ func (s *Store) Open(ctx context.Context, a *Archive, name string, seek bool) (R
 		return nil, err
 	}
 	if e.dir != "" {
-		file, err := os.OpenInRoot(e.dir, name)
+		file, err := os.OpenInRoot(e.dir, m.Name)
 		if err != nil {
 			release()
 			return nil, err
 		}
+		f.Close()
 		return &handle{file, file, sync.OnceFunc(func() { file.Close(); release() })}, nil
 	}
 	var start int64
 	for _, part := range a.Members {
-		if part.Name == name {
+		if part.Name == m.Name {
 			break
 		}
 		start += part.Size
 	}
 	r := bytes.NewReader(e.data[start : start+m.Size])
+	f.Close()
 	return &handle{r, r, release}, nil
 }

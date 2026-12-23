@@ -60,10 +60,18 @@ func (n *libraryNode) view(route string) (*View, fs.FileInfo, error) {
 	if route == netiso.ROMSharePath {
 		uploads := unix.Access(root, unix.W_OK) == nil
 		if n.roms == nil || n.roms.Root != root || n.roms.uploads != uploads || !n.roms.current() {
-			n.roms = &View{Root: root, Cache: &n.games.Paks, uploads: uploads, active: func() bool {
-				current, _ := n.games.Snapshot()
-				return current != nil && current.Settings.Root == idx.Settings.Root
-			}}
+			configuredRoot := idx.Settings.Root
+			n.roms = &View{
+				Root: root, Cache: &n.games.Paks, uploads: uploads,
+				active: func() bool {
+					current, _ := n.games.Snapshot()
+					return current != nil && current.Settings.Root == configuredRoot
+				},
+				romCatalog: func() *gamelibrary.Index {
+					current, _ := n.games.Snapshot()
+					return current
+				},
+			}
 		}
 		return n.roms, info, nil
 	}
