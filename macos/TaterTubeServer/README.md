@@ -1,38 +1,52 @@
 # Tater Tube Server for macOS
 
-The native macOS app installs Tater Tube Server without Docker or Terminal. It
-runs as a menu bar app, starts the bundled server, opens the dashboard, and
-keeps server data separate from the app so updates do not replace it.
+## Install and open the dashboard
 
-## What the App Includes
+1. On an Apple Silicon Mac with macOS 14 or newer, download the DMG.
+   [Latest release](https://github.com/TaterTotterson/tater-tube-server/releases/latest)
+2. Drag **Tater Tube Server** into Applications and open it. The app starts
+   the bundled server and opens the dashboard.
+3. Add your media or games, then pair a player. Use the Mac's LAN address
+   when pairing another device. [Add a library and pair a player](../../README.md#add-a-library-and-pair-a-player)
 
-- The Tater Tube Server backend and web dashboard.
-- [Tater Foil](../../docs/GAME-LIBRARY.md#switch) under **Game library → Switch** for
-  serving Switch packages and compatible retro ROMs over the web port.
-- The [TaterPak worker](../../TATERPAK.md) for packing games and serving
-  original files to paired players. The four external codecs are linked into
-  the worker. The user does not need a separate TaterPak installation.
-- A private FFmpeg and ffprobe runtime with Apple VideoToolbox, zscale, and
-  libplacebo support, plus a bundled MoltenVK driver for FSRCNNX AI upscaling
-  on Apple Silicon.
-- A native template-style menu bar icon with a compact active-stream count.
-- State-aware start, stop, restart, dashboard, data-folder, and log controls.
-- An optional **Start at Login** setting.
-- Signed ZIP updates with SHA-256 verification and in-app installation.
+## Menu bar controls
 
-Server data lives in:
+| To do this | Choose |
+| --- | --- |
+| Reopen the dashboard | **Open Dashboard** |
+| Run the server when you sign into your Mac | **Start at Login** |
+| See server data on disk | **Open Data Folder** |
+| See whether an update is available | **Check for Updates** |
+
+The menu bar also shows the active stream count and gives you controls for
+starting, stopping, or restarting the server and viewing logs. Updates are
+signed, and the app checks the download's SHA-256 before installing.
+
+Settings, databases, and paired devices stay in the data folder when you
+replace or update the app. The default folder is
 
 ```text
 ~/Library/Application Support/Tater Tube Server
 ```
 
-The app supports macOS 14 or newer. Release builds use the architecture of the
-self-hosted Mac runner; the recommended release runner is an Apple Silicon Mac.
+## Built-in features
 
-## Local Build
+- Video conversion includes Apple VideoToolbox, FFmpeg and ffprobe, and
+  the zscale and libplacebo filters. MoltenVK supports AI upscaling on
+  Apple Silicon. [Video conversion](../../docs/SERVER-GUIDE.md#hardware-transcoding)
+- The bundled TaterPak worker packs games and serves the playable files
+  to paired devices. [TaterPak guide](../../TATERPAK.md)
+- Tater Foil serves Switch packages and compatible retro ROMs on the web
+  port. [Switch setup](../../docs/GAME-LIBRARY.md#switch)
 
-Install the Xcode Command Line Tools and run these commands from the repository
-root. Use Go 1.26 or newer. Rebuild the frontend before packaging dashboard changes.
+Use the Docker edition for ROM Share and other SMB game shares.
+[SMB game shares in Docker](../../README.md#smb-game-shares-in-docker)
+
+## Local build
+
+Install the Xcode Command Line Tools. From the repository root, run the
+following commands with Go 1.26 or newer and Node.js 24. The local build uses
+ad-hoc signing by default.
 
 ```bash
 brew install ffmpeg-full molten-vk go node cmake zstd lz4 flac libogg rom-tools
@@ -42,17 +56,14 @@ export TATER_FFPROBE_PATH="$(brew --prefix ffmpeg-full)/bin/ffprobe"
 macos/TaterTubeServer/scripts/build_app.sh
 ```
 
-The local build uses ad-hoc signing by default. To build a local DMG:
+To package the local app as a DMG, run this after the app build.
 
 ```bash
 macos/TaterTubeServer/scripts/build_dmg.sh
 ```
 
-Release builds set `TATER_CODESIGN_IDENTITY`, `TATER_NOTARIZE=1`, and
-`TATER_NOTARY_PROFILE`. The tag version and GitHub Actions run number are
-injected through `TATER_TUBE_VERSION` and `TATER_TUBE_BUILD`.
-
-See [RUNNER_SETUP.md](./RUNNER_SETUP.md) for the dedicated Mac mini runner.
+The release workflow sets the signing identity, notarization profile,
+version, and build number. [Set up the release runner](RUNNER_SETUP.md)
 
 ## Test a local build
 

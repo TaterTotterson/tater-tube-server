@@ -1,8 +1,8 @@
 # Game Library
 
-Share your ROM library with paired [Tater Tube Retro players](https://github.com/TaterTotterson/Tater-Tube-Retro),
-serve games to consoles, or copy playable files over the network. The server
-indexes and delivers the files. Games run on the player.
+Add your ROM folders once to play games on paired Retro devices, serve games
+to consoles, or copy playable files over the network. The server indexes and
+delivers the files. Games run on the player. [Tater Tube Retro](https://github.com/TaterTotterson/Tater-Tube-Retro)
 
 | Task | Guide |
 | --- | --- |
@@ -17,50 +17,50 @@ See the [Server quick start](../README.md#quick-start) if you still need to inst
 
 ## Set up Game Library
 
-1. Give the server read access to your collection. Docker users can add
-   `/path/to/roms:/media/roms:ro` and optionally `/path/to/bios:/media/bios:ro`
-   to the volumes in your [Compose file](../docker-compose.yml).
-2. In **ROM & BIOS folders**, choose a ROM folder and select **Save and scan**. A folder can be
-   named for a system, such as `SNES`, or nested, such as `Nintendo/N64`.
-   Match the system folder once. For example, `3do/Game A/Game A.cue` and
-   `3do/Game B/Game B.chd` share a single **3DO** entry under **Systems**.
-   The games and their disc tracks can stay in their own folders.
-3. Under **Systems**, check **Needs review only** for unidentified folders.
-   Leave a parent folder such as `microsoft` on **Auto** so the scanner can
-   find the systems inside it. **Ignore** excludes the whole folder tree.
-   To re-enable it, turn off **Needs review only**, select **Auto**, then
-   choose **Save and scan**. You can assign multiple folders to one system.
-   Manual choices survive rescans of the same root. Use **Scanning & covers**
-   to set up automatic scans and box art.
-4. In Retro, open **Settings → Tater Tube Server** and pair with the code from
-   **Players → Pair player → Create code**. Already paired? Just open
-   **Game Center**. The player filters out missing emulator cores and
-   incompatible ports.
+1. **Add your folders.** In **Game library → ROM & BIOS folders**, choose the
+   root of your ROM collection and an optional BIOS folder. For Docker, map
+   the folders into the container and select the container paths, such as
+   `/media/roms` and `/media/bios`. [Compose example](../docker-compose.yml)
+2. **Scan your games.** Select **Save and scan**. System folders can sit
+   directly under the root, such as `SNES`, or inside a group, such as
+   `Nintendo/N64`. A system with folders for each game, such as
+   `3do/Game A/Game A.cue`, still gets one **3DO** entry under **Systems**.
+3. **Review system matches.** In **Systems**, turn on **Needs review only**
+   to find unidentified folders. Choose a system for each folder that needs
+   a match, then select **Save and scan**. You can assign several folders to
+   the same system. Your choices are kept when you rescan the same ROM root.
+4. **Open Game Center.** Pair once from **Settings → Tater Tube Server** in
+   Retro using the code from **Players → Pair player** on the server. Already
+   paired? Open **Game Center**. Each player shows the games and ports it
+   supports with its installed cores.
 
-Games launched from Game Center on an updated Retro app appear in the
-dashboard's **Now Playing** with the player name, elapsed time and cover
-art when available. The standalone Xbox app appears in the paired players
-list and requires separate support for live gameplay activity.
+Use **Auto** for a parent folder like `microsoft` to let the scanner find
+the systems inside it. **Ignore** skips the whole folder tree. To restore an
+ignored folder, turn off **Needs review only**, set it to **Auto**, and save
+and scan again.
+
+**Overview → Now playing** shows game activity from supported paired players,
+including the player name, elapsed time, and cover art when available. The
+Xbox app appears in the paired players list.
 
 ## Game library scans
 
-Under **Game Library → Scanning & covers**, choose the intervals for both
-scheduled tasks. The defaults are a full ROM and BIOS scan every **6 hours**
-and a ROM folder check every **5 minutes**. Each interval starts when the
-corresponding task finishes. A full scan resets both timers. Scans never
-overlap, and playback can delay background work.
+Use **Game library → Scanning & covers** to set the scan intervals.
 
-Folder checks compare directory timestamps, then read changed folders and
-new subfolders. Changes that leave directory timestamps intact,
-such as editing a file in place, may need a full scan. Select **Scan now**
-to run one manually, or **Save and scan** after editing settings.
+| Scan | Default | What it checks |
+| --- | --- | --- |
+| Folder check | Every 5 minutes | Changed folders and new subfolders |
+| Full scan | Every 6 hours | All ROM and BIOS folders, including files edited in place |
 
-After the first successful scan, the server saves the catalog in its data
-directory. On restart or update, it opens that catalog while it checks the
-ROM folders again. Keep the same server data directory and ROM paths.
-The first launch after upgrading from a version without a saved catalog
-needs one complete scan. If a share is offline, you can still browse the
-last catalog. Playing a game requires access to its files.
+Choose **Scan now** to run a full scan manually, or **Save and scan** after
+editing settings. Timers start when the previous scan finishes, and a full
+scan resets both. Only one scan runs at a time. Playback can delay scheduled
+scans.
+
+The server saves the catalog after its first successful scan. On restart or
+update, it opens that catalog while checking the ROM folders again. Keep the
+same data directory and ROM paths. You can browse the last catalog if a
+share is offline. Launching a game requires access to its files.
 
 You can edit Game Library and TaterPak during scans. Saving settings or
 starting a TaterPak job takes priority over a scheduled scan. Wait for a
@@ -190,12 +190,15 @@ Saves, themes, BIOS files, backups, ZIPs and multi-file games are excluded.
 
 ### SMB shares and folder matching
 
-[Configure TaterMount and SMB networking](../docker/README.md#rom-share-and-console-sharing)
-in Server Docker. ROM Share uses the ROM folder selected in **ROM & BIOS
-folders**. Xbox NetISO and Xbox 360 follow matching under **Systems**. MiSTer
-groups games from the systems it supports into core folders. The share picks
-up completed scans and packing jobs. Existing dedicated console mounts
-retain their own layouts.
+For SMB shares from your scanned library, give the Docker container
+`--device=/dev/fuse --cap-add=SYS_ADMIN` to enable TaterMount, then make
+TCP 445 reachable on your LAN. [Enable TaterMount](../docker/README.md#enable-tatermount) ·
+[SMB networking and port 445](../docker/README.md#smb-networking-and-port-445)
+
+ROM Share uses the folder tree from **ROM & BIOS folders**. Xbox NetISO
+and Xbox 360 use the folder matches under **Systems**. MiSTer groups games
+by supported core. Shares pick up completed scans and packing jobs. A
+dedicated console mount keeps its own layout.
 
 ### MiSTer FPGA
 

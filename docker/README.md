@@ -1,18 +1,20 @@
-# Tater Tube Server Docker Image
+<a name="tater-tube-server-docker-image"></a>
 
-Use this guide to run Tater Tube Server with Docker or Unraid. See the
-[quick start](../README.md#quick-start) for first-run setup and the
-[Server guide](../docs/SERVER-GUIDE.md) for media and playback settings.
+# Tater Tube Server on Docker and Unraid
 
-For ROM Share or console sharing, start with [SMB networking and port 445](#smb-networking-and-port-445).
+| What you want to do | Where to start |
+| --- | --- |
+| Stream movies and music or play games on a paired device | [Docker Compose](../README.md#docker-compose) · [Docker run](#basic-run) · [Unraid](#unraid) |
+| Share games over SMB with a file manager or console | [Enable TaterMount](#enable-tatermount) · [Set up TCP 445](#smb-networking-and-port-445) |
+| Connect Sonarr or Radarr on the same Unraid host | [Fix `no route to host` on `br0`](#sonarr-or-radarr-cant-reach-the-host) |
+| Use a GPU for video conversion | [GPU access](#gpu-access) |
+| Run media processing on another machine | [Standalone Processor](../docs/SERVER-GUIDE.md#standalone-processor) |
 
-## Image Files
+## Basic run
 
-- `Dockerfile` builds the frontend and backend from source.
-- `Dockerfile.ci` uses frontend assets produced by the release workflow.
-- `root/` contains the s6-overlay service definition.
-
-## Basic Run
+Replace the example config path before running the command. Add a
+`-v /path/to/movies:/media/movies:ro` option before the image name to
+make a media folder available inside the container.
 
 ```bash
 docker run -d \
@@ -23,14 +25,13 @@ docker run -d \
   ghcr.io/tatertotterson/tater-tube-server:latest
 ```
 
-Open `http://SERVER-IP:8080`. The `/config` volume stores configuration, the
-database, logs, metadata, pairing information, imports, and the segment cache.
+Open `http://SERVER-IP:8080` and add your folders using their container
+paths. The `/config` volume stores your settings, pairing information, saved
+catalogs, logs, imports, and cache. [Add a library and pair a player](../README.md#add-a-library-and-pair-a-player)
 
-To update the server and dashboard, recreate the container with the new
-image, the same `/config` volume, and the same ROM and BIOS mount paths.
-The saved game catalog, settings and TaterPak history stay in the server
-data directory under `/config` by default. The first successful scan on a
-build with catalog caching creates the saved copy.
+When you update the image, reuse the `/config` volume and the same paths
+inside the container. That keeps your paired players, catalog, and TaterPak
+history available after the update. [Updating](../README.md#updating)
 
 ## Unraid
 
@@ -47,9 +48,10 @@ add the [GPU settings](#gpu-access) for your machine before starting it.
 
 The template can use the [Tater Tube Unraid icon](https://raw.githubusercontent.com/TaterTotterson/tater-tube-server/main/frontend/public/unraid-icon.png).
 
-In bridge mode, change the **host** port if `8080` is taken. In host mode,
-set the `PORT` variable to the port the app should listen on, and omit the
-port mapping.
+Change the **host** port if `8080` is taken in Bridge mode. For **Host**
+or **Custom: br0**, use the container's listening port. To change it, set
+the `PORT` environment variable. On **Custom: br0**, open the container's
+own LAN IP and that port.
 
 For SMB game sharing, see [SMB networking and port 445](#smb-networking-and-port-445).
 
@@ -58,15 +60,72 @@ For SMB game sharing, see [SMB networking and port 445](#smb-networking-and-port
 1. In **Docker**, edit the container. Map your ROM library once, such as
    `/mnt/user/roms` to `/media/roms`. Any container path works. Keep your
    existing mapping if Game Library already scans it.
-2. In **Advanced View**, add `--device=/dev/fuse --cap-add=SYS_ADMIN` to
-   **Extra Parameters**. This enables TaterMount automatically.
+2. In **Advanced View → Extra Parameters**, add
+   `--device=/dev/fuse --cap-add=SYS_ADMIN`. This automatically enables TaterMount.
 3. Use an unused fixed LAN IP on **Custom: br0** if Unraid already serves SMB.
    See [SMB networking and port 445](#smb-networking-and-port-445).
    A dedicated LAN IP also lets devices on that network discover ROM Share.
-4. Apply the changes and check **Game Library → ROM & BIOS folders**.
+4. Apply the changes and check **Game library → ROM & BIOS folders**.
    Once your library is scanned, enable the shares you want in Game Library.
    Choose **Read Only** for downloads or **Read/Write** for ROM Share uploads
    and in-place packing.
+
+### Sonarr or Radarr can't reach the host
+
+On Unraid **Custom: br0**, Tater Tube has its own LAN IP. If Sonarr or Radarr
+uses the Unraid host's IP and Tater logs `connect: no route to host`, check
+host access from the custom Docker network. These errors can occur even when
+both apps open from another computer. [Docker's macvlan documentation](https://docs.docker.com/engine/network/drivers/macvlan/)
+
+1. On a wired Unraid host, open **Settings → Docker**. Set **Host access to
+   custom networks** to **Enabled** and apply. If Unraid requires stopping the
+   Docker service to edit this setting, the running containers will briefly
+   go offline. [Unraid Docker troubleshooting](https://docs.unraid.net/unraid-os/troubleshooting/common-issues/docker-troubleshooting/)
+2. In Tater, open **Settings → Media managers → Instances** and use the
+   address and published port you use to open each app from another device.
+   The default ports are `7878` for Radarr and `8989` for Sonarr. If an app
+   has its own fixed LAN IP, use that address.
+3. Save and retry the operation. For webhook setup, confirm **Core → Tater
+   Tube Server Callback URL** uses Tater's reachable LAN address, then choose
+   **Setup Webhooks**.
+
+If the error continues, open Tater's container console from the Unraid
+**Docker** tab and test both URLs. Replace the sample address and ports with
+your own. Any HTTP response confirms that the container reached the service.
+
+```bash
+curl -I --connect-timeout 5 http://192.168.1.10:7878/
+curl -I --connect-timeout 5 http://192.168.1.10:8989/
+```
+
+## Enable TaterMount
+
+TaterMount gives SMB clients access to your scanned game library, including
+playable files inside TaterPak archives. Paired players can stream media and
+download games over HTTP with the basic Docker setup. The Docker host or
+Docker Desktop's Linux VM must provide `/dev/fuse`.
+
+Starting with Server 3.0.4, providing **both** Docker permissions enables
+TaterMount automatically.
+
+| Install method | What to add |
+| --- | --- |
+| **Unraid** | `--device=/dev/fuse --cap-add=SYS_ADMIN` in **Docker → Edit container → Advanced View → Extra Parameters** |
+| **`docker run`** | `--device=/dev/fuse --cap-add=SYS_ADMIN` before the image name |
+| **Docker Compose** | The `devices` and `cap_add` settings below, under the server service |
+
+```yaml
+devices:
+  - /dev/fuse:/dev/fuse
+cap_add:
+  - SYS_ADMIN
+```
+
+Recreate the container after changing these options. You can remove the
+old `TATERMOUNT=1` setting. Use `TATERMOUNT=0` to turn off automatic mounting.
+Grant `SYS_ADMIN` only when you need FUSE for your shares. Set up port 445
+and enable the individual SMB shares in **Game library**.
+[Docker FUSE requirements](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities)
 
 ## Switch
 
@@ -83,9 +142,10 @@ inside the container. [Switch packing and backups](../TATERPAK.md#nintendo-switc
 
 ## ROM Share and console sharing
 
-Set your ROM folder in **Game Library → ROM & BIOS folders** and scan it.
-Enable [TaterMount](../TATERPAK.md#configure-docker) and make TCP port 445
-reachable on your LAN. Every share has its own switch and login.
+Set your ROM folder in **Game library → ROM & BIOS folders** and scan it.
+Enable TaterMount and make TCP port 445 reachable on your LAN. Every share
+has its own switch and login. [Enable TaterMount](#enable-tatermount) ·
+[Set up TCP 445](#smb-networking-and-port-445)
 
 - [ROM Share](../TATERPAK.md#rom-share) shows the library’s folder tree and
   streams playable files from TPAKs.
@@ -103,13 +163,8 @@ if you want that share to follow the Game Library catalog. Keep backups
 outside any dedicated mount. The server checks for the backup folder before
 exposing a raw share.
 
-The scanned ROM library can stay read-only for playback and downloads.
-For in-place packing, give the server write access to that library. On SMB
-shares without hard links, allow temporary space for a verified copy of
-the game being processed. Select one system or all systems
-under **Settings → Background jobs → TaterPak** and confirm to start packing.
-[Managed packing](../TATERPAK.md#manage-games-in-place) keeps originals in a
-hidden backup folder unless you choose deletion.
+Use a read-only ROM mount for playback and downloads. Give the server write
+access for in-place packing or ROM Share uploads. [Manage games in place](../TATERPAK.md#manage-games-in-place)
 
 ## ROM Share discovery
 
@@ -184,43 +239,37 @@ Give Tater Tube a separate LAN IP. Both addresses can then use TCP 445.
   [Parallels bridged networking](https://kb.parallels.com/en/4948) ·
   [Hyper-V external switches](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/get-started/create-a-virtual-switch-for-hyper-v-virtual-machines)
 
-## GPU Access
+## GPU access
 
 The image includes the supported FFmpeg build. Software transcoding needs no
 extra container options.
 
-For NVIDIA NVENC:
+| Hardware | `docker run` flags |
+| --- | --- |
+| NVIDIA NVENC | `--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all` |
+| AMD VAAPI or Intel Quick Sync / VAAPI | `--device /dev/dri:/dev/dri` |
 
-```bash
-docker run ... \
-  --gpus all \
-  -e NVIDIA_DRIVER_CAPABILITIES=all \
-  ghcr.io/tatertotterson/tater-tube-server:latest
-```
+Recreate the container with the GPU options. In **Settings → Video
+conversion**, run **Auto Detect**, confirm the encoder is **Ready**, and
+select **Save**. The image grants its service user access to the mapped
+DRM device groups on AMD and Intel hosts. [GPU setup for Compose and Unraid](../docs/SERVER-GUIDE.md#hardware-transcoding)
 
-For AMD VAAPI or Intel Quick Sync/VAAPI:
-
-```bash
-docker run ... \
-  --device /dev/dri:/dev/dri \
-  ghcr.io/tatertotterson/tater-tube-server:latest
-```
-
-After the container starts, open `Configuration -> Hardware Transcoding`, run
-**Auto Detect**, confirm the encoder is **Ready**, and select **Save**. The
-image automatically grants its service user the mapped DRM device groups for
-AMD and Intel hosts.
-
-## Date and Time
+## Date and time
 
 The container uses the Docker host's clock. Keep time synchronization enabled
 on the host. The optional `TZ` environment variable changes the displayed time
 zone but cannot correct an inaccurate host clock.
 
-## Build Locally
+## Build locally
 
 From the repository root:
 
 ```bash
 docker build -f docker/Dockerfile -t tater-tube-server:dev .
 ```
+
+### Image files
+
+`Dockerfile` builds the dashboard and backend from source.
+`Dockerfile.ci` uses the dashboard built by the release workflow.
+`root/` contains the container startup services.

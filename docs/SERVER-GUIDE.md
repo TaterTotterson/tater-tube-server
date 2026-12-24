@@ -1,32 +1,30 @@
 # Server guide
 
-Use this guide to configure media libraries, playback, and processing after
-installing Tater Tube Server. [Quick start](../README.md#quick-start) ·
-[Game Library and console setup](GAME-LIBRARY.md)
+Start at the dashboard. Add the folders you want to share, pair a player,
+then set up any channels, video options, or background jobs you need.
+[Install and pair](../README.md#quick-start) · [Game Library and console setup](GAME-LIBRARY.md)
 
 | Task | Guide |
 | --- | --- |
-| Share movies, TV or music | [Local Media](#local-media) |
+| Share movies, TV, or music | [Local media](#local-media) |
 | Build channels or share playlists | [Tube TV](#tube-tv) · [YouTube](#youtube) |
 | Set up optional Usenet browsing | [Discovery](#discovery) |
-| Configure video conversion | [Hardware Transcoding](#hardware-transcoding) · [Upscaling](#upscaling) · [HDR Enhancement](#hdr-enhancement) |
+| Configure video conversion | [Hardware transcoding](#hardware-transcoding) · [Upscaling](#upscaling) · [HDR enhancement](#hdr-enhancement) |
 | Run background tasks | [Background processing](#background-processing) · [Standalone Processor](#standalone-processor) |
+| Connect Sonarr or Radarr | [Media managers](#media-managers) |
 
 ## Dashboard
 
-**Overview → At a glance** shows active media streams and games. Game cards
-show elapsed time and cover art when available. Choose **Playback** for more
-detail, **Player status** to check devices, or **Server health** for provider
-and system information. **Queue** shows recent streams and has a
-**Background work** tab for jobs and NZB processing.
+| To see | Open |
+| --- | --- |
+| What's playing, with artwork and elapsed time for games | **Overview → At a glance** |
+| Stream details or the last time a player checked in | **Overview → Playback** or **Player status** |
+| Provider and system information | **Overview → Server health** |
+| Recent streams, background jobs, and NZB processing | **Queue** |
 
-In **Media libraries**, switch between **Libraries**, **Automatic scans**,
-**Artwork & metadata**, **Statistics**, and **Library IDs**. Changes stay
-in the form while you switch tabs. Save before leaving the page.
-
-**Setup guide** in the top bar links directly to each setup step. The sun
-or moon switches the dashboard theme on this browser. Open the account
-menu for the version and sign-out controls.
+Use **Setup guide** in the top bar to reopen the setup steps. The sun or moon
+changes the theme for the current browser. The account menu shows the
+server version and sign-out controls.
 
 ### Dashboard access
 
@@ -34,10 +32,13 @@ A new server opens its dashboard without a login by default. To require
 credentials, open **Settings → Dashboard access**. Use **Players** to manage
 paired devices and revoke access for players you no longer use.
 
-## Local Media
+## Local media
 
-Use **Media libraries** to manage the folders that paired players
-can browse.
+1. In **Media libraries → Libraries**, turn on **Share media with players**.
+2. Add each folder and choose its library type. On Docker, use the path
+   inside the container.
+3. Save your changes before choosing **Scan libraries**. Changes stay in
+   the form as you switch tabs.
 
 | Library type | Example container path | How it appears in the player |
 | --- | --- | --- |
@@ -46,30 +47,37 @@ can browse.
 | Music | `/media/music` | Artists, albums, and tracks |
 | Folders | `/media/home-videos` | Original folder structure |
 
-Open **Automatic scans & folder monitoring**. Use **Real-Time Monitoring** to pick up folder changes and **Scheduled Safety
-Scan** to catch changes a network share may miss. Artwork and NFO metadata can
-be written beside the media on writable mounts. For optional TMDB matching,
-open **Media libraries → Artwork & metadata** and enter your API key.
+In **Automatic scans**, turn on **Real-Time Monitoring** to pick up folder
+changes and **Scheduled Safety Scan** to catch changes a network share may
+miss. **Statistics** shows the index totals. **Library IDs** shows identifiers
+for the configured libraries.
+
+Set up poster downloads, NFO metadata, and optional TMDB matching in
+**Artwork & metadata**. Saving artwork or metadata beside the media requires
+write access to that folder. Supply your TMDB API key there if you use TMDB.
 
 ## Tube TV
 
-Create shared live-style channels from your library under **Tube TV →
-Schedule**. Enable automatic channels or open **Custom channels** to choose the
-media yourself. Each channel can have a schedule, commercial and bumper groups, and a
-logo. See the current lineup in **TV guide**.
+Open **Tube TV → Schedule** to make channels from your own library. Enable
+automatic channels for a lineup based on your library, or choose the media
+yourself in **Custom channels**. Each channel can have a schedule, commercial
+and bumper groups, and a logo. Check **TV guide** for the lineup.
 
 ## YouTube
 
-Open **Library → YouTube → Playlist Shop** to preview **Public Access Starter**
-and select **Add to playlists**. It appears in **My playlists** and on your
-paired players. You can also paste a public or unlisted YouTube playlist link
-or ID in **My playlists**, give it a name and select **Add playlist**.
-Use the arrows to change browsing order. Editing or removing a playlist here
-changes the list for every paired Retro player. Your original stays on YouTube.
+Open **Library → YouTube** and choose how to add a playlist.
 
-Open **Public Access** on Retro to see changes. Pick a video, shuffle a list,
-or use **TV Mode** for shuffled channels. The server must stay online.
-Playlists saved on older players need to be added to the server once.
+- In **Playlist Shop**, preview **Public Access Starter** and choose
+  **Add to playlists**.
+- In **My playlists**, paste a public or unlisted YouTube playlist link or ID,
+  give it a name, and choose **Add playlist**.
+
+Use the arrows to set the order shown on every paired Retro player. Playlists
+you add or remove here affect what Retro sees. The original stays on YouTube.
+
+On Retro, open **Public Access**. Pick a video, shuffle a list, or use
+**TV Mode** for channels. Keep the server online for playback. For playlists
+saved on an older Retro installation, add them to the server once.
 
 The server looks up the first 500 entries of each playlist on demand and
 keeps results for 15 minutes. It relays a seekable H.264/AAC MP4 within
@@ -84,11 +92,12 @@ Use **Settings → Usenet providers** to connect your NNTP providers. Add your
 Newznab indexers under **Settings → Stream catalog**. Paired players can
 then browse Discovery. You can use your local libraries on their own.
 
-## Hardware Transcoding
+## Hardware transcoding
 
-Pass the GPU through to each container that will use it. Direct play uses the
-original media. Playback that needs transcoding can use the configured GPU or
-the CPU.
+Direct play sends the original media to a compatible player. When the server
+needs to convert a video, the GPU can help. Apple VideoToolbox is available
+in the native macOS app. For Docker, give each container that will use a GPU
+access to it.
 
 | Hardware | Docker Compose service settings | Unraid template |
 | --- | --- | --- |
@@ -97,16 +106,16 @@ the CPU.
 
 NVIDIA requires a working host driver and NVIDIA Container Toolkit, or the
 NVIDIA Driver plugin on Unraid. Add `--runtime=nvidia` if your host uses the
-NVIDIA runtime explicitly. Apple VideoToolbox is available in the native macOS app.
+NVIDIA runtime explicitly.
 
 After changing device access, recreate the container. Run **Auto Detect** in
 **Settings → Video conversion** on the Server or
 **Settings → Processing** on the Processor, then save the result.
 
-If hardware is unavailable, check `nvidia-smi` inside the NVIDIA container or
-look for a `/dev/dri/renderD*` device on AMD and Intel. Leave **Hardware Device**
-blank unless you need a specific render node. Check the logs for encoder errors
-and verify playback with a title that requires transcoding.
+If hardware detection fails, check `nvidia-smi` inside the NVIDIA container
+or look for a `/dev/dri/renderD*` device on AMD and Intel. Leave **Hardware
+Device** blank unless you need a specific render node. Test with a title
+that requires transcoding and check the logs for any encoder errors.
 
 ## Upscaling
 
@@ -133,7 +142,7 @@ MoltenVK for Apple Silicon.
 
 </details>
 
-## HDR Enhancement
+## HDR enhancement
 
 **Settings → HDR enhancement** offers Conservative, Balanced, and Vivid
 strengths. It gives SDR video an HDR10 presentation during transcoding on a
@@ -143,8 +152,16 @@ check support before enabling it.
 
 ## Background processing
 
-Choose **Settings → Background jobs** on the Server or **Jobs** on the Processor. Each
-task can run on a writable local library or mounted share.
+Open **Settings → Background jobs** on the Server or **Jobs** on the
+Processor. Use a writable library folder for any job that saves files beside
+your media.
+
+| Job | When to use it |
+| --- | --- |
+| [Library optimization](#library-optimization) | Convert eligible video files or remove tracks you don't need |
+| [Breaks & credits](#breaks--credits-and-seek-previews) | Find commercial transitions and ending credits |
+| [Seek previews](#breaks--credits-and-seek-previews) | Show thumbnails when seeking during playback |
+| [TaterPak](../TATERPAK.md) | Compress games and manage original backups |
 
 ### Library Optimization
 
@@ -164,10 +181,9 @@ space on that drive. The lifetime savings figure measures how much smaller the
 optimized files are. Quarantined originals still take space until their safety
 period ends.
 
-After one failed attempt, the optimizer moves on to the next video. Scans,
-restarts and ordinary manual runs skip the failed file until it or the
-conversion settings change. Review the error in **Cleanup** or the optimizer’s
-**History**. Dismissing a notice keeps the file and does not retry it.
+After one failed attempt, the optimizer moves on. It tries that file again
+once the file or conversion settings change. Review the error in **Cleanup**
+or the optimizer's **History**. Dismissing the notice keeps the file.
 
 ### Breaks & Credits and Seek Previews
 
@@ -190,9 +206,22 @@ diagnostic evidence. An optimization error such as low disk space gives you
 a notice you can dismiss. If a job also detects signs of damaged media,
 you can quarantine the file or confirm permanent deletion.
 
-To request a replacement, configure Radarr or Sonarr in **Media Managers**
-and use matching library paths. After you confirm the match, Tater Tube moves
-the file to quarantine and asks the manager to rescan and search.
+To request a replacement, connect Radarr or Sonarr and use matching library
+paths. After you confirm the match, Tater Tube moves the file to quarantine
+and asks the manager to rescan and search. [Media managers](#media-managers)
+
+## Media managers
+
+1. Open **Settings → Media managers → Core** and enable **Service Engine**.
+2. In **Instances**, add Radarr for movies or Sonarr for shows. Enter a
+   **Friendly Name**, its reachable **Server URL**, and the **API Key**.
+   Select **Add Server** and save your changes.
+3. To receive upgrade or rename notifications, go back to **Core**. Enter
+   Tater's address as seen by the media manager in **Tater Tube Server
+   Callback URL**, then choose **Setup Webhooks**.
+
+If the log shows `no route to host` and Tater is on Unraid **Custom: br0**,
+check Docker's host access setting. [Sonarr and Radarr troubleshooting](../docker/README.md#sonarr-or-radarr-cant-reach-the-host)
 
 ## Standalone Processor
 
@@ -296,4 +325,5 @@ make build-frontend
 go run ./cmd/tater-tube-server serve --config ./config.yaml
 ```
 
-For frontend development, run `npm ci` and `npm run dev` in `frontend`.
+For live dashboard edits, use the Vite development server alongside the Go
+backend. [Dashboard development](../frontend/README.md)

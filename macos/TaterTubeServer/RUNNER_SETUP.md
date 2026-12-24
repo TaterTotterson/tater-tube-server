@@ -1,9 +1,8 @@
 # macOS Release Runner
 
-Use a dedicated Apple Silicon Mac mini for the `Build macOS App` release job.
-The job only runs on a self-hosted runner carrying both the standard `macOS`
-label and the custom `tater-tube-server` label, so it will not take work meant
-for the existing Tater app runner.
+Use a dedicated Apple Silicon Mac mini and a separate runner installation for
+the server. The **Build macOS App** job selects a self-hosted runner with the
+`macOS` and `tater-tube-server` labels.
 
 ## 1. Prepare the Mac
 
@@ -29,12 +28,13 @@ The runner needs:
 - The **Developer ID Application** certificate and private key in the runner
   user's login keychain.
 
-## 2. Register a Separate GitHub Runner
+## 2. Register the GitHub runner
 
-In the repository, open **Settings -> Actions -> Runners -> New self-hosted
-runner**, choose macOS ARM64, and follow GitHub's download instructions. Use a
-separate folder and work directory from the Tater app runner. During
-configuration, use values similar to:
+In the repository, open **Settings → Actions → Runners → New self-hosted
+runner**, choose **macOS ARM64**, and follow GitHub's download steps. Install
+the runner in its own folder and keep the default work directory `_work`.
+The release workflow checks for that directory before preparing the
+workspace.
 
 ```bash
 ./config.sh \
@@ -42,7 +42,7 @@ configuration, use values similar to:
   --token TOKEN_FROM_GITHUB \
   --name tater-tube-server-mac-mini \
   --labels tater-tube-server \
-  --work _work-tater-tube-server
+  --work _work
 
 ./svc.sh install
 ./svc.sh start
@@ -50,17 +50,19 @@ configuration, use values similar to:
 ```
 
 GitHub automatically adds the `self-hosted`, `macOS`, and architecture labels.
-The workflow adds `tater-tube-server` as the final selector.
+Confirm that the runner also shows `tater-tube-server` and is **Idle** in the
+repository's runner list.
 
-## 3. Configure Signing and Notarization
+## 3. Configure signing and notarization
 
-Confirm the signing identity is visible to the runner user:
+Run this as the macOS user that runs the GitHub runner service. Confirm your
+Developer ID Application certificate appears in the output.
 
 ```bash
 security find-identity -v -p codesigning
 ```
 
-Store notarization credentials in that user's keychain:
+Store notarization credentials in that user's keychain.
 
 ```bash
 xcrun notarytool store-credentials tater-notary \
@@ -69,7 +71,7 @@ xcrun notarytool store-credentials tater-notary \
   --password APP_SPECIFIC_PASSWORD
 ```
 
-Repository Actions variables used by the job:
+Set the following repository Actions variables.
 
 | Variable | Recommended value |
 | --- | --- |
@@ -81,9 +83,9 @@ The service runs as the configured macOS user. Keep that user's login keychain
 available to the runner so `codesign` and `notarytool` can access the identity
 and stored profile.
 
-## 4. Release Output
+## 4. Verify the release
 
-Every server tag release builds and notarizes:
+Check that the GitHub Release contains these files after the workflow succeeds.
 
 - `Tater-Tube-Server-vX.Y.Z.dmg` for installation.
 - `Tater-Tube-Server-vX.Y.Z.zip` for in-app updates.

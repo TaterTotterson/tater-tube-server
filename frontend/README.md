@@ -1,69 +1,38 @@
-# React + TypeScript + Vite
+# Tater Tube Server dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+For installation and settings, see the [Server quick start](../README.md#quick-start).
+For dashboard development, run the Go backend and Vite in two terminals.
 
-Currently, two official plugins are available:
+## Develop locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+Use Go 1.26 and Node.js 24. From the repository root, build the dashboard once
+and start a local backend on port 8080.
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      ...tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      ...tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      ...tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+make build-frontend
+go run ./cmd/tater-tube-server serve --config ./config.yaml
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+From a second terminal at the repository root, start Vite.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+cd frontend
+npm run dev
 ```
+
+Open `http://localhost:5173`. Vite reloads on edits and forwards `/api` and
+`/sabnzbd` requests to `http://localhost:8080`. Use your local server
+configuration while developing.
+
+## Build and check changes
+
+| Command from `frontend/` | What it does |
+| --- | --- |
+| `npm ci` | Install the dependencies pinned in the lockfile |
+| `npm run build` | Type-check and compile the dashboard into `dist/` |
+| `npx biome check ./src` | Inspect style and lint results |
+| `npm run check` | Run the repository's Biome script, which rewrites files and applies fixes |
+
+For a local Docker image or native macOS package, follow the relevant build
+guide. [Docker](../docker/README.md#build-locally) ·
+[macOS](../macos/TaterTubeServer/README.md#local-build)

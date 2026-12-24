@@ -1,8 +1,17 @@
 # TaterPak in Tater Tube Server
 
-Tater Tube Server reads TPKX revisions 5 and 6. New 3DO, Switch and Switch 2 packs use Fast load with 32 MiB blocks in revision 6. Other systems use the configured compression mode with 512 KiB blocks in revision 5. In **Settings → Background jobs → TaterPak**, open **Systems** to manage your ROM library. A read-only library supports playback and downloads. Packing, restoring and deleting backups require write access. Each game gets its own archive. Start with one system and test your players before removing any originals.
+TaterPak compresses each game into a `.tpak` archive. Paired players can
+still download the game in its playable format. Open **Settings → Background
+jobs → TaterPak** or use the **TaterPak** button in **Game library**.
 
-Packing starts when you confirm a job. The **TaterPak** shortcut in Game Library opens the same settings page.
+| To do this | Open |
+| --- | --- |
+| Pack one game or an entire system | [Manage games in place](#manage-games-in-place) |
+| Get the playable files or download the archive | [Browse and download](#browse-and-download) |
+| Recover the original games or reclaim backup space | [Restore and manage backups](#restore-and-manage-backups) |
+| Copy games over SMB | [ROM Share](#rom-share) |
+
+## Dashboard tabs
 
 | Section | What you can do |
 | --- | --- |
@@ -11,9 +20,13 @@ Packing starts when you confirm a job. The **TaterPak** shortcut in Game Library
 | Compression | Choose a compression mode and what happens to originals after verification. |
 | Playback & cache | Enable TaterPak, serve packed games and set memory and disk cache limits. |
 
-Switching sections keeps unsaved edits. **Save settings** applies changes across all sections and rescans the library. **Reset changes** discards those edits.
+Switching tabs keeps unsaved edits. **Save settings** applies changes across
+all tabs and rescans the library. **Reset changes** discards those edits.
 
-During a background scan, Systems and Backups show the last completed catalog. You can start a job against that catalog. The server stops the background scan and checks your selection before changing files. If the catalog has changed since you opened the confirmation, review the updated list and confirm again. You can keep editing during a settings save. Another save or job must wait until it finishes.
+**Systems** and **Backups** show the last completed catalog while a scan
+runs. Starting a job interrupts the scan and checks your selection again.
+If the selection has changed, review the updated list and confirm it.
+Wait for any settings save to finish before saving again or starting a job.
 
 The server saves the [game library catalog](docs/GAME-LIBRARY.md#game-library-scans) after successful scans, including the refresh after a managed job. TaterPak history is stored separately.
 
@@ -27,7 +40,8 @@ The server saves the [game library catalog](docs/GAME-LIBRARY.md#game-library-sc
 | Xbox 360 with Aurora | Native GoD and Arcade packages with their original filenames | Linux Docker, TaterMount and [ConnectX sharing](docs/GAME-LIBRARY.md#xbox-360-aurora-connectx) |
 | ROM Share | The library folder tree, with ordinary files and playable files from TPAKs | Linux Docker, TaterMount and the ROM Share SMB login |
 
-Use a server build containing this change. Both Dockerfiles build the worker. For a native macOS or Linux build, see [Build and test](#build-and-test). The clients keep their normal emulator, file format and network requirements.
+Docker and the macOS app include the TaterPak worker. Players use the same
+emulator and BIOS as they would for a regular game. [Build the worker from source](#build-and-test)
 
 ## Move games to a fresh installation
 
@@ -95,13 +109,30 @@ With backups enabled, **Restore originals** returns the exact CHD. Restoring fro
 
 ## Manage games in place
 
-1. Scan the ROM folder and review system assignments. The server needs write access to the games and the hidden backup directory on the same filesystem. On SMB shares without hard links, TaterPak creates each copy exclusively and reads it back to verify its SHA-256 digest. Allow extra temporary space for the current game and archive. A local cache reduces network traffic. In Docker, remove `:ro` only from the ROM library mount you want the server to manage. The server packs games in the scanned ROM folder. The MiSTer and Xbox shares can stay read-only for playback.
-2. Check **Worker ready**, then open **Compression** to choose the mode and **After compression** setting. The default keeps each original under `.TaterPak-Backups` in the library root, preserving its relative path. Backups stay out of the catalog and the server's game shares. They never expire. The optional **Delete original after verification** setting applies to future packing jobs.
-3. Save any changes. In **Systems**, open a system and choose **Pack remaining** or use **Pack** for one eligible game. Choose **Pack all systems** on the overview to include every eligible game in the scanned library. Review the count and confirm. You can cancel a job and keep the completed games.
+1. **Scan and check system matches.** Give the server write access to the
+   ROM folder for packing, restoring, and deleting backups. In Docker,
+   change that ROM mount to `:rw`. Playback and downloads work with a
+   read-only library.
+2. **Choose what to do with the originals.** Check for **Worker ready**,
+   then open **Compression → After compression**. The default saves originals
+   under `.TaterPak-Backups` in the library root and preserves their relative
+   paths. They stay out of game shares and never expire. **Delete original
+   after verification** applies to future jobs.
+3. **Choose games to pack.** Save any changes. In **Systems**, use **Pack**
+   for one game, **Pack remaining** for the selected system, or **Pack all
+   systems** for the library. Review the count and confirm. If you cancel,
+   completed games stay packed.
+
+Start with one game or system and try it on your player before you remove
+any originals. Allow free space for the archive and the current game.
+On SMB storage without hard links, the server makes a verified backup copy.
+A writable local cache reduces network traffic.
 
 Wait for file transfers to finish before starting a packing job. The [Game Library scan](docs/GAME-LIBRARY.md#game-library-scans) discovers new files. After packing or restoring, the server refreshes the affected folders.
 
 Managed packing accepts supported raw games, NSZ/XCZ, Stellar Xbox CSOs, standalone CHDs, `.nkit.iso` and matching same-stem BIN/CUE pairs. It skips other existing archives, compressed containers such as ZIP and unsupported sets. NKit stays in its supplied form and restores byte for byte. The server reopens and decodes the archive, checks member names, sizes and SHA-256 hashes, and keeps the original if verification fails. For expanded containers, the server checks the original source separately from the archived files. A verified TPAK becomes the active library copy even if it uses as much space as the original or more. Leave room for staging files and the new archive even in delete mode.
+
+## Restore and manage backups
 
 In **Systems**, use **Restore** for one packed game or **Restore all** for every packed game in the selected system. The server verifies the restored files before removing the archive. When a backup is available, it restores the exact original. Otherwise, it reconstructs the files stored in the TPAK. Existing destinations block a restore.
 
@@ -113,40 +144,46 @@ On startup, the server reclaims tracked scratch and work directories left by int
 
 ## Compression modes
 
+Tater Tube Server reads TPKX revisions 5 and 6. New 3DO, Switch, and Switch
+2 packs use Fast load with 32 MiB blocks in revision 6. Other systems
+use the configured mode with 512 KiB blocks in revision 5.
+
 Standard uses 32 predictor inputs. Maximum also tries 64 inputs. Fast load skips neural and CPU-specific block trials and is a good starting point for disc images. Format detection is automatic. Raw files take priority over conflicting archive members. A conflict on either file skips the whole pair. Keep BIOS files, saves, original game lists and any artwork you want to retain separately. TaterPak embeds selected catalog fields.
 
 Each new pack uses up to 32 threads, based on the CPU capacity allocated to the server. This includes Docker CPU limits. Small inputs and larger block sizes can use fewer workers to bound memory.
 
 ## Configure Docker
 
-Use the existing [Compose example](docker-compose.yml). The following settings go under the server service. Map only folders that should be visible to that share. Give the server write access to its configuration and cache directories. The ROM mount below is read-only for playback. Remove `:ro` from the ROM mount to manage games in place.
+Map your ROM and cache folders under the server service. Give the server
+write access to the cache. Keep the ROM mount read-only for playback and
+downloads, or use `:rw` to manage games in place. [Compose example](docker-compose.yml)
 
 ```yaml
 volumes:
   - ./config:/config
   - /path/to/roms:/media/roms:ro
   - /path/to/ssd-cache:/cache
-devices:
-  - /dev/fuse:/dev/fuse
-cap_add:
-  - SYS_ADMIN
 ```
 
-Docker enables TaterMount automatically when the container has access to `/dev/fuse` and the `SYS_ADMIN` capability. Omit `devices` and `cap_add` for HTTP-only delivery. Set `TATERMOUNT: "0"` in the environment to turn off automatic mounting. Add `SYS_ADMIN` only for trusted deployments that need these shares. If the host blocks FUSE, check the server log.
+Set the cache folder to `/cache` in **TaterPak → Playback & cache**.
+In **Game library → ROM & BIOS folders**, select `/media/roms` and scan.
 
-Set the cache folder to `/cache` on the dashboard. Add the ROM mount’s container
-path under **Game Library → ROM & BIOS folders** and scan. The console shares
-use the library’s system matches. Existing dedicated console mounts remain
-available. Follow the [console setup guide](docs/GAME-LIBRARY.md#console-setup)
-to enable shares and set logins.
+For SMB access to the scanned library, pass `--device=/dev/fuse --cap-add=SYS_ADMIN`
+to the container. Server 3.0.4 or later enables TaterMount automatically.
+[Unraid, Docker Compose, and Docker run settings](docker/README.md#enable-tatermount)
 
 ### ROM Share
 
-ROM Share uses the folder selected under **Game Library → ROM & BIOS folders**. Make TCP port 445 reachable on your LAN and enable TaterMount with the FUSE settings above. Open **Game Library → ROM Share**, enable sharing and save a dedicated SMB username and password. Open the displayed SMB address in Finder or connect to `\\server\TaterROMs` in File Explorer. Configure a writable cache directory for archives that need full reconstruction.
+1. Enable TaterMount and make TCP 445 reachable on your private LAN.
+   [SMB setup and port 445](docker/README.md#smb-networking-and-port-445)
+2. In **Game library → ROM Share**, turn on sharing and save a dedicated
+   username and password. Configure a writable cache for archives that
+   need full reconstruction.
+3. Open the displayed SMB address in Finder or use the UNC path
+   `\\server\TaterROMs` in File Explorer. Replace `server` with your
+   server's address and use the share name shown in the dashboard.
 
 ROM Share can also appear in your file manager’s network view on a multicast-capable LAN. See [ROM Share discovery](docker/README.md#rom-share-discovery).
-
-If your computer already uses port 445, see [SMB networking and port 445](docker/README.md#smb-networking-and-port-445) for Mac and Windows settings and dedicated LAN IP options.
 
 The share keeps the library’s folder layout. Copy ordinary files and playable files from TPAKs directly from the share. Existing library files are protected against edits, moves and deletion over SMB.
 

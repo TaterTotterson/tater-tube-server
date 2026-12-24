@@ -1,3 +1,5 @@
+# For SMB shares from the scanned game library, uncomment both devices and
+# cap_add to enable TaterMount. See docker/README.md for port 445 setup.
 services:
   tater-tube-server:
     image: ghcr.io/tatertotterson/tater-tube-server:latest
@@ -17,11 +19,11 @@ services:
       # - /path/to/ssd-cache:/cache
       # Optional alternative to uploading prod.keys in the TaterPak dashboard.
       # - /path/to/prod.keys:/run/secrets/prod.keys:ro
-    # Configure /cache under TaterPak → Playback & cache. For SMB sharing,
-    # the FUSE device and capability below automatically enable TaterMount.
+    # Configure /cache under TaterPak → Playback & cache.
     # environment:
     #   TATER_SMB_DISCOVERY: "0" # Optional. Use a LAN IP for multicast discovery.
     #   TATERPAK_SWITCH_KEYS: /run/secrets/prod.keys
+    # Enable both FUSE options for ROM Share and scanned console shares.
     # devices:
     #   - /dev/fuse:/dev/fuse
     # cap_add:

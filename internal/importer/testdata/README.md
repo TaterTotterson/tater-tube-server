@@ -1,6 +1,7 @@
-# Import Battery Test Fixtures
+# Import test fixtures
 
-Binary archive fixtures for `TestImportBattery_*` tests in `internal/importer`.
+The `TestImportBattery_*` tests in `internal/importer` use these small archives
+to exercise the same RAR and 7z readers used by the server.
 
 ## Contents
 
@@ -10,23 +11,28 @@ Binary archive fixtures for `TestImportBattery_*` tests in `internal/importer`.
 | `payload_b.bin` | 120 000-byte deterministic payload (repeating 128–127 pattern) |
 | `rar_single/archive.rar` | Single-part RAR containing `payload_a.bin` (store, no compression) |
 | `rar_multi/archive.part01.rar` + `.part02.rar` | Two-part RAR containing `payload_a.bin`, split at 100 KB |
-| `rar_oldstyle/archive.rar` + `.r00` | Old-style RAR volumes (`.r##` naming); may be absent if local `rar` lacks `-vn` support |
+| `rar_widthmismatch/archive.part*.rar` | RAR volumes whose names change width after `part09` |
+| `rar_oldstyle/archive.rar` + `.r00` | Old-style RAR volumes, available with `rar` tools that support `-vn` |
 | `7z_single/archive.7z` | Single-part 7z containing `payload_b.bin` (store, no compression) |
 | `7z_multi/archive.7z.001` + `.7z.002` | Multi-part 7z containing `payload_b.bin`, split at 100 KB |
 | `manifest.json` | Inner file names and sizes for each fixture, used by tests for assertions |
 
-## Why committed binaries?
+## Why the archive entries are stored
 
-tater-tube-server's archive analyzers stream real bytes through `rardecode` and `sevenzip` libraries. There are no pure-Go RAR/7z writers, so fixtures cannot be generated programmatically. Store mode (`-m0` / `-mx=0`) is required because tater-tube-server rejects compressed entries.
+The importer streams file data using the byte offsets recorded in the
+archives. The generator uses store mode (`rar -m0` and `7z -mx=0`) so the
+offsets map directly to the original file bytes.
 
-## Regenerating
+## Regenerate and test
 
-Requirements: `rar` (WinRAR CLI) and `7z` (p7zip / 7-Zip) must be installed.
+Install Python 3, `rar` and `7z`. From the repository root, run the
+generator when a fixture needs to change.
 
 ```bash
-cd internal/importer/testdata
-bash gen_fixtures.sh
-git add -A
+bash internal/importer/testdata/gen_fixtures.sh
+go test ./internal/importer -run '^TestImportBattery_'
+git status --short -- internal/importer/testdata
 ```
 
-The generator script is idempotent — running it again produces byte-identical output because payloads use a fixed deterministic pattern.
+The payload bytes follow a fixed pattern. Review the regenerated archives
+and manifest before staging them with the test change.
