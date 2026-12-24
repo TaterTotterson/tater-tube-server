@@ -330,7 +330,7 @@ func (s *Server) publicStream(c *fiber.Ctx) error {
 				_ = stream.Close()
 				return c.SendStatus(400)
 			}
-			format := xboxVideoFormat(c.Query("retro_quality"), c.Query("retro_display"))
+			format := xboxVideoFormat(c.Query("retro_quality"), c.Query("retro_display"), c.Query("retro_codec"))
 			out, err := xboxPublic(ctx, effectiveFFmpegPath(s.configManager.GetConfig().Transcoding.FFmpegPath), stream, format)
 			if err != nil {
 				return c.SendStatus(503)

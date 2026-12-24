@@ -279,7 +279,7 @@ func (h *TaterTVStreamHandler) serveChannel(w http.ResponseWriter, r *http.Reque
 	xbox := r.URL.Query().Get("retro_output") == xboxRetroFormat
 	xboxFormat := ""
 	if xbox {
-		xboxFormat = xboxVideoFormat(r.URL.Query().Get("retro_quality"), r.URL.Query().Get("retro_display"))
+		xboxFormat = xboxVideoFormat(r.URL.Query().Get("retro_quality"), r.URL.Query().Get("retro_display"), r.URL.Query().Get("retro_codec"))
 	}
 	profileID, profile := taterTVRequestedTranscodeProfile(cfg, r)
 	requestedCodec := requestedTranscodeCodec(r)

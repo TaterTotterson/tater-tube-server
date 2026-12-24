@@ -16,10 +16,18 @@ const xboxRetroFormat = "xbox-avi-v1"
 const xboxAudioFormat = "xbox-pcm-v1"
 const xboxDVDStandard = "xbox-dvd-4x3-v1"
 const xboxDVDWide = "xbox-dvd-16x9-v1"
+const xboxXvidStandard = "xbox-xvid-4x3-v1"
+const xboxXvidWide = "xbox-xvid-16x9-v1"
 
-func xboxVideoFormat(quality, display string) string {
+func xboxVideoFormat(quality, display, codec string) string {
 	if quality != "dvd" {
 		return xboxRetroFormat
+	}
+	if codec == "mpeg4" {
+		if display == "wide" {
+			return xboxXvidWide
+		}
+		return xboxXvidStandard
 	}
 	if display == "wide" {
 		return xboxDVDWide
@@ -28,10 +36,14 @@ func xboxVideoFormat(quality, display string) string {
 }
 
 func xboxVideoCodec(format string) string {
-	if format == xboxDVDStandard || format == xboxDVDWide {
+	switch format {
+	case xboxDVDStandard, xboxDVDWide:
 		return "mjpeg"
+	case xboxXvidStandard, xboxXvidWide:
+		return "mpeg4"
+	default:
+		return "rawvideo"
 	}
-	return "rawvideo"
 }
 
 func xboxArgs(input string, start, duration float64, format string) []string {
@@ -54,14 +66,16 @@ func xboxArgs(input string, start, duration float64, format string) []string {
 		width, height, sarNum, sarDen, fps := 320, 240, 1, 1, 24
 		codec, pixelFormat := xboxVideoCodec(format), "rgb555le"
 		switch format {
-		case xboxDVDStandard:
+		case xboxDVDStandard, xboxXvidStandard:
 			width, height, sarNum, sarDen = 720, 480, 8, 9
-		case xboxDVDWide:
+		case xboxDVDWide, xboxXvidWide:
 			width, height, sarNum, sarDen = 720, 480, 32, 27
 		}
 		if codec == "mjpeg" {
 			// Keep each DVD frame within the original Xbox's decode budget.
 			pixelFormat, fps = "yuvj420p", 15
+		} else if codec == "mpeg4" {
+			pixelFormat = "yuv420p"
 		}
 		// Fit the input display aspect into the output pixel shape before padding.
 		// Use scale expressions so FFmpeg builds without reset_sar work too.
@@ -71,6 +85,10 @@ func xboxArgs(input string, start, duration float64, format string) []string {
 		args = append(args, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filters, "-c:v", codec, "-threads:v", "1")
 		if codec == "mjpeg" {
 			args = append(args, "-q:v", "5")
+		} else if codec == "mpeg4" {
+			// Single-direction prediction keeps frame delivery in playback order.
+			args = append(args, "-vtag", "XVID", "-bf", "0", "-g", "24",
+				"-b:v", "1600k", "-maxrate", "2000k", "-bufsize", "2000k")
 		}
 	}
 	args = append(args, "-sn", "-dn", "-map_metadata", "-1", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", "-f")

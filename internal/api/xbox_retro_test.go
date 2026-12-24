@@ -10,6 +10,22 @@ import (
 	"testing"
 )
 
+func TestXboxVideoProfileNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		quality, display, codec, want string
+	}{
+		{"", "wide", "mpeg4", xboxRetroFormat},
+		{"dvd", "", "", xboxDVDStandard},
+		{"dvd", "wide", "", xboxDVDWide},
+		{"dvd", "", "mpeg4", xboxXvidStandard},
+		{"dvd", "wide", "mpeg4", xboxXvidWide},
+	} {
+		if got := xboxVideoFormat(tc.quality, tc.display, tc.codec); got != tc.want {
+			t.Errorf("%+v: got %s", tc, got)
+		}
+	}
+}
+
 func TestRetroXboxStreams(t *testing.T) {
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
@@ -19,7 +35,7 @@ func TestRetroXboxStreams(t *testing.T) {
 	if out, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "color=red:size=360x240:rate=24", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "1", "-vf", "setsar=32/27", "-c:v", "ffv1", "-c:a", "pcm_s16le", input).CombinedOutput(); err != nil {
 		t.Fatalf("create fixture %v %s", err, out)
 	}
-	for _, profile := range []string{xboxRetroFormat, xboxAudioFormat, xboxDVDStandard, xboxDVDWide} {
+	for _, profile := range []string{xboxRetroFormat, xboxAudioFormat, xboxDVDStandard, xboxDVDWide, xboxXvidStandard, xboxXvidWide} {
 		w := httptest.NewRecorder()
 		xboxLocal(w, httptest.NewRequest("GET", "/", nil), ffmpeg, input, profile)
 		data := w.Body.Bytes()
@@ -35,6 +51,26 @@ func TestRetroXboxStreams(t *testing.T) {
 		start := bytes.Index(data, []byte("movi"))
 		if start < 0 || string(data[:4]) != "RIFF" {
 			t.Fatal("missing AVI header")
+		}
+		codec := xboxVideoCodec(profile)
+		if codec == "mpeg4" {
+			if !bytes.Contains(data[:start], []byte("XVID")) {
+				t.Fatal("missing XVID tag")
+			}
+			cmd := exec.Command(ffmpeg, "-loglevel", "error", "-f", "avi", "-i", "pipe:0", "-frames:v", "1",
+				"-pix_fmt", "rgb24", "-threads:v", "1", "-f", "rawvideo", "pipe:1")
+			cmd.Stdin = bytes.NewReader(data)
+			pixels, err := cmd.Output()
+			if err != nil || len(pixels) != 720*480*3 {
+				t.Fatalf("Xvid decoded frame %d bytes: %v", len(pixels), err)
+			}
+			red := func(y int) bool {
+				pixel := pixels[(y*720+360)*3:]
+				return pixel[0] > 195 && pixel[1] < 40 && pixel[2] < 40
+			}
+			if !red(68) || !red(411) || red(52) != (profile == xboxXvidWide) || red(427) != (profile == xboxXvidWide) {
+				t.Fatalf("%s lost the source's 16:9 display aspect", profile)
+			}
 		}
 		frames, samples := 0, 0
 		for pos := start + 4; pos+8 <= len(data); {
@@ -54,7 +90,7 @@ func TestRetroXboxStreams(t *testing.T) {
 							t.Fatal("legacy AVI did not letterbox the anamorphic source to 16:9")
 						}
 					}
-				} else if frames == 0 {
+				} else if codec == "mjpeg" && frames == 0 {
 					image, err := jpeg.Decode(bytes.NewReader(data[pos+8 : pos+8+size]))
 					if err != nil {
 						t.Fatal(err)
@@ -78,7 +114,7 @@ func TestRetroXboxStreams(t *testing.T) {
 			pos += 8 + size + size%2
 		}
 		wantFrames := 24
-		if profile != xboxRetroFormat {
+		if codec == "mjpeg" {
 			wantFrames = 15
 		}
 		if frames != wantFrames || samples != 192000 {

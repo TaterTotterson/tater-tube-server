@@ -167,7 +167,7 @@ func (h *LocalStreamHandler) GetHTTPHandler() http.Handler {
 		if format := r.URL.Query().Get("retro_output"); format == xboxRetroFormat || format == xboxAudioFormat {
 			videoCodec := ""
 			if format == xboxRetroFormat {
-				format = xboxVideoFormat(r.URL.Query().Get("retro_quality"), r.URL.Query().Get("retro_display"))
+				format = xboxVideoFormat(r.URL.Query().Get("retro_quality"), r.URL.Query().Get("retro_display"), r.URL.Query().Get("retro_codec"))
 				videoCodec = xboxVideoCodec(format)
 			}
 			if stream != nil {

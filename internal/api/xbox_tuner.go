@@ -74,7 +74,7 @@ func xboxTuner(w http.ResponseWriter, r *http.Request, ffmpeg string) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"channels": channels}})
 		return
 	}
-	format := xboxVideoFormat(r.URL.Query().Get("retro_quality"), r.URL.Query().Get("retro_display"))
+	format := xboxVideoFormat(r.URL.Query().Get("retro_quality"), r.URL.Query().Get("retro_display"), r.URL.Query().Get("retro_codec"))
 	args := xboxArgs("pipe:0", 0, 0, format)
 	for i, v := range args {
 		if v == "mov" {
