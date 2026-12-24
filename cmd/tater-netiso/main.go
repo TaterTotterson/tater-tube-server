@@ -96,7 +96,7 @@ func fuseMounted(path string) bool {
 func (d *device) folderStatus() (os.FileInfo, error) {
 	if d.library {
 		if !netiso.MountEnabled() {
-			return nil, errors.New("Enable TATERMOUNT and FUSE access in Docker to share the Game Library.")
+			return nil, errors.New("TaterMount is disabled. Check Docker FUSE access and the TATERMOUNT override.")
 		}
 		if !fuseMounted(netiso.LibraryMount) {
 			return nil, errors.New("TaterMount is unavailable. Check FUSE access and the server log.")

@@ -84,6 +84,18 @@ func TestTaterMediaMarkersForIndexedFileReadsPortableSidecar(t *testing.T) {
 	)
 	assert.Equal(t, []float64{600, 1200}, breaks)
 	assert.Equal(t, 1700.0, credits)
+
+	category := config.LocalMediaCategory{ID: "shows", Paths: []string{directory}}
+	file := taterLocalLibraryFileIndex{SourceIndex: 0, Path: "Episode.mkv", DurationSeconds: 1800}
+	full := taterIndexedLocalVideoItem(nil, category, file, "http://server", "player", "episode", true)
+	browse := taterIndexedLocalVideoItem(nil, category, file, "http://server", "player", "episode", false)
+	assert.Equal(t, breaks, full.CommercialBreaks)
+	assert.Equal(t, credits, full.CreditsStartSeconds)
+	assert.Empty(t, browse.CommercialBreaks)
+	assert.Zero(t, browse.CreditsStartSeconds)
+	assert.Equal(t, full.StreamURL, browse.StreamURL)
+	assert.Equal(t, full.PlayStateID, browse.PlayStateID)
+	assert.Equal(t, full.DurationSeconds, browse.DurationSeconds)
 }
 
 func TestTaterMediaMarkerChangedKeysOnlyQueuesNewOrChangedVideo(t *testing.T) {

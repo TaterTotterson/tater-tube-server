@@ -105,6 +105,7 @@ type Server struct {
 	localLibraryMonitorStatus      taterLocalLibraryMonitorStatus
 	taterPlayerHomeCacheMu         sync.RWMutex
 	taterPlayerHomeCache           map[string]taterPlayerHomeCacheEntry
+	taterPlayerHomeRefreshes       map[string]*taterPlayerHomeRefresh
 	taterCorePlaybackGrants        sync.Map
 	taterDisplaySatellites         sync.Map
 	taterDisplayDeliveries         sync.Map

@@ -17,10 +17,9 @@ services:
       # - /path/to/ssd-cache:/cache
       # Optional alternative to uploading prod.keys in the TaterPak dashboard.
       # - /path/to/prod.keys:/run/secrets/prod.keys:ro
-    # Configure /cache under TaterPak → Playback & cache. For HTTP only, omit TATERMOUNT,
-    # devices and cap_add. The FUSE options let SMB shares use the scanned library.
+    # Configure /cache under TaterPak → Playback & cache. For SMB sharing,
+    # the FUSE device and capability below automatically enable TaterMount.
     # environment:
-    #   TATERMOUNT: "1"
     #   TATER_SMB_DISCOVERY: "0" # Optional. Use a LAN IP for multicast discovery.
     #   TATERPAK_SWITCH_KEYS: /run/secrets/prod.keys
     # devices:

@@ -775,6 +775,11 @@ func TestTaterLocalTVItemsUsesFreshLibraryIndex(t *testing.T) {
 				Title:       "Twentieth",
 			},
 		},
+		Videos: []taterLocalVideoIndex{{
+			CategoryID: "tv", Path: "Some.Show.2020", MediaType: "show",
+			Title: "Indexed Show", Description: "Saved series synopsis", Year: "2020",
+			Genres: []string{"Science Fiction"}, Actors: []string{"Example Actor"}, TVDBID: 901,
+		}},
 	}
 	if err := writeTaterJSON(taterLocalLibraryIndexPath(cfg), index); err != nil {
 		t.Fatal(err)
@@ -789,6 +794,16 @@ func TestTaterLocalTVItemsUsesFreshLibraryIndex(t *testing.T) {
 	}
 	if shows[0].SeasonCount != 4 || shows[0].EpisodeCount != 5 || shows[0].LeafCount != 5 {
 		t.Fatalf("expected show counts on indexed row: %#v", shows[0])
+	}
+
+	discover, err := taterBuildLocalDiscoverLibrary(cfg, "http://server", "token", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(discover) != 1 || discover[0].Title != "Indexed Show" ||
+		discover[0].Description != "Saved series synopsis" || discover[0].Category != "Science Fiction" ||
+		discover[0].TVDBID != 901 || len(discover[0].Actors) != 1 {
+		t.Fatalf("expected indexed show metadata while the media folder is offline, got %#v", discover)
 	}
 
 	seasons, err := taterLocalTVItems(cfg, cat, taterLocalMediaCategoryPaths(cat), "http://server", "token", -1, "Some.Show.2020")

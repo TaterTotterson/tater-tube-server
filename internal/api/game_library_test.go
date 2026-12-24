@@ -130,6 +130,18 @@ func TestGamePlayerLibrary(t *testing.T) {
 	var c testAPIResponse[gamelibrary.Catalog]
 	require.NoError(t, json.Unmarshal(body, &c))
 	require.Len(t, c.Data.Games, 1)
+
+	var xbox testAPIResponse[gamelibrary.Catalog]
+	get("catalog?xbox_browse=1", "", 401)
+	require.NoError(t, json.Unmarshal(get("catalog?xbox_browse=1", "one", 200), &xbox))
+	require.Len(t, xbox.Data.Games, 1)
+	require.Empty(t, xbox.Data.Games[0].Title)
+	require.Equal(t, c.Data.Games[0].Files, xbox.Data.Games[0].Files)
+	require.NoError(t, json.Unmarshal(get("catalog?xbox_browse=1&system=nes", "one", 200), &xbox))
+	require.Equal(t, c.Data.Games[0].Title, xbox.Data.Games[0].Title)
+	require.Equal(t, c.Data.Games[0].Art, xbox.Data.Games[0].Art)
+	require.NoError(t, json.Unmarshal(get("catalog?xbox_browse=1&system=snes", "one", 200), &xbox))
+	require.Empty(t, xbox.Data.Games)
 	route := "files/" + c.Data.Games[0].Files[0].ID
 	get(route, "", 401)
 	get("files/unknown", "one", 404)

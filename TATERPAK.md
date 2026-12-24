@@ -126,15 +126,13 @@ volumes:
   - ./config:/config
   - /path/to/roms:/media/roms:ro
   - /path/to/ssd-cache:/cache
-environment:
-  TATERMOUNT: "1"
 devices:
   - /dev/fuse:/dev/fuse
 cap_add:
   - SYS_ADMIN
 ```
 
-For HTTP-only delivery, omit `TATERMOUNT`, `devices` and `cap_add`. The SMB projection is opt-in because it requires `/dev/fuse` in Docker's Linux environment and permission to mount inside the container. SYS_ADMIN grants broad Linux capabilities. Enable it only for a trusted deployment that needs these shares. No host mount propagation is needed. If the host policy blocks FUSE, check the server log. The requested virtual share fails closed when the mount is unavailable.
+Docker enables TaterMount automatically when the container has access to `/dev/fuse` and the `SYS_ADMIN` capability. Omit `devices` and `cap_add` for HTTP-only delivery. Set `TATERMOUNT: "0"` in the environment to turn off automatic mounting. Add `SYS_ADMIN` only for trusted deployments that need these shares. If the host blocks FUSE, check the server log.
 
 Set the cache folder to `/cache` on the dashboard. Add the ROM mount’s container
 path under **Game Library → ROM & BIOS folders** and scan. The console shares

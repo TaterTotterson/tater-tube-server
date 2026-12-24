@@ -3,12 +3,86 @@ package api
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"image/jpeg"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/TaterTotterson/tater-tube-server/internal/config"
+	"github.com/gofiber/fiber/v2"
+	"github.com/stretchr/testify/require"
 )
+
+func TestXboxMediaBrowseKeepsPlaybackAndArtworkLinks(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := config.DefaultConfig(tmp)
+	cfg.Metadata.RootPath = filepath.Join(tmp, "metadata")
+	cfg.Database.Path = filepath.Join(tmp, "test.db")
+	cfg.LocalMedia.Enabled = boolPtr(true)
+	cfg.LocalMedia.Categories = []config.LocalMediaCategory{{
+		ID: "movies", Name: "Movies", LibraryType: "movies", Paths: []string{filepath.Join(tmp, "offline")},
+	}}
+	const token = "xbox-test-player"
+	cfg.Players.Paired = []config.PlayerConfig{{
+		ID: "xbox", TokenHash: hashTaterSecret(token), LastSeenAt: time.Now().UTC().Format(time.RFC3339),
+	}}
+	path := "Example Film/Example Film.mkv"
+	id := taterLocalPlayStateID("movies", 0, path)
+	require.NoError(t, writeTaterJSON(taterLocalLibraryIndexPath(cfg), taterLocalLibraryIndex{
+		Schema: taterLocalLibraryIndexSchema, ConfigFingerprint: taterLocalLibraryFingerprint(cfg),
+		Files: []taterLocalLibraryFileIndex{{
+			Key: taterLocalLibraryFileKey("movies", 0, path), CategoryID: "movies",
+			Path: path, Title: "Example Film", Description: "Full metadata", DurationSeconds: 3600,
+		}},
+	}))
+	require.NoError(t, writeTaterJSON(taterPlayStateStorePath(cfg), taterPlayStateStore{
+		Items: map[string]taterPlayState{id: {
+			ID: id, Title: "Example Film", MediaType: "movie", CategoryID: "local:movies",
+			Path: path, PositionMS: 90_000, UpdatedAt: time.Now(),
+		}},
+	}))
+	s := &Server{configManager: &mockConfigManager{cfg: cfg}}
+	app := fiber.New()
+	app.Get("/api/tater/usenet/items", s.handleTaterUsenetItems)
+	app.Get("/api/tater/playstate/continue", s.handleTaterPlayStateContinue)
+
+	for _, endpoint := range []string{
+		"/api/tater/usenet/items?category_id=local%3Amovies&xbox_browse=1",
+		"/api/tater/playstate/continue?xbox_browse=1",
+	} {
+		req := httptest.NewRequest("GET", endpoint, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		require.Equal(t, 200, resp.StatusCode)
+		var payload testAPIResponse[struct{ Items []xboxMediaBrowseRow }]
+		err = json.NewDecoder(resp.Body).Decode(&payload)
+		resp.Body.Close()
+		require.NoError(t, err)
+		require.Len(t, payload.Data.Items, 1)
+		row := payload.Data.Items[0]
+		require.Equal(t, "Example Film", row.Title)
+		require.Equal(t, 90.0, row.ViewOffsetSec)
+		require.Equal(t, 3600.0, row.DurationSeconds)
+
+		stream, err := url.Parse(row.StreamURL)
+		require.NoError(t, err)
+		require.False(t, stream.IsAbs())
+		require.Equal(t, "/api/tater/local/stream", stream.Path)
+		require.Equal(t, path, taterLocalPathFromQuery(stream.Query()))
+		require.NotContains(t, stream.Query(), "player_token")
+		poster, err := url.Parse(row.Poster)
+		require.NoError(t, err)
+		require.False(t, poster.IsAbs())
+		require.Equal(t, "/api/v1/player/artwork/local", poster.Path)
+		require.Equal(t, path, poster.Query().Get("path"))
+		require.NotContains(t, poster.Query(), "player_token")
+	}
+}
 
 func TestXboxVideoProfileNegotiation(t *testing.T) {
 	for _, tc := range []struct {

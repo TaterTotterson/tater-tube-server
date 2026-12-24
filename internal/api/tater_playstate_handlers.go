@@ -57,15 +57,26 @@ func (s *Server) handleTaterPlayStateContinue(c *fiber.Ctx) error {
 		return nil
 	}
 	baseURL := resolveBaseURL(c, "")
-	rows, err := taterContinueWatchingItems(cfg, baseURL, playerToken)
+	lightweight := c.QueryBool("xbox_browse", false)
+	if lightweight {
+		baseURL, playerToken = "", ""
+	}
+	rows, err := taterBrowseContinueWatchingItems(cfg, baseURL, playerToken, !lightweight, 0)
 	if err != nil {
 		return RespondServiceUnavailable(c, "Failed to load play state", err.Error())
+	}
+	if lightweight {
+		return RespondSuccess(c, fiber.Map{"items": xboxMediaBrowseRows(cfg, rows)})
 	}
 	decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, rows)
 	return RespondSuccess(c, fiber.Map{"items": rows})
 }
 
 func taterContinueWatchingItems(cfg *config.Config, baseURL, playerToken string) ([]taterUsenetItem, error) {
+	return taterBrowseContinueWatchingItems(cfg, baseURL, playerToken, true, 0)
+}
+
+func taterBrowseContinueWatchingItems(cfg *config.Config, baseURL, playerToken string, withLiveMetadata bool, limit int) ([]taterUsenetItem, error) {
 	store, err := loadTaterPlayStateStore(cfg)
 	if err != nil {
 		return nil, err
@@ -98,8 +109,13 @@ func taterContinueWatchingItems(cfg *config.Config, baseURL, playerToken string)
 	for _, state := range states {
 		row := taterPlayStateToItem(state, baseURL, playerToken)
 		if row.PlayStateID != "" {
-			taterApplyPlayStateMetadata(cfg, &row)
+			if withLiveMetadata {
+				taterApplyPlayStateMetadata(cfg, &row)
+			}
 			rows = append(rows, row)
+			if len(rows) == limit {
+				break
+			}
 		}
 	}
 	for i := range rows {
@@ -582,7 +598,7 @@ func taterNextEpisodePlayState(cfg *config.Config, state taterPlayState) (taterP
 	if showPath == "" {
 		return taterPlayState{}, false
 	}
-	episodes, err := taterLocalSeriesEpisodeItems(cfg, cat, paths[state.SourceIndex], state.SourceIndex, showPath, "", "")
+	episodes, err := taterLocalSeriesEpisodeItems(cfg, cat, paths[state.SourceIndex], state.SourceIndex, showPath, "", "", false)
 	if err != nil || len(episodes) == 0 {
 		return taterPlayState{}, false
 	}
@@ -622,7 +638,7 @@ func taterNextEpisodePlayState(cfg *config.Config, state taterPlayState) (taterP
 	return taterPlayState{}, false
 }
 
-func taterLocalSeriesEpisodeItems(cfg *config.Config, cat config.LocalMediaCategory, root string, sourceIndex int, showPath, baseURL, playerToken string) ([]taterUsenetItem, error) {
+func taterLocalSeriesEpisodeItems(cfg *config.Config, cat config.LocalMediaCategory, root string, sourceIndex int, showPath, baseURL, playerToken string, withMarkers bool) ([]taterUsenetItem, error) {
 	showPath = cleanLocalRelativePath(showPath)
 	if showPath == "" {
 		return nil, fmt.Errorf("series path is required")
@@ -635,7 +651,7 @@ func taterLocalSeriesEpisodeItems(cfg *config.Config, cat config.LocalMediaCateg
 			if file.SourceIndex != sourceIndex || !strings.HasPrefix(filePath, prefix) {
 				continue
 			}
-			items = append(items, taterIndexedLocalVideoItem(cfg, cat, file, baseURL, playerToken, "episode"))
+			items = append(items, taterIndexedLocalVideoItem(cfg, cat, file, baseURL, playerToken, "episode", withMarkers))
 		}
 		sort.SliceStable(items, func(i, j int) bool {
 			return taterEpisodeSortKey(items[i].Path) < taterEpisodeSortKey(items[j].Path)

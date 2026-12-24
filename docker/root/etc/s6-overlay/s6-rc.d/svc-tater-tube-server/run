@@ -46,7 +46,8 @@ if [[ "${TATER_TUBE_MODE:-server}" == "processor" ]]; then
     exec s6-setuidgid abc /app/tater-tube-server processor --config=/config/processor/config.yaml
 fi
 
-if [[ "${TATERMOUNT:-0}" == "1" ]]; then
+source /etc/tater-tube-server/tatermount-env.sh
+if [[ "$TATERMOUNT" == "1" ]]; then
     install -d -m 0755 /run/tatermount
     for target in /run/tatermount/mister /run/tatermount/xbox /run/tatermount/library; do
         if mountpoint -q "$target"; then

@@ -177,6 +177,21 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 	})
 	players.Get("/catalog", func(c *fiber.Ctx) error {
 		idx := c.Locals("gameIndex").(*gamelibrary.Index)
+		if c.QueryBool("xbox_browse", false) {
+			system := strings.TrimSpace(c.Query("system"))
+			games := make([]gamelibrary.Game, 0)
+			for _, game := range idx.Catalog.Games {
+				if system != "" && game.System != system {
+					continue
+				}
+				row := gamelibrary.Game{ID: game.ID, System: game.System, Files: game.Files}
+				if system != "" {
+					row.Title, row.Genre, row.Art = game.Title, game.Genre, game.Art
+				}
+				games = append(games, row)
+			}
+			return RespondSuccess(c, fiber.Map{"games": games})
+		}
 		c.Set("ETag", `"`+idx.Revision+`"`)
 		if c.Get("If-None-Match") == `"`+idx.Revision+`"` {
 			return c.Status(304).Send(nil)

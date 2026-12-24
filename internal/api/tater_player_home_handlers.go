@@ -23,12 +23,21 @@ const (
 	taterPlayerHomeItemLimit       = 12
 	taterPlayerArtworkMaximumBytes = 20 * 1024 * 1024
 	taterPlayerHomeCacheTTL        = 5 * time.Minute
+	taterPlayerHomeStaleTTL        = 15 * time.Minute
+	taterPlayerHomeInitialWait     = 900 * time.Millisecond
 )
 
 type taterPlayerHomeCacheEntry struct {
 	response  taterPlayerHomeResponse
+	scope     string
 	signature string
 	expiresAt time.Time
+}
+
+type taterPlayerHomeRefresh struct {
+	scope    string
+	done     chan struct{}
+	response taterPlayerHomeResponse
 }
 
 type taterPlayerHomeCapabilities struct {
@@ -100,13 +109,15 @@ func (s *Server) handleTaterPlayerHome(c *fiber.Ctx) error {
 	}
 
 	baseURL := resolveBaseURL(c, "")
-	includeLive := c.QueryBool("include_live", true)
-	if !includeLive {
-		if cached, found := s.taterCachedPlayerHome(cfg, baseURL, playerToken, time.Now()); found {
-			return RespondSuccess(c, cached)
-		}
+	if !c.QueryBool("include_live", true) {
+		c.Set(fiber.HeaderCacheControl, "private, no-store")
+		return RespondSuccess(c, s.taterPlayerHomeShelves(cfg, baseURL, playerToken))
 	}
-	response := taterPlayerHomeResponse{
+	return RespondSuccess(c, s.buildTaterPlayerHome(c.Context(), cfg, baseURL, playerToken, true))
+}
+
+func newTaterPlayerHome(cfg *config.Config) taterPlayerHomeResponse {
+	return taterPlayerHomeResponse{
 		ProtocolVersion:  taterPlayerHomeProtocolVersion,
 		ServerName:       "Tater Tube Server",
 		ServerVersion:    version.Version,
@@ -116,32 +127,49 @@ func (s *Server) handleTaterPlayerHome(c *fiber.Ctx) error {
 		LiveChannels:     []taterPlayerHomeChannel{},
 		Libraries:        []taterUsenetCategory{},
 		Warnings:         []string{},
+		Capabilities:     taterPlayerCapabilities(cfg),
 	}
-	response.Capabilities = taterPlayerCapabilities(cfg)
+}
+
+func (s *Server) buildTaterPlayerHome(ctx context.Context, cfg *config.Config, baseURL, playerToken string, includeLive bool) taterPlayerHomeResponse {
+	response := newTaterPlayerHome(cfg)
 	response.Capabilities.TaterLink, response.Hero = s.taterPlayerLinkedHero(
-		c.Context(), response.GeneratedAt,
+		ctx, response.GeneratedAt,
 	)
 
-	continueWatching, err := taterContinueWatchingItems(cfg, baseURL, playerToken)
+	continueWatching, err := taterBrowseContinueWatchingItems(cfg, baseURL, playerToken, true, taterPlayerHomeItemLimit)
 	if err != nil {
 		response.Warnings = append(response.Warnings, "Continue Watching is temporarily unavailable")
 	} else {
-		response.ContinueWatching = limitTaterPlayerHomeItems(continueWatching)
+		response.ContinueWatching = continueWatching
 		decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, response.ContinueWatching)
 	}
 
 	if response.Capabilities.LocalMedia {
-		recentlyAdded, recentErr := taterLocalDiscoverItemsWithLimit(
-			cfg, baseURL, playerToken, "local-discover:recent", taterPlayerHomeItemLimit,
-		)
+		// Prepare the Recent shelf and library menu from one indexed browse.
+		// Sidecar markers only matter for the playable cards being returned.
+		allItems, recentErr := taterBuildLocalDiscoverLibrary(cfg, baseURL, playerToken, true)
 		if recentErr != nil {
 			response.Warnings = append(response.Warnings, "Recently Added is temporarily unavailable")
 		} else {
+			recentlyAdded, batches := taterSelectLocalDiscoverItems(cfg, allItems, "local-discover:recent", taterPlayerHomeItemLimit)
+			for i := range recentlyAdded {
+				item := &recentlyAdded[i]
+				if item.Type != "localFile" {
+					continue
+				}
+				category, found := taterLocalMediaCategory(cfg, item.CategoryID)
+				if found {
+					file := taterLocalLibraryFileIndex{SourceIndex: item.SourceIndex, Path: item.Path}
+					item.CommercialBreaks, item.CreditsStartSeconds = taterMediaMarkersForIndexedFile(category, file)
+				}
+			}
+			recentlyAdded = taterAttachRecentlyAddedTVEpisodes(cfg, baseURL, playerToken, recentlyAdded, batches, true)
 			recentlyAdded = taterAttachLocalPlayStates(cfg, recentlyAdded)
-			response.RecentlyAdded = limitTaterPlayerHomeItems(recentlyAdded)
+			response.RecentlyAdded = recentlyAdded
 			decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, response.RecentlyAdded)
 		}
-		response.Libraries = append(response.Libraries, taterLocalRootRow(cfg).Children...)
+		response.Libraries = taterLocalRootRowWithDiscover(cfg, taterLocalDiscoverRowsForItems(allItems)).Children
 	}
 
 	// The modern player can request the local shelves without live-channel data
@@ -155,57 +183,84 @@ func (s *Server) handleTaterPlayerHome(c *fiber.Ctx) error {
 			response.LiveChannels = channels
 		}
 	}
-	if !includeLive && len(response.Warnings) == 0 {
-		s.storeTaterPlayerHomeCache(cfg, baseURL, playerToken, response, time.Now())
-	}
-
-	return RespondSuccess(c, response)
+	return response
 }
 
-func (s *Server) taterCachedPlayerHome(
-	cfg *config.Config,
-	baseURL, playerToken string,
-	now time.Time,
-) (taterPlayerHomeResponse, bool) {
-	if s == nil {
-		return taterPlayerHomeResponse{}, false
-	}
+func (s *Server) taterPlayerHomeShelves(cfg *config.Config, baseURL, playerToken string) taterPlayerHomeResponse {
+	now := time.Now()
 	key := taterPlayerHomeCacheKey(baseURL, playerToken)
+	scope := taterPlayerHomeScope(cfg)
 	signature := taterPlayerHomeSourceSignature(cfg)
-	s.taterPlayerHomeCacheMu.RLock()
+	s.taterPlayerHomeCacheMu.Lock()
 	entry, found := s.taterPlayerHomeCache[key]
-	s.taterPlayerHomeCacheMu.RUnlock()
-	if !found || !now.Before(entry.expiresAt) || entry.signature != signature {
-		return taterPlayerHomeResponse{}, false
+	canServeCached := found && entry.scope == scope && now.Before(entry.expiresAt.Add(taterPlayerHomeStaleTTL))
+	if canServeCached && now.Before(entry.expiresAt) && entry.signature == signature {
+		s.taterPlayerHomeCacheMu.Unlock()
+		return entry.response
 	}
-	return entry.response, true
+	refresh := s.taterPlayerHomeRefreshes[key]
+	if refresh == nil {
+		refresh = &taterPlayerHomeRefresh{scope: scope, done: make(chan struct{})}
+		if s.taterPlayerHomeRefreshes == nil {
+			s.taterPlayerHomeRefreshes = make(map[string]*taterPlayerHomeRefresh)
+		}
+		s.taterPlayerHomeRefreshes[key] = refresh
+		// Fiber request strings can be reused after this handler returns.
+		go s.refreshTaterPlayerHome(cfg, strings.Clone(baseURL), strings.Clone(playerToken), key, signature, refresh)
+	}
+	s.taterPlayerHomeCacheMu.Unlock()
+	if canServeCached {
+		return entry.response
+	}
+
+	// Give a healthy library a brief chance to supply full shelves. If a
+	// media mount is slow, acknowledge the pairing with the current schema.
+	if refresh.scope == scope {
+		timer := time.NewTimer(taterPlayerHomeInitialWait)
+		defer timer.Stop()
+		select {
+		case <-refresh.done:
+			return refresh.response
+		case <-timer.C:
+		}
+	}
+	response := newTaterPlayerHome(cfg)
+	if response.Capabilities.LocalMedia {
+		response.Libraries = taterLocalRootRowWithDiscover(cfg, nil).Children
+	}
+	return response
 }
 
-func (s *Server) storeTaterPlayerHomeCache(
-	cfg *config.Config,
-	baseURL, playerToken string,
-	response taterPlayerHomeResponse,
-	now time.Time,
-) {
-	if s == nil {
-		return
+func (s *Server) refreshTaterPlayerHome(cfg *config.Config, baseURL, playerToken, key, signature string, refresh *taterPlayerHomeRefresh) {
+	ctx := s.localLibraryScanCtx
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	entry := taterPlayerHomeCacheEntry{
-		response:  response,
-		signature: taterPlayerHomeSourceSignature(cfg),
-		expiresAt: now.Add(taterPlayerHomeCacheTTL),
-	}
-	key := taterPlayerHomeCacheKey(baseURL, playerToken)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	response := s.buildTaterPlayerHome(ctx, cfg, baseURL, playerToken, false)
+	// A library scan or playback update can finish while Home is being built.
+	// Cache only responses that still match the source version they started on.
+	cacheable := ctx.Err() == nil && len(response.Warnings) == 0 && signature == taterPlayerHomeSourceSignature(cfg)
+	now := time.Now()
 	s.taterPlayerHomeCacheMu.Lock()
-	if s.taterPlayerHomeCache == nil {
-		s.taterPlayerHomeCache = map[string]taterPlayerHomeCacheEntry{}
-	}
 	for cachedKey, cached := range s.taterPlayerHomeCache {
-		if !now.Before(cached.expiresAt) {
+		if !now.Before(cached.expiresAt.Add(taterPlayerHomeStaleTTL)) {
 			delete(s.taterPlayerHomeCache, cachedKey)
 		}
 	}
-	s.taterPlayerHomeCache[key] = entry
+	if cacheable {
+		if s.taterPlayerHomeCache == nil {
+			s.taterPlayerHomeCache = make(map[string]taterPlayerHomeCacheEntry)
+		}
+		s.taterPlayerHomeCache[key] = taterPlayerHomeCacheEntry{
+			response: response, scope: refresh.scope, signature: signature,
+			expiresAt: now.Add(taterPlayerHomeCacheTTL),
+		}
+	}
+	refresh.response = response
+	delete(s.taterPlayerHomeRefreshes, key)
+	close(refresh.done)
 	s.taterPlayerHomeCacheMu.Unlock()
 }
 
@@ -214,21 +269,13 @@ func taterPlayerHomeCacheKey(baseURL, playerToken string) string {
 	return strings.TrimRight(baseURL, "/") + "|" + fmt.Sprintf("%x", tokenDigest[:])
 }
 
+func taterPlayerHomeScope(cfg *config.Config) string {
+	return fmt.Sprintf("%s|%v|%s|%s", taterLocalLibraryFingerprint(cfg), taterPlayerCapabilities(cfg),
+		taterLocalLibraryIndexPath(cfg), taterPlayStateStorePath(cfg))
+}
+
 func taterPlayerHomeSourceSignature(cfg *config.Config) string {
-	capabilities := taterPlayerCapabilities(cfg)
-	parts := []string{
-		taterLocalLibraryFingerprint(cfg),
-		fmt.Sprintf(
-			"%t:%t:%t:%t:%t:%t:%t",
-			capabilities.LocalMedia,
-			capabilities.Newznab,
-			capabilities.TubeTV,
-			capabilities.Commercials,
-			capabilities.MidrollCommercials,
-			capabilities.TaterLink,
-			capabilities.HDRHLS,
-		),
-	}
+	var parts []string
 	for _, path := range []string{
 		taterLocalLibraryIndexPath(cfg),
 		taterPlayStateStorePath(cfg),
@@ -305,10 +352,8 @@ func (s *Server) handleTaterPlayerLibrary(c *fiber.Ctx) error {
 	if len(shuffleSeed) > 128 {
 		shuffleSeed = shuffleSeed[:128]
 	}
-	continueWatching, err := taterContinueWatchingItems(cfg, baseURL, playerToken)
+	continueWatching, err := taterBrowseContinueWatchingItems(cfg, baseURL, playerToken, true, taterPlayerHomeItemLimit)
 	if err == nil && len(continueWatching) > 0 {
-		continueWatching = limitTaterPlayerHomeItems(continueWatching)
-		decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, continueWatching)
 		rows = append(rows, taterPlayerLibraryRow{
 			Title: "Continue Watching",
 			Entry: taterUsenetCategory{Type: "continue", Title: "Continue Watching"},
@@ -316,7 +361,7 @@ func (s *Server) handleTaterPlayerLibrary(c *fiber.Ctx) error {
 		})
 	}
 
-	allItems, err := taterLocalDiscoverLibraryItems(cfg, baseURL, playerToken)
+	allItems, err := taterBuildLocalDiscoverLibrary(cfg, baseURL, playerToken, true)
 	if err != nil {
 		return RespondServiceUnavailable(c, "Failed to load player library", err.Error())
 	}
@@ -330,7 +375,6 @@ func (s *Server) handleTaterPlayerLibrary(c *fiber.Ctx) error {
 			taterShufflePlayerLibraryItems(items, shuffleSeed, def.ID)
 		}
 		items = limitTaterPlayerHomeItems(items)
-		decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, items)
 		rows = append(rows, taterPlayerLibraryRow{
 			Title: def.Title,
 			Entry: taterUsenetCategory{
@@ -360,7 +404,6 @@ func (s *Server) handleTaterPlayerLibrary(c *fiber.Ctx) error {
 			continue
 		}
 		items = limitTaterPlayerHomeItems(items)
-		decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, items)
 		rows = append(rows, taterPlayerLibraryRow{
 			Title: title,
 			Entry: taterUsenetCategory{
@@ -370,6 +413,11 @@ func (s *Server) handleTaterPlayerLibrary(c *fiber.Ctx) error {
 		})
 	}
 
+	shelves := make([][]taterUsenetItem, 0, len(rows))
+	for _, row := range rows {
+		shelves = append(shelves, row.Items)
+	}
+	decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, shelves...)
 	return RespondSuccess(c, fiber.Map{"rows": rows})
 }
 
@@ -527,23 +575,29 @@ func taterPlayerHomeProgramFromSchedule(cfg *config.Config, baseURL, playerToken
 	return program
 }
 
-func decorateTaterPlayerHomeItems(cfg *config.Config, baseURL, playerToken string, items []taterUsenetItem) {
+func decorateTaterPlayerHomeItems(cfg *config.Config, baseURL, playerToken string, shelves ...[]taterUsenetItem) {
 	// Home and library responses must not probe every media directory while the
 	// client is waiting. Network-mounted libraries can turn a handful of
 	// os.Stat/ReadDir calls per card into a multi-second response. A fresh scan
 	// index is authoritative for player-card artwork; the artwork endpoint can
 	// resolve and serve the actual file later when the client requests it.
-	var libraryIndex *taterLocalLibraryIndex
-	indexedFiles := map[string]taterLocalLibraryFileIndex{}
+	var indexedVideos map[string]*taterLocalVideoIndex
+	var indexedFiles map[string]*taterLocalLibraryFileIndex
 	if index, ok := taterFreshLocalLibraryIndex(cfg); ok {
-		libraryIndex = &index
-		for _, file := range index.Files {
+		indexedVideos = make(map[string]*taterLocalVideoIndex, len(index.Videos))
+		for i := range index.Videos {
+			video := &index.Videos[i]
+			indexedVideos[video.ID] = video
+		}
+		indexedFiles = make(map[string]*taterLocalLibraryFileIndex, len(index.Files))
+		for i := range index.Files {
+			file := &index.Files[i]
 			indexedFiles[file.Key] = file
 		}
 	}
 	artworkURL := func(item *taterUsenetItem, kind string) string {
 		if indexedURL, handled := taterPlayerIndexedLocalArtworkURL(
-			libraryIndex, cfg, baseURL, playerToken,
+			indexedVideos, cfg, baseURL, playerToken,
 			item.CategoryID, item.SourceIndex, item.Path, kind,
 		); handled {
 			return indexedURL
@@ -554,11 +608,10 @@ func decorateTaterPlayerHomeItems(cfg *config.Config, baseURL, playerToken strin
 		)
 	}
 
-	for index := range items {
-		item := &items[index]
+	decorate := func(item *taterUsenetItem) {
 		if cfg == nil {
 			item.HasArtwork = strings.TrimSpace(item.Poster) != ""
-			continue
+			return
 		}
 		if path := cleanLocalRelativePath(item.Path); path != "" {
 			fileKey := taterLocalLibraryFileKey(
@@ -605,7 +658,12 @@ func decorateTaterPlayerHomeItems(cfg *config.Config, baseURL, playerToken strin
 		if strings.TrimSpace(item.Poster) == "" {
 			item.Poster = artworkURL(item, "poster")
 		}
-		items[index].HasArtwork = items[index].Poster != ""
+		item.HasArtwork = item.Poster != ""
+	}
+	for _, items := range shelves {
+		for i := range items {
+			decorate(&items[i])
+		}
 	}
 }
 
@@ -614,13 +672,13 @@ func decorateTaterPlayerHomeItems(cfg *config.Config, baseURL, playerToken strin
 // handled result is true even when the indexed answer is "no artwork" so the
 // request path does not fall back to synchronous filesystem discovery.
 func taterPlayerIndexedLocalArtworkURL(
-	index *taterLocalLibraryIndex,
+	indexedVideos map[string]*taterLocalVideoIndex,
 	cfg *config.Config,
 	baseURL, playerToken, categoryID string,
 	sourceIndex int,
 	relPath, kind string,
 ) (string, bool) {
-	if index == nil || cfg == nil {
+	if indexedVideos == nil || cfg == nil {
 		return "", false
 	}
 	category, ok := taterLocalMediaCategory(cfg, taterRawLocalCategoryID(categoryID))
@@ -644,7 +702,7 @@ func taterPlayerIndexedLocalArtworkURL(
 		mediaPath = parts[0]
 	}
 	mediaID := taterVideoMediaID(category.ID, sourceIndex, mediaType, mediaPath)
-	video, found := findTaterLocalVideo(index, mediaID)
+	video, found := indexedVideos[mediaID]
 	if !found || !video.HasArtwork || strings.TrimSpace(video.ArtworkRef) == "" {
 		return "", true
 	}
@@ -685,7 +743,9 @@ func taterPlayerLocalArtworkURLForKind(baseURL, playerToken, categoryID string, 
 	query.Set("category_id", taterRawLocalCategoryID(categoryID))
 	query.Set("source", strconv.Itoa(sourceIndex))
 	query.Set("path", cleanLocalRelativePath(relPath))
-	query.Set("player_token", playerToken)
+	if playerToken != "" {
+		query.Set("player_token", playerToken)
+	}
 	normalizedKind := taterPlayerArtworkKind(kind)
 	if normalizedKind != "poster" {
 		query.Set("kind", normalizedKind)

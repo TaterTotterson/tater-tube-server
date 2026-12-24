@@ -4,4 +4,5 @@ set -eu
 if [[ "${TATER_TUBE_MODE:-server}" == "processor" ]]; then
     exec sleep infinity
 fi
+source /etc/tater-tube-server/tatermount-env.sh
 exec /app/tater-netiso "$(id -u abc)"

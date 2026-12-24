@@ -7,8 +7,66 @@ import (
 	"net/http"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/TaterTotterson/tater-tube-server/internal/config"
 )
+
+type xboxMediaBrowseRow struct {
+	Title           string  `json:"title"`
+	Artist          string  `json:"artist,omitempty"`
+	MediaType       string  `json:"mediaType,omitempty"`
+	CategoryID      string  `json:"categoryId,omitempty"`
+	SourceIndex     int     `json:"sourceIndex,omitempty"`
+	Path            string  `json:"path,omitempty"`
+	StreamURL       string  `json:"streamUrl,omitempty"`
+	Poster          string  `json:"poster,omitempty"`
+	DurationSeconds float64 `json:"durationSeconds,omitempty"`
+	ViewOffsetSec   float64 `json:"viewOffsetSeconds,omitempty"`
+}
+
+func xboxMediaBrowseRows(cfg *config.Config, items []taterUsenetItem) []xboxMediaBrowseRow {
+	rows := make([]xboxMediaBrowseRow, 0, len(items))
+	var indexedDurations map[string]float64
+	for _, item := range items {
+		poster := item.Poster
+		if poster == "" && strings.HasPrefix(item.CategoryID, "local:") && item.Path != "" {
+			kind := "poster"
+			switch item.MediaType {
+			case "show":
+				kind = "series-poster"
+			case "season":
+				kind = "season-poster"
+			case "episode":
+				kind = "episode-still"
+			}
+			// Retro loads the selected row's artwork separately. Let that
+			// request find the file and apply the existing poster fallback.
+			poster = taterPlayerLocalArtworkURLForKind("", "", item.CategoryID, item.SourceIndex, item.Path, kind)
+		}
+		if item.DurationSeconds <= 0 && item.StreamURL != "" &&
+			strings.HasPrefix(item.CategoryID, "local:") && item.Path != "" {
+			if indexedDurations == nil {
+				indexedDurations = make(map[string]float64)
+				if index, ok := taterFreshLocalLibraryIndex(cfg); ok {
+					for _, file := range index.Files {
+						indexedDurations[file.Key] = file.DurationSeconds
+					}
+				}
+			}
+			key := taterLocalLibraryFileKey(taterRawLocalCategoryID(item.CategoryID), item.SourceIndex, item.Path)
+			attachTaterDuration(&item, indexedDurations[key])
+		}
+		rows = append(rows, xboxMediaBrowseRow{
+			Title: item.Title, Artist: item.Artist, MediaType: item.MediaType,
+			CategoryID: item.CategoryID, SourceIndex: item.SourceIndex, Path: item.Path,
+			StreamURL: item.StreamURL, Poster: poster,
+			DurationSeconds: item.DurationSeconds, ViewOffsetSec: item.ViewOffsetSec,
+		})
+	}
+	return rows
+}
 
 // A separate opt-in format for the native nxdk player. The xbox_480p
 // H.264 preset remains available to XBMC. AVI is streamed without seeking.

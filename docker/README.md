@@ -58,8 +58,8 @@ For SMB game sharing, see [SMB networking and port 445](#smb-networking-and-port
 1. In **Docker**, edit the container. Map your ROM library once, such as
    `/mnt/user/roms` to `/media/roms`. Any container path works. Keep your
    existing mapping if Game Library already scans it.
-2. Add a **Variable** named `TATERMOUNT` with value `1`. In **Advanced View**,
-   add `--device=/dev/fuse --cap-add=SYS_ADMIN` to **Extra Parameters**.
+2. In **Advanced View**, add `--device=/dev/fuse --cap-add=SYS_ADMIN` to
+   **Extra Parameters**. This enables TaterMount automatically.
 3. Use an unused fixed LAN IP on **Custom: br0** if Unraid already serves SMB.
    See [SMB networking and port 445](#smb-networking-and-port-445).
    A dedicated LAN IP also lets devices on that network discover ROM Share.

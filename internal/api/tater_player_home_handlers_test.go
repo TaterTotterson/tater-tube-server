@@ -313,55 +313,86 @@ func TestTaterPlayerHomeUsesIndexedArtworkWithoutProbingMediaMount(t *testing.T)
 	require.NoDirExists(t, offlineLibraryRoot)
 }
 
-func TestTaterPlayerHomeCacheInvalidatesWhenPlayerDataChanges(t *testing.T) {
+func TestTaterPlayerHomeAcknowledgesPairingWhileShelvesLoad(t *testing.T) {
 	configDir := t.TempDir()
 	cfg := config.DefaultConfig(configDir)
-	server := &Server{}
 	now := time.Now().UTC()
-	response := taterPlayerHomeResponse{
-		ProtocolVersion: taterPlayerHomeProtocolVersion,
-		GeneratedAt:     now,
+	cfg.Players.Paired = []config.PlayerConfig{
+		{ID: "tv", TokenHash: hashTaterSecret("player-token"), LastSeenAt: now.Format(time.RFC3339)},
 	}
+	server := &Server{configManager: &mockConfigManager{cfg: cfg}}
+	app := fiber.New()
+	app.Get("/api/v1/player/home", server.handleTaterPlayerHome)
+	const baseURL = "http://tube.local"
+	key := taterPlayerHomeCacheKey(baseURL, "player-token")
+	require.NotContains(t, key, "player-token")
+	require.NotEqual(t, key, taterPlayerHomeCacheKey(baseURL, "another-player"))
 
-	server.storeTaterPlayerHomeCache(cfg, "http://tube.local", "player-token", response, now)
-	cached, found := server.taterCachedPlayerHome(
-		cfg, "http://tube.local", "player-token", now.Add(time.Second),
-	)
-	require.True(t, found)
-	require.Equal(t, response.GeneratedAt, cached.GeneratedAt)
+	writeHistory := func(title string) {
+		t.Helper()
+		require.NoError(t, saveTaterPlayStateStore(cfg, taterPlayStateStore{Items: map[string]taterPlayState{
+			"movie": {ID: "movie", Title: title, Path: "Movie/movie.mkv", MediaType: "movie", UpdatedAt: now},
+		}}))
+	}
+	requestHome := func() taterPlayerHomeResponse {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, baseURL+"/api/v1/player/home?include_live=0", nil)
+		req.Header.Set(fiber.HeaderAuthorization, "Bearer player-token")
+		resp, err := app.Test(req, 3000)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, "private, no-store", resp.Header.Get(fiber.HeaderCacheControl))
+		var envelope testAPIResponse[taterPlayerHomeResponse]
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+		require.True(t, envelope.Success)
+		return envelope.Data
+	}
+	pending := func() *taterPlayerHomeRefresh {
+		server.taterPlayerHomeCacheMu.RLock()
+		refresh := server.taterPlayerHomeRefreshes[key]
+		server.taterPlayerHomeCacheMu.RUnlock()
+		require.NotNil(t, refresh)
+		return refresh
+	}
+	wait := func(refresh *taterPlayerHomeRefresh) {
+		t.Helper()
+		select {
+		case <-refresh.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("Home shelves did not finish refreshing")
+		}
+	}
+	var blocked bool
+	t.Cleanup(func() {
+		if blocked {
+			taterPlayStateMu.Unlock()
+		}
+	})
+	writeHistory("First title")
+	taterPlayStateMu.Lock()
+	blocked = true
+	bootstrap := requestHome()
+	require.Equal(t, taterPlayerHomeProtocolVersion, bootstrap.ProtocolVersion)
+	require.Empty(t, bootstrap.ContinueWatching)
+	coldRefresh := pending()
+	require.Empty(t, requestHome().ContinueWatching)
+	require.Same(t, coldRefresh, pending())
+	taterPlayStateMu.Unlock()
+	blocked = false
+	wait(coldRefresh)
+	require.Equal(t, "First title", requestHome().ContinueWatching[0].Title)
 
-	_, found = server.taterCachedPlayerHome(
-		cfg, "http://tube.local", "different-player", now.Add(time.Second),
-	)
-	require.False(t, found)
-	require.NotContains(t, taterPlayerHomeCacheKey("http://tube.local", "player-token"), "player-token")
-
-	require.NoError(t, saveTaterPlayStateStore(cfg, taterPlayStateStore{Items: map[string]taterPlayState{
-		"changed": {
-			ID: "changed", Title: "Changed", Path: "Changed/movie.mkv", UpdatedAt: now,
-		},
-	}}))
-	_, found = server.taterCachedPlayerHome(
-		cfg, "http://tube.local", "player-token", now.Add(2*time.Second),
-	)
-	require.False(t, found)
-
-	server.storeTaterPlayerHomeCache(cfg, "http://tube.local", "player-token", response, now)
-	require.NoError(t, writeTaterJSON(taterLocalLibraryIndexPath(cfg), taterLocalLibraryIndex{
-		Schema:            taterLocalLibraryIndexSchema,
-		ConfigFingerprint: taterLocalLibraryFingerprint(cfg),
-		GeneratedAt:       now.Add(3 * time.Second),
-	}))
-	_, found = server.taterCachedPlayerHome(
-		cfg, "http://tube.local", "player-token", now.Add(3*time.Second),
-	)
-	require.False(t, found)
-
-	server.storeTaterPlayerHomeCache(cfg, "http://tube.local", "player-token", response, now)
-	_, found = server.taterCachedPlayerHome(
-		cfg, "http://tube.local", "player-token", now.Add(taterPlayerHomeCacheTTL),
-	)
-	require.False(t, found)
+	writeHistory("A different title")
+	taterPlayStateMu.Lock()
+	blocked = true
+	stale := requestHome()
+	require.Equal(t, "First title", stale.ContinueWatching[0].Title)
+	staleRefresh := pending()
+	taterPlayStateMu.Unlock()
+	blocked = false
+	wait(staleRefresh)
+	require.Equal(t, "A different title", requestHome().ContinueWatching[0].Title)
 }
 
 func TestTaterPlayerHomeCanLoadShelvesWithoutLiveGuide(t *testing.T) {

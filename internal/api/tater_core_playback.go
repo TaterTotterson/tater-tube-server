@@ -151,7 +151,7 @@ func resolveTaterCorePlaybackItem(cfg *config.Config, candidate taterCandidate) 
 		return taterUsenetItem{}, "", fmt.Errorf("the media source for %s is unavailable", candidate.Title)
 	}
 	episodes, err := taterLocalSeriesEpisodeItems(
-		cfg, category, roots[item.SourceIndex], item.SourceIndex, item.Path, "", "",
+		cfg, category, roots[item.SourceIndex], item.SourceIndex, item.Path, "", "", true,
 	)
 	if err != nil || len(episodes) == 0 {
 		return taterUsenetItem{}, "", fmt.Errorf("%s has no playable episodes", candidate.Title)

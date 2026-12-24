@@ -349,7 +349,7 @@ function TaterPakControls({
 							<p className="text-sm">
 								{data.taterMount
 									? "TaterMount is configured. Check each share for its connection status."
-									: "For MiSTer and Stellar NetISO, enable TaterMount in Docker before sharing packed folders."}
+									: "To share packed games over SMB, give the Docker container access to /dev/fuse and SYS_ADMIN."}
 							</p>
 						</section>
 						<fieldset disabled={active} className="workspace-panel space-y-4">

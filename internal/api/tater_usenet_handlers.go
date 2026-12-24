@@ -222,6 +222,7 @@ func (s *Server) handleTaterUsenetCatalog(c *fiber.Ctx) error {
 	}
 
 	categories := []taterUsenetCategory{}
+	lightweight := c.QueryBool("xbox_browse", false)
 	if taterTubeTVEnabled(cfg) {
 		categories = append(categories, taterUsenetCategory{
 			ID:     "tube-tv",
@@ -230,7 +231,8 @@ func (s *Server) handleTaterUsenetCatalog(c *fiber.Ctx) error {
 			Type:   "tubeTv",
 		})
 	}
-	if taterNewznabEnabled(cfg) {
+	// Xbox only reads the local rows, so it can skip the remote indexer lookup.
+	if taterNewznabEnabled(cfg) && !lightweight {
 		body, err := taterFetchNewznab(c.Context(), cfg, map[string]string{"t": "caps"})
 		if err != nil {
 			return RespondServiceUnavailable(c, "Failed to load Newznab categories", err.Error())
@@ -260,7 +262,7 @@ func (s *Server) handleTaterUsenetCatalog(c *fiber.Ctx) error {
 		})
 	}
 	if taterLocalMediaEnabled(cfg) {
-		categories = append(categories, taterLocalRootRow(cfg))
+		categories = append(categories, taterBrowseLocalRootRow(cfg, lightweight))
 	}
 
 	return RespondSuccess(c, fiber.Map{
@@ -276,25 +278,35 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 	}
 
 	categoryID := strings.TrimSpace(c.Query("category_id"))
+	lightweight := c.QueryBool("xbox_browse", false)
 	if categoryID == "" {
 		return RespondValidationError(c, "Category is required", "category_id is empty")
+	}
+	baseURL := resolveBaseURL(c, "")
+	if lightweight {
+		// Retro resolves relative links against its paired server and authenticates
+		// downloads and streams with its Authorization header.
+		baseURL, playerToken = "", ""
 	}
 	if strings.HasPrefix(categoryID, "local:") {
 		if !taterLocalMediaEnabled(cfg) {
 			return RespondServiceUnavailable(c, "Local media is not configured", "")
 		}
 		sourceIndex := parseTaterInt(c.Query("source"), -1)
-		items, err := taterLocalMediaItems(cfg, resolveBaseURL(c, ""), playerToken, strings.TrimPrefix(categoryID, "local:"), sourceIndex, c.Query("path"))
+		items, err := taterBrowseLocalMediaItems(cfg, baseURL, playerToken, strings.TrimPrefix(categoryID, "local:"), sourceIndex, c.Query("path"), true)
 		if err != nil {
 			return RespondValidationError(c, "Failed to load local media", err.Error())
 		}
 		items = taterAttachLocalPlayStates(cfg, items)
-		decorateTaterPlayerHomeItems(cfg, resolveBaseURL(c, ""), playerToken, items)
-		items = taterAttachLocalFolderProgress(cfg, resolveBaseURL(c, ""), playerToken, items)
 		title := strings.TrimSpace(c.Query("title"))
 		if title == "" {
 			title = "Local"
 		}
+		if lightweight {
+			return RespondSuccess(c, fiber.Map{"title": title, "items": xboxMediaBrowseRows(cfg, items)})
+		}
+		decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, items)
+		items = taterAttachLocalFolderProgress(cfg, baseURL, playerToken, items)
 		return RespondSuccess(c, fiber.Map{"title": title, "items": items})
 	}
 	if strings.HasPrefix(categoryID, "local-discover:") {
@@ -305,10 +317,13 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 		if c.QueryBool("full", false) {
 			limit = 0
 		}
-		items, err := taterLocalDiscoverItemsWithLimit(cfg, resolveBaseURL(c, ""), playerToken, categoryID, 0)
+		// Browse the scan index. Playback and the Tube TV scheduler can
+		// resolve markers when they need them.
+		library, err := taterBuildLocalDiscoverLibrary(cfg, baseURL, playerToken, true)
 		if err != nil {
 			return RespondValidationError(c, "Failed to load local discovery", err.Error())
 		}
+		items, recentBatches := taterSelectLocalDiscoverItems(cfg, library, categoryID, 0)
 		if taterPlayerLibraryShuffleEligible(categoryID) {
 			taterShufflePlayerLibraryItems(items, c.Query("shuffle_seed"), categoryID)
 		}
@@ -316,12 +331,18 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 			items = items[:limit]
 		}
 		items = taterAttachLocalPlayStates(cfg, items)
-		decorateTaterPlayerHomeItems(cfg, resolveBaseURL(c, ""), playerToken, items)
-		items = taterAttachLocalFolderProgress(cfg, resolveBaseURL(c, ""), playerToken, items)
 		title := strings.TrimSpace(c.Query("title"))
 		if title == "" {
 			title = "Local Discover"
 		}
+		if lightweight {
+			return RespondSuccess(c, fiber.Map{"title": title, "items": xboxMediaBrowseRows(cfg, items)})
+		}
+		if recentBatches != nil {
+			items = taterAttachRecentlyAddedTVEpisodes(cfg, baseURL, playerToken, items, recentBatches, false)
+		}
+		decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, items)
+		items = taterAttachLocalFolderProgress(cfg, baseURL, playerToken, items)
 		return RespondSuccess(c, fiber.Map{"title": title, "items": items})
 	}
 
@@ -686,6 +707,14 @@ func taterTubeTVEnabled(cfg *config.Config) bool {
 }
 
 func taterLocalRootRow(cfg *config.Config) taterUsenetCategory {
+	return taterBrowseLocalRootRow(cfg, false)
+}
+
+func taterBrowseLocalRootRow(cfg *config.Config, lightweight bool) taterUsenetCategory {
+	return taterLocalRootRowWithDiscover(cfg, taterBrowseLocalDiscoverRows(cfg, lightweight))
+}
+
+func taterLocalRootRowWithDiscover(cfg *config.Config, discoverRows []taterUsenetCategory) taterUsenetCategory {
 	children := []taterUsenetCategory{{
 		Type:      "continue",
 		Title:     "Continue Watching",
@@ -693,7 +722,7 @@ func taterLocalRootRow(cfg *config.Config) taterUsenetCategory {
 		Group:     "Local",
 		FullTitle: "Local / Continue Watching",
 	}}
-	if discoverRows := taterLocalDiscoverRows(cfg); len(discoverRows) > 0 {
+	if len(discoverRows) > 0 {
 		children = append(children, taterUsenetCategory{
 			Type:      "localDiscoverRoot",
 			Title:     "Discover",
@@ -739,6 +768,10 @@ func taterLocalRootRow(cfg *config.Config) taterUsenetCategory {
 }
 
 func taterLocalMediaItems(cfg *config.Config, baseURL, playerToken, categoryID string, sourceIndex int, relPath string) ([]taterUsenetItem, error) {
+	return taterBrowseLocalMediaItems(cfg, baseURL, playerToken, categoryID, sourceIndex, relPath, false)
+}
+
+func taterBrowseLocalMediaItems(cfg *config.Config, baseURL, playerToken, categoryID string, sourceIndex int, relPath string, lightweight bool) ([]taterUsenetItem, error) {
 	cat, ok := taterLocalMediaCategory(cfg, categoryID)
 	if !ok {
 		return nil, fmt.Errorf("local media category not found")
@@ -749,13 +782,13 @@ func taterLocalMediaItems(cfg *config.Config, baseURL, playerToken, categoryID s
 	}
 	switch strings.ToLower(strings.TrimSpace(cat.LibraryType)) {
 	case "tv":
-		return taterLocalTVItems(cfg, cat, paths, baseURL, playerToken, sourceIndex, relPath)
+		return taterBrowseLocalTVItems(cfg, cat, paths, baseURL, playerToken, sourceIndex, relPath, lightweight)
 	case "music":
 		return taterLocalMusicAlbums(cfg, baseURL, playerToken, cat.ID)
 	case "folders":
 		return taterLocalFolderItems(cfg, cat, paths, baseURL, playerToken, sourceIndex, relPath)
 	default:
-		return taterLocalMovieItems(cfg, cat, paths, baseURL, playerToken)
+		return taterBrowseLocalMovieItems(cfg, cat, paths, baseURL, playerToken, lightweight)
 	}
 }
 
@@ -849,13 +882,27 @@ func taterLocalDiscoverGenres() []taterLocalDiscoverGenre {
 }
 
 func taterLocalDiscoverRows(cfg *config.Config) []taterUsenetCategory {
-	items, err := taterLocalDiscoverLibraryItems(cfg, "", "")
-	if err != nil || len(items) == 0 {
+	return taterBrowseLocalDiscoverRows(cfg, false)
+}
+
+func taterBrowseLocalDiscoverRows(cfg *config.Config, lightweight bool) []taterUsenetCategory {
+	items, err := taterBuildLocalDiscoverLibrary(cfg, "", "", lightweight)
+	if err != nil {
 		return []taterUsenetCategory{}
 	}
+	return taterLocalDiscoverRowsForItems(items)
+}
+
+func taterLocalDiscoverRowsForItems(items []taterUsenetItem) []taterUsenetCategory {
 	rows := []taterUsenetCategory{}
 	for _, def := range taterLocalDiscoverDefinitions() {
-		count := len(taterFilterLocalDiscoverItems(items, def.ID))
+		key := strings.TrimPrefix(def.ID, "local-discover:")
+		count := 0
+		for _, item := range items {
+			if taterLocalDiscoverMatches(item, key) {
+				count++
+			}
+		}
 		if count == 0 {
 			continue
 		}
@@ -877,10 +924,22 @@ func taterLocalDiscoverItems(cfg *config.Config, baseURL, playerToken, discoverI
 }
 
 func taterLocalDiscoverItemsWithLimit(cfg *config.Config, baseURL, playerToken, discoverID string, limit int) ([]taterUsenetItem, error) {
-	items, err := taterLocalDiscoverLibraryItems(cfg, baseURL, playerToken)
+	return taterBrowseLocalDiscoverItems(cfg, baseURL, playerToken, discoverID, limit, false)
+}
+
+func taterBrowseLocalDiscoverItems(cfg *config.Config, baseURL, playerToken, discoverID string, limit int, lightweight bool) ([]taterUsenetItem, error) {
+	items, err := taterBuildLocalDiscoverLibrary(cfg, baseURL, playerToken, lightweight)
 	if err != nil {
 		return nil, err
 	}
+	rows, recentBatches := taterSelectLocalDiscoverItems(cfg, items, discoverID, limit)
+	if recentBatches != nil && !lightweight {
+		rows = taterAttachRecentlyAddedTVEpisodes(cfg, baseURL, playerToken, rows, recentBatches, true)
+	}
+	return rows, nil
+}
+
+func taterSelectLocalDiscoverItems(cfg *config.Config, items []taterUsenetItem, discoverID string, limit int) ([]taterUsenetItem, map[string]*taterRecentTVBatch) {
 	var recentBatches map[string]*taterRecentTVBatch
 	if strings.EqualFold(strings.TrimSpace(discoverID), "local-discover:recent") {
 		recentBatches = taterCollectRecentTVBatches(cfg, items)
@@ -889,10 +948,7 @@ func taterLocalDiscoverItemsWithLimit(cfg *config.Config, baseURL, playerToken, 
 	if limit > 0 && len(rows) > limit {
 		rows = rows[:limit]
 	}
-	if recentBatches != nil {
-		rows = taterAttachRecentlyAddedTVEpisodes(cfg, baseURL, playerToken, rows, recentBatches)
-	}
-	return rows, nil
+	return rows, recentBatches
 }
 
 type taterRecentTVBatch struct {
@@ -972,6 +1028,7 @@ func taterAttachRecentlyAddedTVEpisodes(
 	baseURL, playerToken string,
 	items []taterUsenetItem,
 	batches map[string]*taterRecentTVBatch,
+	withMarkers bool,
 ) []taterUsenetItem {
 	for itemIndex := range items {
 		item := &items[itemIndex]
@@ -990,7 +1047,7 @@ func taterAttachRecentlyAddedTVEpisodes(
 		episodes := make([]taterUsenetItem, 0, len(batch.files))
 		for _, file := range batch.files {
 			episodes = append(episodes, taterIndexedLocalVideoItem(
-				cfg, cat, file, baseURL, playerToken, "episode",
+				cfg, cat, file, baseURL, playerToken, "episode", withMarkers,
 			))
 		}
 		if len(episodes) == 0 {
@@ -1028,10 +1085,25 @@ func taterLocalFileAddedUnix(file taterLocalLibraryFileIndex) int64 {
 }
 
 func taterLocalDiscoverLibraryItems(cfg *config.Config, baseURL, playerToken string) ([]taterUsenetItem, error) {
+	return taterBuildLocalDiscoverLibrary(cfg, baseURL, playerToken, false)
+}
+
+func taterBuildLocalDiscoverLibrary(cfg *config.Config, baseURL, playerToken string, lightweight bool) ([]taterUsenetItem, error) {
 	if !taterLocalMediaEnabled(cfg) {
 		return []taterUsenetItem{}, nil
 	}
 	rows := []taterUsenetItem{}
+	var indexedShows map[string]taterLocalVideoIndex
+	if lightweight {
+		if index, ok := taterFreshLocalLibraryIndex(cfg); ok {
+			indexedShows = make(map[string]taterLocalVideoIndex)
+			for _, video := range index.Videos {
+				if video.MediaType == "show" {
+					indexedShows[taterLocalLibraryFileKey(video.CategoryID, video.SourceIndex, video.Path)] = video
+				}
+			}
+		}
+	}
 	for _, cat := range cfg.LocalMedia.Categories {
 		if cat.Enabled != nil && !*cat.Enabled {
 			continue
@@ -1046,22 +1118,29 @@ func taterLocalDiscoverLibraryItems(cfg *config.Config, baseURL, playerToken str
 		}
 		switch strings.ToLower(strings.TrimSpace(cat.LibraryType)) {
 		case "tv":
-			shows, err := taterLocalTVItems(cfg, cat, paths, baseURL, playerToken, -1, "")
+			shows, err := taterBrowseLocalTVItems(cfg, cat, paths, baseURL, playerToken, -1, "", lightweight)
 			if err != nil {
 				continue
 			}
 			for i := range shows {
-				taterApplyLocalDiscoverInfo(&shows[i], paths)
+				show := &shows[i]
+				key := taterLocalLibraryFileKey(cat.ID, show.SourceIndex, show.Path)
+				if video, ok := indexedShows[key]; ok {
+					taterApplyIndexedShowMetadata(show, video)
+					taterInferLocalDiscoverInfo(show)
+				} else {
+					taterApplyLocalDiscoverInfo(show, paths)
+				}
 			}
 			rows = append(rows, shows...)
 		case "folders":
-			videos, err := taterLocalDiscoverVideoItems(cfg, cat, paths, baseURL, playerToken, "video")
+			videos, err := taterLocalDiscoverVideoItems(cfg, cat, paths, baseURL, playerToken, "video", !lightweight)
 			if err != nil {
 				continue
 			}
 			rows = append(rows, videos...)
 		default:
-			movies, err := taterLocalDiscoverVideoItems(cfg, cat, paths, baseURL, playerToken, "movie")
+			movies, err := taterLocalDiscoverVideoItems(cfg, cat, paths, baseURL, playerToken, "movie", !lightweight)
 			if err != nil {
 				continue
 			}
@@ -1071,12 +1150,33 @@ func taterLocalDiscoverLibraryItems(cfg *config.Config, baseURL, playerToken str
 	return rows, nil
 }
 
-func taterLocalDiscoverVideoItems(cfg *config.Config, cat config.LocalMediaCategory, paths []string, baseURL, playerToken, mediaType string) ([]taterUsenetItem, error) {
+func taterApplyIndexedShowMetadata(show *taterUsenetItem, video taterLocalVideoIndex) {
+	if video.Title != "" {
+		show.Title = video.Title
+	}
+	show.Index = int(video.ModifiedUnix)
+	show.Date = video.Year
+	show.Description = video.Description
+	show.OriginalTitle = video.OriginalTitle
+	show.Tagline = video.Tagline
+	show.ContentRating = video.ContentRating
+	show.CommunityRating = video.CommunityRating
+	show.Genres = video.Genres
+	show.Category = strings.Join(video.Genres, ", ")
+	show.Studios = video.Studios
+	show.Countries = video.Countries
+	show.Actors = video.Actors
+	show.Directors = video.Directors
+	show.Writers = video.Writers
+	show.IMDbID, show.TMDBID, show.TVDBID = video.IMDbID, video.TMDBID, video.TVDBID
+}
+
+func taterLocalDiscoverVideoItems(cfg *config.Config, cat config.LocalMediaCategory, paths []string, baseURL, playerToken, mediaType string, withMarkers bool) ([]taterUsenetItem, error) {
 	if files, ok := taterIndexedLocalFiles(cfg, cat, -1); ok {
 		items := make([]taterUsenetItem, 0, len(files))
 		for _, file := range files {
 			items = append(items, taterIndexedLocalVideoItem(
-				cfg, cat, file, baseURL, playerToken, mediaType,
+				cfg, cat, file, baseURL, playerToken, mediaType, withMarkers,
 			))
 		}
 		sort.SliceStable(items, func(i, j int) bool {
@@ -1339,6 +1439,10 @@ func taterApplyLocalDiscoverInfo(item *taterUsenetItem, roots []string) {
 		}
 		taterApplyLocalMetadata(absPath, item)
 	}
+	taterInferLocalDiscoverInfo(item)
+}
+
+func taterInferLocalDiscoverInfo(item *taterUsenetItem) {
 	year := taterLocalDiscoverYear(*item)
 	if item.Date == "" && year > 0 {
 		item.Date = strconv.Itoa(year)
@@ -1630,9 +1734,8 @@ func taterIndexedLocalFiles(cfg *config.Config, cat config.LocalMediaCategory, s
 	return files, true
 }
 
-func taterIndexedLocalVideoItem(cfg *config.Config, cat config.LocalMediaCategory, file taterLocalLibraryFileIndex, baseURL, playerToken, mediaType string) taterUsenetItem {
+func taterIndexedLocalVideoItem(cfg *config.Config, cat config.LocalMediaCategory, file taterLocalLibraryFileIndex, baseURL, playerToken, mediaType string, withMarkers bool) taterUsenetItem {
 	rel := cleanLocalRelativePath(file.Path)
-	commercialBreaks, creditsStart := taterMediaMarkersForIndexedFile(cat, file)
 	title := cleanTaterText(file.Title)
 	year := strings.TrimSpace(file.Year)
 	if title == "" {
@@ -1658,49 +1761,50 @@ func taterIndexedLocalVideoItem(cfg *config.Config, cat config.LocalMediaCategor
 		}
 	}
 	item := taterUsenetItem{
-		Title:               title,
-		Key:                 taterLocalPlayStateID(cat.ID, file.SourceIndex, rel),
-		RatingKey:           taterLocalPlayStateID(cat.ID, file.SourceIndex, rel),
-		Type:                "localFile",
-		MediaType:           mediaType,
-		CategoryID:          "local:" + cat.ID,
-		SourceIndex:         file.SourceIndex,
-		Path:                rel,
-		StreamURL:           taterLocalStreamURL(baseURL, cat.ID, file.SourceIndex, rel, playerToken),
-		SeekMode:            taterLocalSeekMode(cfg, filepath.Ext(rel)),
-		Date:                year,
-		Description:         file.Description,
-		OriginalTitle:       file.OriginalTitle,
-		Tagline:             file.Tagline,
-		ContentRating:       file.ContentRating,
-		CommunityRating:     file.CommunityRating,
-		Studios:             append([]string(nil), file.Studios...),
-		Countries:           append([]string(nil), file.Countries...),
-		Actors:              append([]string(nil), file.Actors...),
-		Directors:           append([]string(nil), file.Directors...),
-		Writers:             append([]string(nil), file.Writers...),
-		IMDbID:              file.IMDbID,
-		TMDBID:              file.TMDBID,
-		TVDBID:              file.TVDBID,
-		Category:            strings.Join(file.Genres, ", "),
-		Genres:              append([]string(nil), file.Genres...),
-		VideoWidth:          file.VideoWidth,
-		VideoHeight:         file.VideoHeight,
-		VideoCodec:          file.VideoCodec,
-		VideoProfile:        file.VideoProfile,
-		VideoRange:          file.VideoRange,
-		AudioCodec:          file.AudioCodec,
-		AudioProfile:        file.AudioProfile,
-		AudioChannels:       file.AudioChannels,
-		AudioLayout:         file.AudioChannelLayout,
-		CommercialBreaks:    commercialBreaks,
-		CreditsStartSeconds: creditsStart,
-		SizeBytes:           file.SizeBytes,
-		ModifiedUnix:        file.ModifiedUnix,
-		AddedUnix:           taterLocalFileAddedUnix(file),
-		Index:               int(taterLocalFileAddedUnix(file)),
-		PlayStateID:         taterLocalPlayStateID(cat.ID, file.SourceIndex, rel),
-		SeriesStateID:       "",
+		Title:           title,
+		Key:             taterLocalPlayStateID(cat.ID, file.SourceIndex, rel),
+		RatingKey:       taterLocalPlayStateID(cat.ID, file.SourceIndex, rel),
+		Type:            "localFile",
+		MediaType:       mediaType,
+		CategoryID:      "local:" + cat.ID,
+		SourceIndex:     file.SourceIndex,
+		Path:            rel,
+		StreamURL:       taterLocalStreamURL(baseURL, cat.ID, file.SourceIndex, rel, playerToken),
+		SeekMode:        taterLocalSeekMode(cfg, filepath.Ext(rel)),
+		Date:            year,
+		Description:     file.Description,
+		OriginalTitle:   file.OriginalTitle,
+		Tagline:         file.Tagline,
+		ContentRating:   file.ContentRating,
+		CommunityRating: file.CommunityRating,
+		Studios:         append([]string(nil), file.Studios...),
+		Countries:       append([]string(nil), file.Countries...),
+		Actors:          append([]string(nil), file.Actors...),
+		Directors:       append([]string(nil), file.Directors...),
+		Writers:         append([]string(nil), file.Writers...),
+		IMDbID:          file.IMDbID,
+		TMDBID:          file.TMDBID,
+		TVDBID:          file.TVDBID,
+		Category:        strings.Join(file.Genres, ", "),
+		Genres:          append([]string(nil), file.Genres...),
+		VideoWidth:      file.VideoWidth,
+		VideoHeight:     file.VideoHeight,
+		VideoCodec:      file.VideoCodec,
+		VideoProfile:    file.VideoProfile,
+		VideoRange:      file.VideoRange,
+		AudioCodec:      file.AudioCodec,
+		AudioProfile:    file.AudioProfile,
+		AudioChannels:   file.AudioChannels,
+		AudioLayout:     file.AudioChannelLayout,
+		SizeBytes:       file.SizeBytes,
+		ModifiedUnix:    file.ModifiedUnix,
+		AddedUnix:       taterLocalFileAddedUnix(file),
+		Index:           int(taterLocalFileAddedUnix(file)),
+		PlayStateID:     taterLocalPlayStateID(cat.ID, file.SourceIndex, rel),
+		SeriesStateID:   "",
+	}
+	if withMarkers {
+		item.CommercialBreaks, item.CreditsStartSeconds = taterMediaMarkersForIndexedFile(cat, file)
 	}
 	if mediaType == "episode" {
 		item.SizeText = "EPISODE"
@@ -1715,14 +1819,14 @@ func taterIndexedLocalVideoItem(cfg *config.Config, cat config.LocalMediaCategor
 	return item
 }
 
-func taterIndexedLocalMovieItems(cfg *config.Config, cat config.LocalMediaCategory, baseURL, playerToken string) ([]taterUsenetItem, bool) {
+func taterIndexedLocalMovieItems(cfg *config.Config, cat config.LocalMediaCategory, baseURL, playerToken string, withMarkers bool) ([]taterUsenetItem, bool) {
 	files, ok := taterIndexedLocalFiles(cfg, cat, -1)
 	if !ok {
 		return nil, false
 	}
 	items := make([]taterUsenetItem, 0, len(files))
 	for _, file := range files {
-		items = append(items, taterIndexedLocalVideoItem(cfg, cat, file, baseURL, playerToken, "movie"))
+		items = append(items, taterIndexedLocalVideoItem(cfg, cat, file, baseURL, playerToken, "movie", withMarkers))
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		return strings.ToLower(items[i].Title) < strings.ToLower(items[j].Title)
@@ -1730,7 +1834,7 @@ func taterIndexedLocalMovieItems(cfg *config.Config, cat config.LocalMediaCatego
 	return items, true
 }
 
-func taterIndexedLocalTVItems(cfg *config.Config, cat config.LocalMediaCategory, baseURL, playerToken string, sourceIndex int, relPath string) ([]taterUsenetItem, bool) {
+func taterIndexedLocalTVItems(cfg *config.Config, cat config.LocalMediaCategory, baseURL, playerToken string, sourceIndex int, relPath string, withMarkers bool) ([]taterUsenetItem, bool) {
 	files, ok := taterIndexedLocalFiles(cfg, cat, sourceIndex)
 	if !ok {
 		return nil, false
@@ -1789,7 +1893,7 @@ func taterIndexedLocalTVItems(cfg *config.Config, cat config.LocalMediaCategory,
 			}
 			continue
 		}
-		items = append(items, taterIndexedLocalVideoItem(cfg, cat, file, baseURL, playerToken, "episode"))
+		items = append(items, taterIndexedLocalVideoItem(cfg, cat, file, baseURL, playerToken, "episode", withMarkers))
 	}
 
 	for key, folder := range folders {
@@ -1827,7 +1931,11 @@ func taterIndexedLocalTVItems(cfg *config.Config, cat config.LocalMediaCategory,
 }
 
 func taterLocalMovieItems(cfg *config.Config, cat config.LocalMediaCategory, paths []string, baseURL, playerToken string) ([]taterUsenetItem, error) {
-	if items, ok := taterIndexedLocalMovieItems(cfg, cat, baseURL, playerToken); ok {
+	return taterBrowseLocalMovieItems(cfg, cat, paths, baseURL, playerToken, false)
+}
+
+func taterBrowseLocalMovieItems(cfg *config.Config, cat config.LocalMediaCategory, paths []string, baseURL, playerToken string, lightweight bool) ([]taterUsenetItem, error) {
+	if items, ok := taterIndexedLocalMovieItems(cfg, cat, baseURL, playerToken, !lightweight); ok {
 		return items, nil
 	}
 	items := []taterUsenetItem{}
@@ -1893,7 +2001,11 @@ func taterLocalMovieItems(cfg *config.Config, cat config.LocalMediaCategory, pat
 }
 
 func taterLocalTVItems(cfg *config.Config, cat config.LocalMediaCategory, paths []string, baseURL, playerToken string, sourceIndex int, relPath string) ([]taterUsenetItem, error) {
-	if items, ok := taterIndexedLocalTVItems(cfg, cat, baseURL, playerToken, sourceIndex, relPath); ok {
+	return taterBrowseLocalTVItems(cfg, cat, paths, baseURL, playerToken, sourceIndex, relPath, false)
+}
+
+func taterBrowseLocalTVItems(cfg *config.Config, cat config.LocalMediaCategory, paths []string, baseURL, playerToken string, sourceIndex int, relPath string, lightweight bool) ([]taterUsenetItem, error) {
+	if items, ok := taterIndexedLocalTVItems(cfg, cat, baseURL, playerToken, sourceIndex, relPath, !lightweight); ok {
 		return items, nil
 	}
 	if sourceIndex < 0 && strings.TrimSpace(relPath) == "" {
@@ -2675,7 +2787,9 @@ func taterLocalStreamURL(baseURL, categoryID string, sourceIndex int, relPath, p
 	q.Set("source", strconv.Itoa(sourceIndex))
 	q.Set("path", cleanPath)
 	q.Set(taterLocalPathRefQuery, taterLocalPathRef(cleanPath))
-	q.Set("player_token", playerToken)
+	if playerToken != "" {
+		q.Set("player_token", playerToken)
+	}
 	u.RawQuery = q.Encode()
 	return u.String()
 }
