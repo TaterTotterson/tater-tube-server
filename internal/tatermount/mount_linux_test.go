@@ -55,14 +55,14 @@ func TestXboxFileIdentityAcrossScans(t *testing.T) {
 	first, directory := identity()
 	second, directoryAgain := identity()
 	require.Greater(t, first.Ino, uint64(1))
-	require.Equal(t, first.Ino, second.Ino)
-	require.Equal(t, directory.Ino, directoryAgain.Ino)
+	require.Equal(t, first, second, "a scan must keep Samba's open disc inode and generation")
+	require.Equal(t, directory, directoryAgain, "a scan must keep Samba's open directory inode and generation")
 	require.NotEqual(t, first.Ino, directory.Ino)
 
 	require.NoError(t, os.WriteFile(file, []byte("replacement contents with a new size"), 0600))
 	replaced, directoryAfterReplace := identity()
 	require.NotEqual(t, first.Ino, replaced.Ino)
-	require.Equal(t, directory.Ino, directoryAfterReplace.Ino)
+	require.Equal(t, directory, directoryAfterReplace)
 }
 
 func TestConnectXFileIdentityTracksReplacement(t *testing.T) {

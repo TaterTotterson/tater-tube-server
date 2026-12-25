@@ -42,8 +42,9 @@ func (n *node) mode(item file) uint32 {
 func (n *node) stableAttr() fs.StableAttr {
 	attr := fs.StableAttr{Mode: n.mode(n.item) & syscall.S_IFMT}
 	if n.view.consoleShare != "" {
-		// Keep the file number Samba sees stable after FUSE expires a lookup
-		// or the catalog is scanned again.
+		// Keep the inode and generation stable across scans. Samba may hold a
+		// directory open while a scan publishes, and go-fuse treats a change
+		// in generation as a different inode even if the file number matches.
 		identity := []byte(n.view.consoleShare + "\x00" + n.view.Root + "\x00" + n.rel + "\x00" + n.item.version)
 		if n.item.rawPath != "" && n.item.source != nil {
 			// ConnectX also exposes extracted game files that are not in the
@@ -57,9 +58,6 @@ func (n *node) stableAttr() fs.StableAttr {
 		sum := sha256.Sum256(identity)
 		// Leave the root inode and go-fuse's automatic range unused.
 		attr.Ino = 2 + binary.LittleEndian.Uint64(sum[:8])%((1<<63)-2)
-		// Use the new snapshot's handlers while keeping the file number
-		// Samba sees unchanged.
-		attr.Gen = uint64(n.view.catalog.Scanned.UnixNano())
 	}
 	return attr
 }
