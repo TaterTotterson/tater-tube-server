@@ -1,6 +1,19 @@
 package cmd
 
-import "testing"
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/TaterTotterson/tater-tube-server/internal/api"
+	"github.com/TaterTotterson/tater-tube-server/internal/config"
+	"github.com/gofiber/fiber/v2"
+	"github.com/stretchr/testify/require"
+)
 
 func TestIsDirectFileStreamPath(t *testing.T) {
 	tests := []struct {
@@ -33,4 +46,63 @@ func TestLoopbackOnly(t *testing.T) {
 	if listenAddress(8123) != "127.0.0.1:8123" {
 		t.Fatal("isolated mode must listen only on localhost")
 	}
+}
+
+func TestXboxInstallHTTPServerStreamsBeforeEOF(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("multi-gigabyte fixed HTTP lengths require a 64-bit server")
+	}
+	const route = "/api/v1/player/games/xbox/:id/stream"
+	const requestPath = "/api/v1/player/games/xbox/fixture/stream?version=sample&offset=0"
+	advertisedSize := int64(1)<<32 + 128
+	first := bytes.Repeat([]byte{0x5a}, 8192)
+	stayOpen := make(chan struct{})
+	app := fiber.New()
+	app.Get(route, func(c *fiber.Ctx) error {
+		if c.Get("Authorization") != "Bearer paired-player" {
+			return c.SendStatus(fiber.StatusUnauthorized)
+		}
+		if c.Params("id") != "fixture" || c.Query("version") != "sample" || c.Query("offset") != "0" {
+			return c.SendStatus(fiber.StatusBadRequest)
+		}
+		reader, writer := io.Pipe()
+		go func() {
+			defer writer.Close()
+			if _, err := writer.Write(first); err == nil {
+				<-stayOpen
+			}
+		}()
+		c.Set("X-Tater-Output", "xbox-install-v1")
+		return c.SendStream(reader, int(advertisedSize))
+	})
+
+	state := &api.Server{}
+	state.SetReady(true)
+	cfg := &config.Config{}
+	getConfig := func() *config.Config { return cfg }
+	streamHandler := api.NewStreamHandler(nil, nil, nil, getConfig)
+	server := httptest.NewServer(createHTTPServer(state, app, streamHandler, nil, 0, getConfig).Handler)
+	defer server.Close()
+	defer close(stayOpen)
+	client := &http.Client{Timeout: 4 * time.Second}
+
+	response, err := client.Get(server.URL + requestPath)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+	require.NoError(t, response.Body.Close())
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+requestPath, nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer paired-player")
+	response, err = client.Do(req)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.Equal(t, "xbox-install-v1", response.Header.Get("X-Tater-Output"))
+	require.Equal(t, advertisedSize, response.ContentLength)
+	got := make([]byte, len(first))
+	_, err = io.ReadFull(response.Body, got)
+	require.NoError(t, err)
+	require.Equal(t, first, got)
+	// The producer is still open. A buffering adapter cannot deliver these bytes.
 }
