@@ -81,9 +81,23 @@ func taterBrowseContinueWatchingItems(cfg *config.Config, baseURL, playerToken s
 	if err != nil {
 		return nil, err
 	}
+	return taterContinueWatchingRows(cfg, store, baseURL, playerToken, withLiveMetadata, limit), nil
+}
 
-	collapsed := make(map[string]taterPlayState)
+func taterContinueWatchingRows(cfg *config.Config, store taterPlayStateStore, baseURL, playerToken string, withLiveMetadata bool, limit int) []taterUsenetItem {
+	states := make([]taterPlayState, 0, len(store.Items))
 	for _, state := range store.Items {
+		states = append(states, state)
+	}
+	sort.SliceStable(states, func(i, j int) bool {
+		return states[i].UpdatedAt.After(states[j].UpdatedAt)
+	})
+
+	rows := make([]taterUsenetItem, 0, len(states))
+	seen := make(map[string]struct{})
+	// Home only needs a handful of rows. Resolve next episodes in playback
+	// order so old series don't trigger lookups before recent items can appear.
+	for _, state := range states {
 		displayState, ok := taterContinueDisplayState(cfg, state)
 		if !ok {
 			continue
@@ -92,37 +106,25 @@ func taterBrowseContinueWatchingItems(cfg *config.Config, baseURL, playerToken s
 		if strings.TrimSpace(displayState.SeriesID) != "" {
 			key = displayState.SeriesID
 		}
-		if existing, ok := collapsed[key]; !ok || displayState.UpdatedAt.After(existing.UpdatedAt) {
-			collapsed[key] = displayState
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		row := taterPlayStateToItem(displayState, baseURL, playerToken)
+		if row.PlayStateID == "" {
+			continue
+		}
+		seen[key] = struct{}{}
+		if withLiveMetadata {
+			taterApplyPlayStateMetadata(cfg, &row)
+		}
+		row.Index = len(rows) + 1
+		rows = append(rows, row)
+		if len(rows) == limit {
+			break
 		}
 	}
 
-	states := make([]taterPlayState, 0, len(collapsed))
-	for _, state := range collapsed {
-		states = append(states, state)
-	}
-	sort.SliceStable(states, func(i, j int) bool {
-		return states[i].UpdatedAt.After(states[j].UpdatedAt)
-	})
-
-	rows := make([]taterUsenetItem, 0, len(states))
-	for _, state := range states {
-		row := taterPlayStateToItem(state, baseURL, playerToken)
-		if row.PlayStateID != "" {
-			if withLiveMetadata {
-				taterApplyPlayStateMetadata(cfg, &row)
-			}
-			rows = append(rows, row)
-			if len(rows) == limit {
-				break
-			}
-		}
-	}
-	for i := range rows {
-		rows[i].Index = i + 1
-	}
-
-	return rows, nil
+	return rows
 }
 
 func (s *Server) handleTaterPlayStateSave(c *fiber.Ctx) error {
@@ -342,6 +344,11 @@ func taterAttachLocalPlayStates(cfg *config.Config, items []taterUsenetItem) []t
 	if err != nil {
 		store = taterPlayStateStore{Items: map[string]taterPlayState{}}
 	}
+	taterApplyLocalPlayStates(store, items)
+	return items
+}
+
+func taterApplyLocalPlayStates(store taterPlayStateStore, items []taterUsenetItem) {
 	for i := range items {
 		if items[i].Type != "localFile" {
 			continue
@@ -359,7 +366,6 @@ func taterAttachLocalPlayStates(cfg *config.Config, items []taterUsenetItem) []t
 		}
 		taterApplyPlayStateToItem(&items[i], state)
 	}
-	return items
 }
 
 func taterAttachLocalFolderProgress(cfg *config.Config, baseURL, playerToken string, items []taterUsenetItem) []taterUsenetItem {

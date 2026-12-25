@@ -10,8 +10,8 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
 )
 
-func newConsoleView(idx *gamelibrary.Index, cache *taterpak.Store, files []gamelibrary.ConsoleFile) *View {
-	view := &View{Root: idx.Settings.Root, Cache: cache, catalog: idx, console: make(map[string]*listing)}
+func newConsoleView(idx *gamelibrary.Index, cache *taterpak.Store, share string, files []gamelibrary.ConsoleFile) *View {
+	view := &View{Root: idx.Settings.Root, Cache: cache, catalog: idx, console: make(map[string]*listing), consoleShare: share}
 	add := func(dir, name string, item file) {
 		if view.console[dir] == nil {
 			view.console[dir] = &listing{files: make(map[string]file)}
@@ -24,7 +24,10 @@ func newConsoleView(idx *gamelibrary.Index, cache *taterpak.Store, files []gamel
 	}
 	for _, entry := range files {
 		parent, name := path.Dir(entry.Path), path.Base(entry.Path)
-		add(parent, name, file{catalogID: entry.File.ID, rawPath: entry.Raw, size: entry.File.Size})
+		add(parent, name, file{
+			catalogID: entry.File.ID, version: entry.File.Version, modified: entry.Modified,
+			rawPath: entry.Raw, size: entry.File.Size,
+		})
 		for parent != "." {
 			base := path.Dir(parent)
 			if list := view.console[base]; list != nil && list.files[path.Base(parent)].virtualDir {
@@ -51,9 +54,10 @@ func (v *View) latestConsole() *View {
 
 func (f file) sameConsoleFile(other file) bool {
 	if f.catalogID != "" {
-		return f.catalogID == other.catalogID
+		return f.catalogID == other.catalogID && f.version == other.version
 	}
-	return f.rawPath != "" && f.rawPath == other.rawPath && os.SameFile(f.source, other.source)
+	return f.rawPath != "" && f.rawPath == other.rawPath && os.SameFile(f.source, other.source) &&
+		f.size == other.size && f.source.ModTime().Equal(other.source.ModTime())
 }
 
 func (v *View) consoleListing(dir string) (*listing, error) {

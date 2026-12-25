@@ -395,6 +395,109 @@ func TestTaterPlayerHomeAcknowledgesPairingWhileShelvesLoad(t *testing.T) {
 	require.Equal(t, "A different title", requestHome().ContinueWatching[0].Title)
 }
 
+func TestTaterPlayerPairAndOpenIndexedHomeWhileDetailsAreBusy(t *testing.T) {
+	configDir := t.TempDir()
+	cfg := config.DefaultConfig(configDir)
+	enabled := true
+	cfg.LocalMedia.Enabled = &enabled
+	cfg.LocalMedia.Categories = []config.LocalMediaCategory{
+		{ID: "movies", Name: "Movies", LibraryType: "movies", Paths: []string{filepath.Join(configDir, "offline-movies")}},
+		{ID: "tv", Name: "Series", LibraryType: "tv", Paths: []string{filepath.Join(configDir, "offline-tv")}},
+	}
+	const pin = "123456"
+	now := time.Now().UTC()
+	cfg.Players.PairingCodes = []config.PlayerPairingCode{{
+		CodeHash: hashTaterSecret(pin), Name: "Apple TV",
+		CreatedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(time.Minute).Format(time.RFC3339),
+	}}
+
+	movie := "Indexed Movie/Indexed Movie.mkv"
+	firstEpisode := "Indexed Show/Season 01/Indexed Show S01E01.mkv"
+	secondEpisode := "Indexed Show/Season 01/Indexed Show S01E02.mkv"
+	index := taterLocalLibraryIndex{
+		Schema:            taterLocalLibraryIndexSchema,
+		ConfigFingerprint: taterLocalLibraryFingerprint(cfg),
+		Files: []taterLocalLibraryFileIndex{
+			{CategoryID: "movies", LibraryType: "movies", Path: movie, Title: "Indexed Movie", AddedUnix: 100},
+			{CategoryID: "tv", LibraryType: "tv", Path: firstEpisode, AddedUnix: 100},
+			{CategoryID: "tv", LibraryType: "tv", Path: secondEpisode, AddedUnix: 200},
+		},
+		Videos: []taterLocalVideoIndex{{
+			ID: taterVideoMediaID("movies", 0, "movie", movie), CategoryID: "movies",
+			Path: movie, MediaType: "movie", HasArtwork: true, ArtworkRef: "Indexed Movie/poster.jpg",
+		}},
+	}
+	require.NoError(t, writeTaterJSON(taterLocalLibraryIndexPath(cfg), index))
+	seriesID := taterLocalSeriesStateID("tv", 0, firstEpisode)
+	movieID := taterLocalPlayStateID("movies", 0, movie)
+	require.NoError(t, saveTaterPlayStateStore(cfg, taterPlayStateStore{Items: map[string]taterPlayState{
+		movieID: {ID: movieID, Title: "Indexed Movie", Path: movie, CategoryID: "local:movies", MediaType: "movie",
+			PositionMS: 90_000, DurationMS: 600_000, UpdatedAt: now},
+		seriesID: {ID: seriesID, SeriesID: seriesID, Path: firstEpisode, CategoryID: "local:tv",
+			MediaType: "episode", Completed: true, UpdatedAt: now.Add(-time.Minute)},
+	}}))
+
+	queueDB, err := database.NewDB(database.Config{
+		Type: "sqlite", DatabasePath: filepath.Join(configDir, "player-home.db"),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = queueDB.Close() })
+	db := queueDB.Connection()
+	db.SetMaxOpenConns(1)
+	busy, err := db.Conn(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = busy.Close() })
+
+	server := &Server{
+		configManager: &mockConfigManager{cfg: cfg},
+		queueRepo:     database.NewRepository(db, database.DialectSQLite),
+	}
+	app := fiber.New()
+	app.Post("/api/tater/players/pair", server.handleTaterPairPlayer)
+	app.Get("/api/v1/player/home", server.handleTaterPlayerHome)
+	const baseURL = "http://tube.local"
+	pair := httptest.NewRequest(http.MethodPost, baseURL+"/api/tater/players/pair", strings.NewReader(`{"pin":"123456"}`))
+	pair.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	paired, err := app.Test(pair, 2000)
+	require.NoError(t, err)
+	defer paired.Body.Close()
+	require.Equal(t, http.StatusOK, paired.StatusCode)
+	var pairEnvelope testAPIResponse[taterPairPlayerResponse]
+	require.NoError(t, json.NewDecoder(paired.Body).Decode(&pairEnvelope))
+	token := pairEnvelope.Data.Token
+	require.NotEmpty(t, token)
+
+	home := httptest.NewRequest(http.MethodGet, baseURL+"/api/v1/player/home?include_live=0", nil)
+	home.Header.Set(fiber.HeaderAuthorization, "Bearer "+token)
+	loaded, err := app.Test(home, 2000)
+	require.NoError(t, err)
+	defer loaded.Body.Close()
+	require.Equal(t, http.StatusOK, loaded.StatusCode)
+	var envelope testAPIResponse[taterPlayerHomeResponse]
+	require.NoError(t, json.NewDecoder(loaded.Body).Decode(&envelope))
+	require.True(t, envelope.Success)
+	require.Len(t, envelope.Data.ContinueWatching, 2)
+	require.EqualValues(t, 90_000, envelope.Data.ContinueWatching[0].ViewOffset)
+	require.Contains(t, envelope.Data.ContinueWatching[0].Poster, "player_token="+token)
+	require.Equal(t, secondEpisode, envelope.Data.ContinueWatching[1].Path)
+	require.Len(t, envelope.Data.RecentlyAdded, 2)
+	require.Equal(t, "Indexed Show", envelope.Data.RecentlyAdded[0].Title)
+	require.Len(t, envelope.Data.RecentlyAdded[0].RecentItems, 1)
+	require.Equal(t, secondEpisode, envelope.Data.RecentlyAdded[0].RecentItems[0].Path)
+	require.Contains(t, envelope.Data.RecentlyAdded[1].StreamURL, "player_token="+token)
+
+	server.taterPlayerHomeCacheMu.RLock()
+	refresh := server.taterPlayerHomeRefreshes[taterPlayerHomeCacheKey(baseURL, token)]
+	server.taterPlayerHomeCacheMu.RUnlock()
+	require.NotNil(t, refresh)
+	require.NoError(t, busy.Close())
+	select {
+	case <-refresh.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Home details did not finish after the database was released")
+	}
+}
+
 func TestTaterPlayerHomeCanLoadShelvesWithoutLiveGuide(t *testing.T) {
 	configDir := t.TempDir()
 	enabled := true

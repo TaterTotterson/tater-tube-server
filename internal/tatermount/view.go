@@ -23,6 +23,8 @@ type file struct {
 	size       int64
 	virtualDir bool
 	catalogID  string
+	version    string
+	modified   time.Time
 	rawPath    string
 }
 
@@ -36,19 +38,20 @@ type listing struct {
 }
 
 type View struct {
-	Root       string
-	Cache      *taterpak.Store
-	mu         sync.Mutex
-	dirs       map[string]*listing
-	pending    singleflight.Group
-	uploads    bool
-	writes     sync.RWMutex
-	imports    map[string]bool
-	active     func() bool
-	romCatalog func() *gamelibrary.Index
-	catalog    *gamelibrary.Index
-	console    map[string]*listing
-	refresh    func() *View
+	Root         string
+	Cache        *taterpak.Store
+	mu           sync.Mutex
+	dirs         map[string]*listing
+	pending      singleflight.Group
+	uploads      bool
+	writes       sync.RWMutex
+	imports      map[string]bool
+	active       func() bool
+	romCatalog   func() *gamelibrary.Index
+	catalog      *gamelibrary.Index
+	console      map[string]*listing
+	refresh      func() *View
+	consoleShare string
 }
 
 func (v *View) current() bool { return v.active == nil || v.active() }

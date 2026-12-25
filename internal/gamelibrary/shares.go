@@ -4,7 +4,9 @@ import (
 	"context"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
@@ -24,9 +26,22 @@ var misterCore = map[string]string{
 }
 
 type ConsoleFile struct {
-	Path string // Share-relative filename.
-	Raw  string // Relative source of an extracted Xbox 360 game file.
-	File File   // Indexed game file, when Raw is empty.
+	Path     string    // Share-relative filename.
+	Raw      string    // Relative source of an extracted Xbox 360 game file.
+	File     File      // Indexed game file, when Raw is empty.
+	Modified time.Time // Source modification time, when available.
+}
+
+func (f File) sourceModTime() time.Time {
+	// Loose file versions contain the source timestamp and size. Packed
+	// members use a digest, which has no timestamp to report.
+	sep := strings.LastIndexByte(f.Version, '-')
+	if sep > 0 {
+		if stamp, err := strconv.ParseInt(f.Version[:sep], 16, 64); err == nil {
+			return time.Unix(0, stamp)
+		}
+	}
+	return time.Time{}
 }
 
 func visibleSharePath(rel string) bool {
@@ -77,7 +92,7 @@ func (idx *Index) ConsoleShares() map[string][]ConsoleFile {
 			for _, file := range game.Files {
 				rel := idx.files[file.ID].rel
 				if visibleSharePath(rel) && slices.Contains([]string{"iso", "xiso", "cso"}, ext(rel)) {
-					shares[""] = append(shares[""], ConsoleFile{Path: rel, File: file})
+					shares[""] = append(shares[""], ConsoleFile{Path: rel, File: file, Modified: file.sourceModTime()})
 				}
 			}
 		case "xbox360":
@@ -87,7 +102,7 @@ func (idx *Index) ConsoleShares() map[string][]ConsoleFile {
 			for _, file := range game.Files {
 				rel := idx.files[file.ID].rel
 				if visibleSharePath(rel) {
-					shares[netiso.ConnectXPath] = append(shares[netiso.ConnectXPath], ConsoleFile{Path: rel, File: file})
+					shares[netiso.ConnectXPath] = append(shares[netiso.ConnectXPath], ConsoleFile{Path: rel, File: file, Modified: file.sourceModTime()})
 				}
 			}
 		default:
@@ -104,7 +119,7 @@ func (idx *Index) ConsoleShares() map[string][]ConsoleFile {
 					rel = strings.TrimPrefix(rel, folder+"/")
 				}
 				target := path.Join("games", core, rel)
-				shares[netiso.MiSTerPath] = append(shares[netiso.MiSTerPath], ConsoleFile{Path: target, File: file})
+				shares[netiso.MiSTerPath] = append(shares[netiso.MiSTerPath], ConsoleFile{Path: target, File: file, Modified: file.sourceModTime()})
 			}
 		}
 	}

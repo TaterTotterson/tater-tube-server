@@ -894,15 +894,36 @@ func taterBrowseLocalDiscoverRows(cfg *config.Config, lightweight bool) []taterU
 }
 
 func taterLocalDiscoverRowsForItems(items []taterUsenetItem) []taterUsenetCategory {
+	genres := taterLocalDiscoverGenres()
+	for _, genre := range genres {
+		for i, keyword := range genre.Keywords {
+			genre.Keywords[i] = taterLocalDiscoverNormalize(keyword)
+		}
+	}
+	counts := map[string]int{}
+	for _, item := range items {
+		for _, key := range []string{"recent", "movies", "series"} {
+			if taterLocalDiscoverMatches(item, key) {
+				counts[key]++
+			}
+		}
+		if year := taterLocalDiscoverYear(item); year > 0 {
+			counts["decade:"+strconv.Itoa(year/10*10)]++
+		}
+		text := taterLocalDiscoverText(item)
+		for _, genre := range genres {
+			for _, keyword := range genre.Keywords {
+				if strings.Contains(text, keyword) {
+					counts["genre:"+genre.ID]++
+					break
+				}
+			}
+		}
+	}
 	rows := []taterUsenetCategory{}
 	for _, def := range taterLocalDiscoverDefinitions() {
 		key := strings.TrimPrefix(def.ID, "local-discover:")
-		count := 0
-		for _, item := range items {
-			if taterLocalDiscoverMatches(item, key) {
-				count++
-			}
-		}
+		count := counts[key]
 		if count == 0 {
 			continue
 		}
@@ -1030,6 +1051,24 @@ func taterAttachRecentlyAddedTVEpisodes(
 	batches map[string]*taterRecentTVBatch,
 	withMarkers bool,
 ) []taterUsenetItem {
+	items = taterBuildRecentlyAddedTVEpisodes(cfg, baseURL, playerToken, items, batches, withMarkers)
+	var episodes [][]taterUsenetItem
+	for _, item := range items {
+		if len(item.RecentItems) > 0 {
+			episodes = append(episodes, taterAttachLocalPlayStates(cfg, item.RecentItems))
+		}
+	}
+	decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, episodes...)
+	return items
+}
+
+func taterBuildRecentlyAddedTVEpisodes(
+	cfg *config.Config,
+	baseURL, playerToken string,
+	items []taterUsenetItem,
+	batches map[string]*taterRecentTVBatch,
+	withMarkers bool,
+) []taterUsenetItem {
 	for itemIndex := range items {
 		item := &items[itemIndex]
 		if !strings.EqualFold(item.MediaType, "show") {
@@ -1050,11 +1089,6 @@ func taterAttachRecentlyAddedTVEpisodes(
 				cfg, cat, file, baseURL, playerToken, "episode", withMarkers,
 			))
 		}
-		if len(episodes) == 0 {
-			continue
-		}
-		episodes = taterAttachLocalPlayStates(cfg, episodes)
-		decorateTaterPlayerHomeItems(cfg, baseURL, playerToken, episodes)
 		sort.SliceStable(episodes, func(i, j int) bool {
 			return taterEpisodeSortKey(episodes[i].Path) < taterEpisodeSortKey(episodes[j].Path)
 		})
@@ -1127,6 +1161,8 @@ func taterBuildLocalDiscoverLibrary(cfg *config.Config, baseURL, playerToken str
 				key := taterLocalLibraryFileKey(cat.ID, show.SourceIndex, show.Path)
 				if video, ok := indexedShows[key]; ok {
 					taterApplyIndexedShowMetadata(show, video)
+				}
+				if indexedShows != nil {
 					taterInferLocalDiscoverInfo(show)
 				} else {
 					taterApplyLocalDiscoverInfo(show, paths)
@@ -1727,9 +1763,6 @@ func taterIndexedLocalFiles(cfg *config.Config, cat config.LocalMediaCategory, s
 			continue
 		}
 		files = append(files, file)
-	}
-	if len(files) == 0 {
-		return nil, false
 	}
 	return files, true
 }

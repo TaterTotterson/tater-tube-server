@@ -2,11 +2,14 @@ package tatermount
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"path"
+	"sync"
 	"syscall"
 	"time"
 
@@ -35,6 +38,32 @@ func (n *node) mode(item file) uint32 {
 	}
 	return fuse.S_IFREG | 0444
 }
+
+func (n *node) stableAttr() fs.StableAttr {
+	attr := fs.StableAttr{Mode: n.mode(n.item) & syscall.S_IFMT}
+	if n.view.consoleShare != "" {
+		// Keep the file number Samba sees stable after FUSE expires a lookup
+		// or the catalog is scanned again.
+		identity := []byte(n.view.consoleShare + "\x00" + n.view.Root + "\x00" + n.rel + "\x00" + n.item.version)
+		if n.item.rawPath != "" && n.item.source != nil {
+			// ConnectX also exposes extracted game files that are not in the
+			// catalog. Use the backing file identity and current metadata.
+			stat := n.item.source.Sys().(*syscall.Stat_t)
+			identity = binary.LittleEndian.AppendUint64(identity, uint64(stat.Dev))
+			identity = binary.LittleEndian.AppendUint64(identity, stat.Ino)
+			identity = binary.LittleEndian.AppendUint64(identity, uint64(n.item.size))
+			identity = binary.LittleEndian.AppendUint64(identity, uint64(n.item.source.ModTime().UnixNano()))
+		}
+		sum := sha256.Sum256(identity)
+		// Leave the root inode and go-fuse's automatic range unused.
+		attr.Ino = 2 + binary.LittleEndian.Uint64(sum[:8])%((1<<63)-2)
+		// Use the new snapshot's handlers while keeping the file number
+		// Samba sees unchanged.
+		attr.Gen = uint64(n.view.catalog.Scanned.UnixNano())
+	}
+	return attr
+}
+
 func (n *node) attributes(out *fuse.Attr) {
 	out.Mode = n.mode(n.item)
 	out.Size = uint64(n.item.size)
@@ -43,6 +72,8 @@ func (n *node) attributes(out *fuse.Attr) {
 	t := time.Time{}
 	if n.item.source != nil {
 		t = n.item.source.ModTime()
+	} else if !n.item.modified.IsZero() {
+		t = n.item.modified
 	} else if n.view.catalog != nil {
 		t = n.view.catalog.Scanned
 	}
@@ -109,12 +140,25 @@ func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	}
 	entries := make([]fuse.DirEntry, 0, len(l.names))
 	for _, name := range l.names {
-		entries = append(entries, fuse.DirEntry{Name: name, Mode: n.mode(l.files[name])})
+		item := l.files[name]
+		entry := fuse.DirEntry{Name: name, Mode: n.mode(item)}
+		if n.view.consoleShare != "" {
+			child := node{view: n.view, rel: path.Join(n.rel, name), item: item}
+			entry.Ino = child.stableAttr().Ino
+		}
+		entries = append(entries, entry)
 	}
 	return fs.NewListDirStream(entries), 0
 }
 func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
-	l, err := n.view.list(ctx, n.rel)
+	view := n.view
+	if view.consoleShare != "" && !view.current() {
+		view = view.latestConsole()
+		if view == nil {
+			return nil, syscall.ENOENT
+		}
+	}
+	l, err := view.list(ctx, n.rel)
 	if err != nil {
 		return nil, fs.ToErrno(err)
 	}
@@ -122,14 +166,16 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	if !ok {
 		return nil, syscall.ENOENT
 	}
-	child := &node{view: n.view, rel: path.Join(n.rel, name), item: item}
+	child := &node{view: view, rel: path.Join(n.rel, name), item: item}
 	child.attributes(&out.Attr)
-	return n.NewInode(ctx, child, fs.StableAttr{Mode: child.mode(item) & syscall.S_IFMT}), 0
+	return n.NewInode(ctx, child, child.stableAttr()), 0
 }
 
 type opened struct {
 	io.Closer
-	readAt func(context.Context, []byte, int64) (int, error)
+	rel          string
+	readAt       func(context.Context, []byte, int64) (int, error)
+	logReadError sync.Once
 }
 
 func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
@@ -168,11 +214,17 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 		slog.Warn("TaterMount open failed", "game", n.rel, "error", err)
 		return nil, 0, syscall.EIO
 	}
+	handle.rel = n.rel
 	return handle, fuse.FOPEN_DIRECT_IO, 0
 }
 func (f *opened) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
 	n, err := f.readAt(ctx, dest, off)
 	if err != nil && !errors.Is(err, io.EOF) {
+		if ctx.Err() == nil {
+			f.logReadError.Do(func() {
+				slog.WarnContext(ctx, "TaterMount read failed", "game", f.rel, "offset", off, "error", err)
+			})
+		}
 		return nil, syscall.EIO
 	}
 	return fuse.ReadResultData(dest[:n]), 0

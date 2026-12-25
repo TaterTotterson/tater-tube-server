@@ -54,9 +54,13 @@ func (n *libraryNode) view(route string) (*View, fs.FileInfo, error) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if current, _ := n.games.Snapshot(); current != idx {
+	current, _ := n.games.Snapshot()
+	if current == nil || current.Settings.Root != idx.Settings.Root {
 		return nil, nil, syscall.EAGAIN
 	}
+	// A scan can publish while the root is being checked. A new catalog
+	// for that same root is safe to use without failing the lookup.
+	idx = current
 	if route == netiso.ROMSharePath {
 		uploads := unix.Access(root, unix.W_OK) == nil
 		if n.roms == nil || n.roms.Root != root || n.roms.uploads != uploads || !n.roms.current() {
@@ -79,7 +83,7 @@ func (n *libraryNode) view(route string) (*View, fs.FileInfo, error) {
 		n.consoles = make(map[string]*View)
 		for route, entries := range idx.ConsoleShares() {
 			if len(entries) > 0 {
-				view := newConsoleView(idx, &n.games.Paks, entries)
+				view := newConsoleView(idx, &n.games.Paks, path.Base(netiso.LibraryShareRoot(route)), entries)
 				view.Root = root
 				view.active = func() bool {
 					current, _ := n.games.Snapshot()
@@ -111,7 +115,7 @@ func (n *libraryNode) Lookup(ctx context.Context, name string, out *fuse.EntryOu
 		}
 		child := &node{view: view, rel: ".", item: file{source: info}}
 		child.attributes(&out.Attr)
-		return n.NewInode(ctx, child, fusefs.StableAttr{Mode: syscall.S_IFDIR}), 0
+		return n.NewInode(ctx, child, child.stableAttr()), 0
 	}
 	return nil, syscall.ENOENT
 }
