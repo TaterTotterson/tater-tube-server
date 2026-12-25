@@ -37,9 +37,16 @@ func xboxPackagePath(rel string) bool {
 	return false
 }
 
+func xboxPackagePart(rel string) bool {
+	dir := path.Dir(rel)
+	return strings.HasSuffix(dir, ".data") && xboxPartName.MatchString(path.Base(rel)) &&
+		xboxPackagePath(strings.TrimSuffix(dir, ".data"))
+}
+
 type xboxPackage struct {
-	parts uint32
-	bytes uint64
+	titleID uint32
+	parts   uint32
+	bytes   uint64
 }
 
 func (d *directory) indexXboxPackage(root *os.Root, rel string, fi fs.FileInfo) {
@@ -56,21 +63,26 @@ func (d *directory) indexXboxPackage(root *os.Root, rel string, fi fs.FileInfo) 
 // Read only the public package header. The file and all its data parts
 // remain unmodified and retain their original relative paths.
 func readXboxPackage(root *os.Root, rel string, fi fs.FileInfo) (xboxPackage, bool) {
-	var pkg xboxPackage
-	if fi.Size() < 0xad0e {
-		return pkg, false
-	}
 	f, err := root.Open(rel)
 	if err != nil {
-		return pkg, false
+		return xboxPackage{}, false
 	}
 	defer f.Close()
+	return parseXboxPackage(f, rel, fi.Size())
+}
+
+func parseXboxPackage(f io.Reader, rel string, size int64) (xboxPackage, bool) {
+	var pkg xboxPackage
+	if size < 0xad0e {
+		return pkg, false
+	}
 	var header [0x3a9]byte
-	if _, err = io.ReadFull(f, header[:]); err != nil || string(header[:4]) != "LIVE" ||
+	if _, err := io.ReadFull(f, header[:]); err != nil || string(header[:4]) != "LIVE" ||
 		binary.BigEndian.Uint32(header[0x340:]) != 0xad0e {
 		return pkg, false
 	}
 	kind := binary.BigEndian.Uint32(header[0x344:])
+	pkg.titleID = binary.BigEndian.Uint32(header[0x360:])
 	if strings.EqualFold(path.Base(path.Dir(rel)), "000D0000") {
 		return pkg, kind == 0xd0000
 	}
@@ -79,22 +91,47 @@ func readXboxPackage(root *os.Root, rel string, fi fs.FileInfo) (xboxPackage, bo
 	return pkg, kind == 0x7000 && pkg.parts > 0 && pkg.parts < 512 && pkg.bytes > 0
 }
 
-func (p xboxPackage) files(rel string, info map[string]fs.FileInfo) []string {
+func (p xboxPackage) files(rel string, size func(string) int64) []string {
 	files := []string{rel}
 	remaining := p.bytes
 	for i := range p.parts {
 		part := fmt.Sprintf("%s.data/Data%04d", rel, i)
-		fi := info[part]
-		if fi == nil || fi.Size() <= 0 || uint64(fi.Size()) > remaining {
+		bytes := size(part)
+		if bytes <= 0 || uint64(bytes) > remaining {
 			return nil
 		}
-		remaining -= uint64(fi.Size())
+		remaining -= uint64(bytes)
 		files = append(files, part)
 	}
 	if remaining != 0 {
 		return nil
 	}
 	return files
+}
+
+// Xbox360GoD exposes only complete, indexed GoD package sets. The FATX limit
+// allows at most 37 characters before the .data suffix.
+func (idx *Index) Xbox360GoD(id string) []File {
+	g := idx.games[id]
+	if g == nil || g.System != "xbox360" || len(g.Files) < 2 || len(g.Files) > 512 {
+		return nil
+	}
+	header := idx.files[g.Files[0].ID]
+	name := path.Base(header.rel)
+	if header.root != idx.Settings.Root || !strings.EqualFold(path.Base(path.Dir(header.rel)), "00007000") ||
+		!xboxPackageName.MatchString(name) || len(name) > 37 || g.Files[0].Name != name ||
+		g.Files[0].Size < 0xad0e || g.Files[0].Size > 1<<20 {
+		return nil
+	}
+	for i, file := range g.Files[1:] {
+		part := fmt.Sprintf("%s.data/Data%04d", name, i)
+		e := idx.files[file.ID]
+		if file.Name != part || e.root != header.root || e.rel != path.Join(path.Dir(header.rel), part) ||
+			file.Size <= 0 || file.Size > 1<<30 {
+			return nil
+		}
+	}
+	return g.Files
 }
 
 func xboxPackageTitle(rel string) string {

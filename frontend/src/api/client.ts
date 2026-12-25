@@ -1073,7 +1073,7 @@ class APIClient {
 	}
 
 	async gameShare(
-		service: "netiso" | "mister" | "xbox360" | "rom-share",
+		service: "mister" | "rom-share",
 		settings?: GameShareSettings & { password?: string },
 	) {
 		return this.request<GameShareStatus>(

@@ -74,7 +74,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
 
 # A small local controller keeps Samba privileges separate from the dashboard.
 RUN --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
-    CGO_ENABLED=0 GOOS=linux go build -trimpath -o /app/tater-netiso ./cmd/tater-netiso
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -o /app/tater-gameshare ./cmd/tater-gameshare
 
 # Final stage - use custom base image with pre-installed packages
 ARG TARGETARCH
@@ -98,7 +98,7 @@ WORKDIR /app
 
 # Copy web binary from builder
 COPY --from=backend-builder /app/tater-tube-server /app/tater-tube-server
-COPY --from=backend-builder /app/tater-netiso /app/tater-netiso
+COPY --from=backend-builder /app/tater-gameshare /app/tater-gameshare
 COPY --from=taterpak-builder /build/taterpak-worker /usr/local/bin/taterpak-worker
 COPY --from=taterpak-builder /codec/licenses/ /usr/local/share/licenses/taterpak/
 COPY --from=backend-builder /app/frontend/dist ./frontend/dist
@@ -130,7 +130,6 @@ RUN apt-get update && \
     sed -i '/^    aio_loop = asyncio\.new_event_loop()$/a\    asyncio.set_event_loop(aio_loop)' /usr/sbin/wsdd && \
     echo user_allow_other >> /etc/fuse.conf && \
     useradd --system --no-create-home --shell /usr/sbin/nologin tatermister && \
-    useradd --system --no-create-home --shell /usr/sbin/nologin tater360 && \
     useradd --system --no-create-home --shell /usr/sbin/nologin taterroms && \
     ln -sf "/usr/lib/${media_ffmpeg_vendor}-ffmpeg/ffmpeg" /usr/local/bin/tater-ffmpeg && \
     ln -sf "/usr/lib/${media_ffmpeg_vendor}-ffmpeg/ffprobe" /usr/local/bin/tater-ffprobe && \

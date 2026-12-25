@@ -12,7 +12,7 @@ import (
 
 	"github.com/TaterTotterson/tater-tube-server/internal/artwork"
 	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
-	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
+	"github.com/TaterTotterson/tater-tube-server/internal/gameshare"
 	"github.com/TaterTotterson/tater-tube-server/internal/tatermount"
 	"github.com/gofiber/fiber/v2"
 )
@@ -86,7 +86,7 @@ func gameOriginOK(c *fiber.Ctx) bool {
 
 func (s *Server) gameStatus(c *fiber.Ctx) error {
 	d := s.games.Dashboard()
-	d.TaterMount = netiso.MountEnabled()
+	d.TaterMount = gameshare.MountEnabled()
 	d.SwitchKeysReady = gamelibrary.SwitchKeysReady(s.gameDir())
 	return RespondSuccess(c, d)
 }
@@ -221,6 +221,12 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 		c.Set("X-Game-Version", file.Version)
 		return c.SendStream(f, int(file.Size))
 	})
+	players.Get("/xbox/:id/manifest", s.handleXboxInstallManifest)
+	players.Get("/xbox/:id/data", s.handleXboxInstallData)
+	players.Get("/xbox/:id/stream", s.handleXboxInstallStream)
+	players.Get("/xbox360/catalog", s.handleXbox360Catalog)
+	players.Get("/xbox360/:id/manifest", s.handleXbox360Manifest)
+	players.Get("/xbox360/:id/data", s.handleXbox360Data)
 	players.Post("/activity", func(c *fiber.Ctx) error {
 		var events []gamelibrary.Event
 		if len(c.Body()) > 512<<10 || c.BodyParser(&events) != nil {

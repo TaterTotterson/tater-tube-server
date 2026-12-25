@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"io/fs"
@@ -50,16 +52,21 @@ var coverSystems = map[string]string{
 	"neogeo": "SNK_-_Neo_Geo", "xbox": "Microsoft_-_Xbox", "fbneo": "FBNeo_-_Arcade_Games",
 }
 
-const maxCoverSize = 8 << 20
+const (
+	maxCoverSize         = 8 << 20
+	maxCoverDimension    = 4096
+	libretroCoverVersion = "libretro1"
+	xbox360CoverVersion  = "x360db1"
+)
 
 type coverSource struct {
-	endpoint, title string
-	// A single Libretro URL can serve several ROMs in different folders.
+	endpoint, fallback, version, title string
+	// A single cover can serve several games in different folders.
 	targets []coverTarget
 }
 
 type coverTarget struct {
-	rom, dest string
+	source, dest string
 }
 
 // Mirror subfolders below the matched system, using the original filename
@@ -70,21 +77,38 @@ func coverPath(systemDir, rom string) string {
 }
 
 func (idx *Index) onlineCover(game *Game, systemDir, rel string) {
-	repo := coverSystems[game.System]
-	base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
-	if repo == "" || base == "" {
-		return
+	var endpoint, fallback, version string
+	if game.System == "xbox360" {
+		if game.XboxTitleID == 0 {
+			return
+		}
+		art := fmt.Sprintf("titles/%08X/artwork/boxart.jpg", game.XboxTitleID)
+		endpoint = "https://xenia-manager.github.io/x360db/" + art
+		fallback = "https://raw.githubusercontent.com/xenia-manager/x360db/main/" + art
+		version = xbox360CoverVersion
+	} else {
+		repo := coverSystems[game.System]
+		base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+		if repo == "" || base == "" {
+			return
+		}
+		title := strings.NewReplacer("&", "_", "*", "_", ":", "_", "<", "_", ">", "_", "?", "_", "|", "_").Replace(base)
+		endpoint = "https://raw.githubusercontent.com/libretro-thumbnails/" + repo + "/master/Named_Boxarts/" + url.PathEscape(title+".png")
+		version = libretroCoverVersion
 	}
-	title := strings.NewReplacer("&", "_", "*", "_", ":", "_", "<", "_", ">", "_", "?", "_", "|", "_").Replace(base)
-	endpoint := "https://raw.githubusercontent.com/libretro-thumbnails/" + repo + "/master/Named_Boxarts/" + url.PathEscape(title+".png")
+	source := rel
+	if archive := idx.packed[rel]; archive != nil {
+		source = archive.Rel
+	} else if archived, ok := idx.cachedPaks[rel]; ok {
+		source = archived.Rel
+	}
 	id := hash(endpoint)
 	src := idx.covers[id]
-	src.endpoint = endpoint
-	src.title = game.Title
-	src.targets = append(src.targets, coverTarget{rel, coverPath(systemDir, rel)})
+	src.endpoint, src.fallback, src.version, src.title = endpoint, fallback, version, game.Title
+	src.targets = append(src.targets, coverTarget{source, coverPath(systemDir, rel)})
 	idx.artwork.stats.Eligible++
 	idx.covers[id] = src
-	game.Art = id + "-libretro1"
+	game.Art = id + "-" + version
 }
 
 var thumbnailClient = &http.Client{Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -99,7 +123,7 @@ func (idx *Index) Cover(ctx context.Context, dir, id string) (io.ReadCloser, Fil
 	if err != nil {
 		return nil, File{}, err
 	}
-	return io.NopCloser(bytes.NewReader(data)), File{id, "cover.png", int64(len(data)), "libretro1"}, nil
+	return io.NopCloser(bytes.NewReader(data)), File{id, "cover.png", int64(len(data)), idx.covers[id].version}, nil
 }
 
 func (idx *Index) resolveCover(ctx context.Context, dir, id string, waitForSlot bool) ([]byte, error) {
@@ -178,7 +202,24 @@ func (idx *Index) coverData(ctx context.Context, dir, id string, src coverSource
 		}
 	}
 	defer func() { <-thumbnailSlots }()
-	req, err := http.NewRequestWithContext(ctx, "GET", src.endpoint, nil)
+	data, err := downloadCover(ctx, src.endpoint, src.version)
+	if err != nil && src.fallback != "" && ctx.Err() == nil {
+		fallbackData, fallbackErr := downloadCover(ctx, src.fallback, src.version)
+		switch {
+		case fallbackErr == nil:
+			return fallbackData, nil
+		case !errors.Is(fallbackErr, fs.ErrNotExist):
+			return nil, fallbackErr
+		}
+	}
+	if errors.Is(err, fs.ErrNotExist) && ctx.Err() == nil {
+		_ = write(miss, nil)
+	}
+	return data, err
+}
+
+func downloadCover(ctx context.Context, endpoint, version string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -189,24 +230,58 @@ func (idx *Index) coverData(ctx context.Context, dir, id string, src coverSource
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusNotFound {
-			_ = write(miss, nil)
 			return nil, fs.ErrNotExist
 		}
 		return nil, errors.New("cover provider unavailable")
 	}
+	if version == xbox360CoverVersion {
+		return readXbox360Cover(resp.Body)
+	}
 	return readCover(resp.Body)
 }
 
-func readCover(r io.Reader) ([]byte, error) {
+func readCoverBytes(r io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxCoverSize+1))
 	if err != nil || len(data) > maxCoverSize {
 		return nil, fs.ErrInvalid
 	}
+	return data, nil
+}
+
+func readCover(r io.Reader) ([]byte, error) {
+	data, err := readCoverBytes(r)
+	if err != nil {
+		return nil, err
+	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width > 4096 || cfg.Height > 4096 {
+	if err != nil || cfg.Width > maxCoverDimension || cfg.Height > maxCoverDimension {
 		return nil, fs.ErrInvalid
 	}
 	return data, nil
+}
+
+func readXbox360Cover(r io.Reader) ([]byte, error) {
+	data, err := readCoverBytes(r)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		// Some upstream files use a .jpg name for PNG content.
+		return readCover(bytes.NewReader(data))
+	}
+	if cfg.Width > maxCoverDimension || cfg.Height > maxCoverDimension {
+		return nil, fs.ErrInvalid
+	}
+	image, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fs.ErrInvalid
+	}
+	var output bytes.Buffer
+	if err := png.Encode(&output, image); err != nil || output.Len() > maxCoverSize {
+		return nil, fs.ErrInvalid
+	}
+	return output.Bytes(), nil
 }
 
 // Run after publishing the catalog so a large library can be used immediately.
@@ -250,7 +325,7 @@ func (idx *Index) saveCover(src coverSource, data []byte) (int, error) {
 }
 
 func (t coverTarget) save(root *os.Root, data []byte) error {
-	fi, err := root.Lstat(t.rom)
+	fi, err := root.Lstat(t.source)
 	if err != nil {
 		return err
 	}

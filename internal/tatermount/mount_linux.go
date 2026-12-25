@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
-	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
+	"github.com/TaterTotterson/tater-tube-server/internal/gameshare"
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
@@ -46,15 +46,6 @@ func (n *node) stableAttr() fs.StableAttr {
 		// directory open while a scan publishes, and go-fuse treats a change
 		// in generation as a different inode even if the file number matches.
 		identity := []byte(n.view.consoleShare + "\x00" + n.view.Root + "\x00" + n.rel + "\x00" + n.item.version)
-		if n.item.rawPath != "" && n.item.source != nil {
-			// ConnectX also exposes extracted game files that are not in the
-			// catalog. Use the backing file identity and current metadata.
-			stat := n.item.source.Sys().(*syscall.Stat_t)
-			identity = binary.LittleEndian.AppendUint64(identity, uint64(stat.Dev))
-			identity = binary.LittleEndian.AppendUint64(identity, stat.Ino)
-			identity = binary.LittleEndian.AppendUint64(identity, uint64(n.item.size))
-			identity = binary.LittleEndian.AppendUint64(identity, uint64(n.item.source.ModTime().UnixNano()))
-		}
 		sum := sha256.Sum256(identity)
 		// Leave the root inode and go-fuse's automatic range unused.
 		attr.Ino = 2 + binary.LittleEndian.Uint64(sum[:8])%((1<<63)-2)
@@ -243,7 +234,7 @@ func mount(target string, root fs.InodeEmbedder, readOnly bool) (*fuse.Server, e
 // The server runs as abc and uses fusermount3. Samba sees fixed mount
 // destinations while the unprivileged server reads the selected library.
 func Start(ctx context.Context, games *gamelibrary.Library, dataDir string) {
-	if !netiso.MountEnabled() {
+	if !gameshare.MountEnabled() {
 		return
 	}
 	start := func(target string, root fs.InodeEmbedder, readOnly bool) {
@@ -260,13 +251,13 @@ func Start(ctx context.Context, games *gamelibrary.Library, dataDir string) {
 			}
 		}()
 	}
-	start(netiso.LibraryMount, &libraryNode{games: games, dataDir: dataDir}, false)
-	for _, source := range []string{netiso.Root, netiso.MiSTerRoot} {
+	start(gameshare.LibraryMount, &libraryNode{games: games, dataDir: dataDir}, false)
+	for _, source := range []string{gameshare.MiSTerRoot} {
 		info, err := os.Lstat(source)
 		if err != nil || !info.IsDir() {
 			continue
 		}
 		view := &View{Root: source, Cache: &games.Paks}
-		start(netiso.ShareRoot(source), &node{view: view, rel: ".", item: file{source: info}}, true)
+		start(gameshare.ShareRoot(source), &node{view: view, rel: ".", item: file{source: info}}, true)
 	}
 }

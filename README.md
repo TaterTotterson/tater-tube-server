@@ -24,7 +24,8 @@ browser dashboard and see what each device is playing.
 
 - Browse your library, build **Tube TV** channels, and share YouTube playlists.
 - Play games in **Game Center**, save covers with your ROMs, and compress games
-  with **TaterPak**. Use Docker to serve game files over **SMB**.
+  with **TaterPak**. Install original Xbox and Xbox 360 games over your home
+  network with Tater Tube Retro.
 - See what's playing on each device. Prepare media with video conversion,
   breaks and credits detection, seek thumbnails, and library optimization.
 - Connect Usenet providers and indexers to browse **Discovery**.
@@ -70,9 +71,8 @@ playback and paired players. [Unraid setup guide](docker/README.md#unraid)
 
 ### SMB game shares in Docker
 
-**Using ROM Share, MiSTer, Stellar NetISO, or Xbox 360 ConnectX with your
-scanned Game Library?** Give the container access to FUSE so TaterMount can
-serve the library over SMB.
+**ROM Share** and **MiSTer** use SMB2 or newer. For shares that use the scanned
+Game Library, give the container FUSE access so TaterMount can serve the files.
 
 - **Unraid or `docker run`** — Add `--device=/dev/fuse --cap-add=SYS_ADMIN`.
   In Unraid, put it in **Docker → Edit container → Advanced View → Extra Parameters**.
@@ -86,10 +86,8 @@ serve the library over SMB.
     - SYS_ADMIN
   ```
 
-Starting with Server 3.0.4, these permissions enable TaterMount automatically.
-You can remove `TATERMOUNT: "1"` from your configuration. Make TCP **445**
-reachable on your LAN and turn on the share you want under **Game library**.
-Streaming and Game Center downloads work with the basic setup above.
+These permissions enable TaterMount automatically. Make TCP **445** reachable
+on your LAN and turn on **ROM Share** or **MiSTer** under **Game library**.
 [SMB setup and port 445](docker/README.md#smb-networking-and-port-445)
 
 ### Sonarr or Radarr says “no route to host”
@@ -115,6 +113,22 @@ If your player needs video conversion, run **Auto Detect** under
 **Settings → Video conversion**. Use **Settings → Dashboard access** to
 [require a login](docs/SERVER-GUIDE.md#dashboard-access).
 
+### Install Xbox games
+
+Add and scan your game folders, then pair the updated Tater Tube Retro app
+on your console. Both consoles download games from the server over HTTP.
+
+- **Original Xbox** uses **Game Center → Xbox Games** to install compatible
+  ISO, XISO and CSO disc images, including images stored in TPAKs. Retro shows
+  install progress, resumes interrupted downloads, and launches from the hard
+  drive. [Xbox Download & Play](docs/GAME-LIBRARY.md#xbox-download--play)
+- **Xbox 360** uses **Xbox 360 Games** to install complete Games on Demand
+  packages to the internal drive. After the download finishes, launch the
+  game in Aurora. [Xbox 360 Downloads](docs/GAME-LIBRARY.md#xbox-360-downloads)
+
+Use **Game library → Switch** to set up Switch downloads through Tater Foil.
+[Switch setup](docs/GAME-LIBRARY.md#switch)
+
 <a name="super-famicom-msu-1"></a>
 
 ## Guides
@@ -136,6 +150,11 @@ If your player needs video conversion, run **Auto Detect** under
 
 Keep your `/config` volume and the same paths inside the container when you
 update. Processor containers also keep `TATER_TUBE_MODE=processor`.
+
+Server 3.1.0 retires the dedicated Xbox NetISO and Xbox 360 ConnectX shares.
+If you used Docker mounts at `/xbox` or `/xbox360/games`, make the backing
+folders available in your Game Library before removing those mount mappings.
+Save and scan, then pair the updated Retro app with the server.
 
 ## Credits and License
 

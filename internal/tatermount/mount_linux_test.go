@@ -7,17 +7,16 @@ import (
 	"time"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
-	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 	"github.com/stretchr/testify/require"
 )
 
-func TestXboxFileIdentityAcrossScans(t *testing.T) {
+func TestMiSTerFileIdentityAcrossScans(t *testing.T) {
 	root := t.TempDir()
-	const parent = "microsoft/xbox/iso/stellar-netiso"
-	const name = "Test.iso"
-	folder := filepath.Join(root, parent)
+	const parent = "games/NES"
+	const name = "Test.nes"
+	folder := filepath.Join(root, "nes")
 	require.NoError(t, os.MkdirAll(folder, 0755))
 	file := filepath.Join(folder, name)
 	require.NoError(t, os.WriteFile(file, []byte("initial contents"), 0600))
@@ -27,13 +26,13 @@ func TestXboxFileIdentityAcrossScans(t *testing.T) {
 	identity := func() (fs.StableAttr, fs.StableAttr) {
 		idx, err := gamelibrary.Scan(gamelibrary.Settings{Root: root})
 		require.NoError(t, err)
-		entries := idx.ConsoleShares()[""]
+		entries := idx.MiSTerFiles()
 		require.Len(t, entries, 1)
-		view := newConsoleView(idx, nil, "xbox", entries)
+		view := newConsoleView(idx, nil, "mister", entries)
 		list, err := view.consoleListing(parent)
 		require.NoError(t, err)
 		disc := node{view: view, rel: parent + "/" + name, item: list.files[name]}
-		directory := node{view: view, rel: parent, item: view.console["microsoft/xbox/iso"].files["stellar-netiso"]}
+		directory := node{view: view, rel: parent, item: view.console["games"].files["NES"]}
 		var attrs fuse.Attr
 		disc.attributes(&attrs)
 		original, err := os.Stat(file)
@@ -63,38 +62,4 @@ func TestXboxFileIdentityAcrossScans(t *testing.T) {
 	replaced, directoryAfterReplace := identity()
 	require.NotEqual(t, first.Ino, replaced.Ino)
 	require.Equal(t, directory, directoryAfterReplace)
-}
-
-func TestConnectXFileIdentityTracksReplacement(t *testing.T) {
-	root := t.TempDir()
-	const parent = "microsoft/xbox360/Example"
-	const name = "default.xex"
-	const rel = parent + "/" + name
-	file := filepath.Join(root, rel)
-	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0755))
-	stamp := time.Unix(1_700_000_000, 0)
-	require.NoError(t, os.WriteFile(file, []byte("XEX2 first"), 0600))
-	require.NoError(t, os.Chtimes(file, stamp, stamp))
-	idx, err := gamelibrary.Scan(gamelibrary.Settings{Root: root, Mappings: map[string]string{parent: "xbox360"}})
-	require.NoError(t, err)
-	view := newConsoleView(idx, nil, "xbox360", idx.ConsoleShares()[netiso.ConnectXPath])
-
-	lookup := func() *node {
-		list, err := view.consoleListing(parent)
-		require.NoError(t, err)
-		item, ok := list.files[name]
-		require.True(t, ok)
-		return &node{view: view, rel: rel, item: item}
-	}
-	first := lookup()
-	again := lookup()
-	require.Equal(t, first.stableAttr(), again.stableAttr())
-
-	replacement := file + ".tmp"
-	require.NoError(t, os.WriteFile(replacement, []byte("XEX2 other"), 0600))
-	require.NoError(t, os.Chtimes(replacement, stamp, stamp))
-	require.NoError(t, os.Rename(replacement, file))
-	second := lookup()
-	require.NotEqual(t, first.stableAttr().Ino, second.stableAttr().Ino)
-	require.False(t, first.item.sameConsoleFile(second.item))
 }

@@ -25,7 +25,6 @@ type file struct {
 	catalogID  string
 	version    string
 	modified   time.Time
-	rawPath    string
 }
 
 func (f file) isDir() bool { return f.virtualDir || (f.source != nil && f.source.IsDir()) }
@@ -216,9 +215,6 @@ func (v *View) open(ctx context.Context, rel string, item file) (taterpak.ReadHa
 	if item.catalogID != "" {
 		handle, _, err := v.catalog.OpenConsoleFile(ctx, item.catalogID, v.Cache)
 		return handle, err
-	}
-	if item.rawPath != "" {
-		rel = item.rawPath
 	}
 	if item.archive != nil {
 		return v.Cache.Open(ctx, item.archive, item.name, true)

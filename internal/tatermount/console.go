@@ -2,7 +2,6 @@ package tatermount
 
 import (
 	"io/fs"
-	"os"
 	"path"
 	"slices"
 
@@ -26,7 +25,7 @@ func newConsoleView(idx *gamelibrary.Index, cache *taterpak.Store, share string,
 		parent, name := path.Dir(entry.Path), path.Base(entry.Path)
 		add(parent, name, file{
 			catalogID: entry.File.ID, version: entry.File.Version, modified: entry.Modified,
-			rawPath: entry.Raw, size: entry.File.Size,
+			size: entry.File.Size,
 		})
 		for parent != "." {
 			base := path.Dir(parent)
@@ -53,11 +52,7 @@ func (v *View) latestConsole() *View {
 }
 
 func (f file) sameConsoleFile(other file) bool {
-	if f.catalogID != "" {
-		return f.catalogID == other.catalogID && f.version == other.version
-	}
-	return f.rawPath != "" && f.rawPath == other.rawPath && os.SameFile(f.source, other.source) &&
-		f.size == other.size && f.source.ModTime().Equal(other.source.ModTime())
+	return f.catalogID != "" && f.catalogID == other.catalogID && f.version == other.version
 }
 
 func (v *View) consoleListing(dir string) (*listing, error) {
@@ -65,34 +60,5 @@ func (v *View) consoleListing(dir string) (*listing, error) {
 	if list == nil {
 		return nil, fs.ErrNotExist
 	}
-	for _, item := range list.files {
-		if item.rawPath != "" {
-			return v.extractedListing(list)
-		}
-	}
 	return list, nil
-}
-
-// The catalog need only retain the paths of extracted disc files. Recheck
-// the regular file and capture its identity when an SMB client looks it up.
-func (v *View) extractedListing(list *listing) (*listing, error) {
-	root, err := os.OpenRoot(v.Root)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	result := &listing{files: make(map[string]file, len(list.files))}
-	for _, name := range list.names {
-		item := list.files[name]
-		if item.rawPath != "" {
-			info, err := root.Lstat(item.rawPath)
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			item.source, item.size = info, info.Size()
-		}
-		result.names = append(result.names, name)
-		result.files[name] = item
-	}
-	return result, nil
 }

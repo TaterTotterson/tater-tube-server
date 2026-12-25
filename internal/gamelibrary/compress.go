@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
+	"github.com/TaterTotterson/tater-tube-server/internal/gameshare"
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
 )
 
@@ -46,7 +46,7 @@ func (cfg Settings) checkCache() error {
 	if cfg.TaterPak.Directory == "" {
 		return nil
 	}
-	for _, src := range []string{cfg.Root, cfg.BIOS, netiso.Root, netiso.MiSTerRoot, netiso.ConnectXGames, "/run/tatermount"} {
+	for _, src := range []string{cfg.Root, cfg.BIOS, gameshare.MiSTerRoot, "/run/tatermount"} {
 		if src != "" && overlaps(src, cfg.TaterPak.Directory) {
 			return errors.New("choose a TaterPak cache outside the ROM, BIOS and shared folders")
 		}

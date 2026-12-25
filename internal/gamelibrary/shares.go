@@ -3,12 +3,10 @@ package gamelibrary
 import (
 	"context"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
 )
 
@@ -27,8 +25,7 @@ var misterCore = map[string]string{
 
 type ConsoleFile struct {
 	Path     string    // Share-relative filename.
-	Raw      string    // Relative source of an extracted Xbox 360 game file.
-	File     File      // Indexed game file, when Raw is empty.
+	File     File      // Indexed game file.
 	Modified time.Time // Source modification time, when available.
 }
 
@@ -67,10 +64,10 @@ func (idx *Index) gameFolder(game Game) string {
 	return rel
 }
 
-// ConsoleShares uses the same accepted games and system assignments as the
+// MiSTerFiles uses the same accepted games and system assignments as the
 // player catalog. Preserve the paths of tracks and package data files.
-func (idx *Index) ConsoleShares() map[string][]ConsoleFile {
-	shares := make(map[string][]ConsoleFile)
+func (idx *Index) MiSTerFiles() []ConsoleFile {
+	var shares []ConsoleFile
 	coreFolders := make(map[string]map[string]bool)
 	for _, game := range idx.Catalog.Games {
 		core := misterCore[game.System]
@@ -87,109 +84,23 @@ func (idx *Index) ConsoleShares() map[string][]ConsoleFile {
 			continue
 		}
 		core := misterCore[game.System]
-		switch game.System {
-		case "xbox":
-			for _, file := range game.Files {
-				rel := idx.files[file.ID].rel
-				if visibleSharePath(rel) && slices.Contains([]string{"iso", "xiso", "cso"}, ext(rel)) {
-					shares[""] = append(shares[""], ConsoleFile{Path: rel, File: file, Modified: file.sourceModTime()})
-				}
-			}
-		case "xbox360":
-			if !xboxPackagePath(idx.files[game.Files[0].ID].rel) {
+		if core == "" {
+			continue
+		}
+		folder := idx.gameFolder(game)
+		for _, file := range game.Files {
+			rel := idx.files[file.ID].rel
+			if !visibleSharePath(rel) {
 				continue
 			}
-			for _, file := range game.Files {
-				rel := idx.files[file.ID].rel
-				if visibleSharePath(rel) {
-					shares[netiso.ConnectXPath] = append(shares[netiso.ConnectXPath], ConsoleFile{Path: rel, File: file, Modified: file.sourceModTime()})
-				}
+			if len(coreFolders[core]) == 1 && folder != "." {
+				rel = strings.TrimPrefix(rel, folder+"/")
 			}
-		default:
-			if core == "" {
-				continue
-			}
-			folder := idx.gameFolder(game)
-			for _, file := range game.Files {
-				rel := idx.files[file.ID].rel
-				if !visibleSharePath(rel) {
-					continue
-				}
-				if len(coreFolders[core]) == 1 && folder != "." {
-					rel = strings.TrimPrefix(rel, folder+"/")
-				}
-				target := path.Join("games", core, rel)
-				shares[netiso.MiSTerPath] = append(shares[netiso.MiSTerPath], ConsoleFile{Path: target, File: file, Modified: file.sourceModTime()})
-			}
+			target := path.Join("games", core, rel)
+			shares = append(shares, ConsoleFile{Path: target, File: file, Modified: file.sourceModTime()})
 		}
 	}
-	shares[netiso.ConnectXPath] = append(shares[netiso.ConnectXPath], idx.extractedXbox360()...)
 	return shares
-}
-
-func (idx *Index) extractedXbox360() []ConsoleFile {
-	systems := make(map[string]string, len(idx.Folders))
-	hasXbox360 := false
-	for _, folder := range idx.Folders {
-		system := idx.Settings.Mappings[folder.Path]
-		if system == "" {
-			system = folder.Match
-		}
-		if system != "" {
-			systems[folder.Path] = system
-			hasXbox360 = hasXbox360 || system == "xbox360"
-		}
-	}
-	if !hasXbox360 {
-		return nil
-	}
-	xbox360 := func(dir string) bool {
-		for {
-			if system := systems[dir]; system != "" {
-				return system == "xbox360"
-			}
-			if dir == "." {
-				return false
-			}
-			dir = path.Dir(dir)
-		}
-	}
-	games := make(map[string]bool)
-	for dir, listing := range idx.dirs {
-		if !xbox360(dir) {
-			continue
-		}
-		for _, entry := range listing.entries {
-			if entry.Type().IsRegular() && strings.EqualFold(entry.Name(), "default.xex") {
-				games[dir] = true
-				break
-			}
-		}
-	}
-	if len(games) == 0 {
-		return nil
-	}
-	var files []ConsoleFile
-	for dir, listing := range idx.dirs {
-		if !xbox360(dir) {
-			continue
-		}
-		for parent := dir; ; parent = path.Dir(parent) {
-			if games[parent] {
-				for _, entry := range listing.entries {
-					rel := path.Join(dir, entry.Name())
-					if entry.Type().IsRegular() && visibleSharePath(rel) && ext(rel) != "tpak" {
-						files = append(files, ConsoleFile{Path: rel, Raw: rel})
-					}
-				}
-				break
-			}
-			if parent == "." {
-				break
-			}
-		}
-	}
-	return files
 }
 
 func (idx *Index) OpenConsoleFile(ctx context.Context, id string, cache *taterpak.Store) (taterpak.ReadHandle, File, error) {

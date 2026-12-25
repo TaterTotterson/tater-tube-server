@@ -9,7 +9,7 @@ delivers the files. Games run on the player. [Tater Tube Retro](https://github.c
 | Add or scan a game library | [Set up Game Library](#set-up-game-library) · [Library scans](#game-library-scans) |
 | Add cover art or organize discs and firmware | [Covers, metadata and discs](#covers-metadata-and-discs) |
 | Compress games, manage backups or enable ROM Share | [TaterPak](../TATERPAK.md) · [ROM Share](../TATERPAK.md#rom-share) |
-| Connect a console | [Switch](#switch) · [MiSTer](#mister-fpga) · [Xbox NetISO](#xbox-netiso) · [Xbox 360 ConnectX](#xbox-360-aurora-connectx) |
+| Connect a console | [Switch](#switch) · [MiSTer](#mister-fpga) · [Xbox Download & Play](#xbox-download--play) · [Xbox 360 Downloads](#xbox-360-downloads) |
 | Set up MSU-1 games | [Super Famicom MSU-1](#super-famicom-msu-1) |
 | Get game recommendations | [Tater's Picks on Retro](#taters-picks-on-retro) |
 
@@ -72,10 +72,13 @@ The scanner reads titles, descriptions, genres, release years and image
 paths from EmulationStation `gamelist.xml`. It also recognizes images with
 the ROM's base name beside the game or in `images`, `covers`, `boxart` or
 `media/box2dfront`. PNG, JPEG and WebP work. Without a game list it uses
-the filename. The optional [Libretro box art lookup](https://docs.libretro.com/guides/roms-playlists-thumbnails/)
-uses the system and filename stem to check GitHub for a matching cover.
+the filename. Online lookup uses the Xbox 360 package's Title ID to find
+a cover in [x360db](https://github.com/xenia-manager/x360db/blob/main/docs/USAGE.md#artwork-urls).
+It tries x360db's GitHub Pages endpoint first and raw GitHub if that fails.
+[Libretro box art lookup](https://docs.libretro.com/guides/roms-playlists-thumbnails/)
+uses the system and filename stem for other supported platforms.
 
-In **Game library → Scanning & covers**, turn on Libretro lookup and
+In **Game library → Scanning & covers**, turn on **Look up missing box art online** and
 **Download missing covers and save them with your ROMs**, then select
 **Save and scan**. Once the catalog is ready, the server checks all eligible
 games without covers and saves matches in the background, including during
@@ -195,10 +198,9 @@ For SMB shares from your scanned library, give the Docker container
 TCP 445 reachable on your LAN. [Enable TaterMount](../docker/README.md#enable-tatermount) ·
 [SMB networking and port 445](../docker/README.md#smb-networking-and-port-445)
 
-ROM Share uses the folder tree from **ROM & BIOS folders**. Xbox NetISO
-and Xbox 360 use the folder matches under **Systems**. MiSTer groups games
-by supported core. Shares pick up completed scans and packing jobs. A
-dedicated console mount keeps its own layout.
+ROM Share uses the folder tree from **ROM & BIOS folders**. MiSTer groups
+games by supported core. Both shares use SMB2 or newer and pick up completed
+scans and packing jobs.
 
 ### MiSTer FPGA
 
@@ -226,7 +228,7 @@ MiSTer uses its own menu and cores. Each SMB share has its own switch and login.
 ### Xbox and Xbox 360 in Game Library
 
 Game Library recognizes ISO, XISO and CSO files under Xbox folders such as
-`microsoft/xbox/iso/stellar-netiso`. PSP also uses CSO. If the folder name
+`microsoft/xbox/iso`. PSP also uses CSO. If the folder name
 doesn't identify the system, choose **Xbox** or **PSP** under **Systems**.
 The server lists existing CSOs and offers them for download. Managed TaterPak
 packing accepts single-part Stellar v2 Xbox CSOs, expands them to ISO for
@@ -242,67 +244,38 @@ multi-disc title can have several entries. A ZIP download keeps the package
 and its data files together. Managed packing skips these native packages.
 Add-ons, saves and title updates are excluded from package detection.
 
-### Xbox NetISO
+### Xbox Download & Play
 
-With Project Stellar, an original Xbox can play your own disc images directly
-from Tater Tube Server. This optional feature is off by default and runs in
-the Server Docker container.
+1. Scan your ROM library and match original Xbox disc folders to **Xbox**.
+2. Pair the original Xbox version of Retro with Tater Tube Server.
+3. Open **Game Center → Xbox Games** and choose a game marked **Download & Play**.
+   Retro installs the game on the Xbox hard drive and launches it when ready.
+   Select the game again to resume an interrupted install or play a finished one.
 
-1. Scan the ROM library and match your original Xbox folders to **Xbox**.
-   The share keeps the library-relative paths of ISO, XISO and CSO games.
-   A dedicated `/xbox` mount still serves its existing layout.
-2. Set up [SMB networking](../docker/README.md#smb-networking-and-port-445).
-   Use the server's LAN address for the console. The dashboard uses that
-   same address with its web port (default `8080`).
-3. In **Game library → Xbox NetISO**, turn on **Share Xbox games over SMB**.
-   Keep the default share name **TaterXbox** and username **xbox**, choose
-   a dedicated Xbox password and save. Check for **Running**.
-4. In [StellarOS](https://support.makemhz.com/project-stellar/user-guide/netiso/configuration),
-   enable **SMB Filesystem Driver – NetISO** under **Enhancements**. Save and
-   restart. In **File Explorer**, set **net0** to Tater’s IP and share name.
-   Enter the Xbox username and password you set in Tater.
-5. Pair Tater Tube Retro with this server. Open **Game Center → Xbox Games**.
-   **Tater NetISO** marks streamed games and **HDD XBE** marks local shortcuts.
-   Press **X** to refresh after adding games.
+This works with compatible ISO, XISO and Stellar v2 CSO images, including Xbox
+images inside TPAKs. Each extracted file must fit FATX’s per-file limit.
+If the Xbox needs more space for a game, Retro removes its least recently
+played installs until the game fits.
 
-The Xbox app needs the Stellar attach helper. StellarOS stores the SMB login.
-Turning off Xbox NetISO leaves the other shares and game files in place.
+### Xbox 360 Downloads
 
-### Xbox 360 Aurora ConnectX
+Place complete Games on Demand sets in an Xbox 360 library folder. For each
+title, keep the original package header in `00007000` and its `Data0000`,
+`Data0001`, and subsequent parts in the matching `<ContentID>.data` folder.
+Retro reads the package's title ID for the install path, so the library's
+outer folder can use a readable game name.
 
-The Linux Docker **Server** includes an optional read-only share for
-[Aurora ConnectX](https://github.com/retronas/retronas/wiki/XBox360).
-The macOS app can catalog these games. The Docker container runs Samba.
-The Game Library source requires TaterMount. Aurora connects with its share
-login.
+The header and individual data files can also be independent `.tpak`
+archives in their original folders. Each archive must restore the original
+filename. Scans accept a mix of raw and packed members and use the restored
+sizes to check that the set is complete. TaterPak's managed packing job
+still handles other compatible formats separately.
 
-1. Give the server and Xbox 360 separate, reserved LAN addresses. Use a private,
-   isolated network. Keep TCP 445 off the internet. ConnectX requires
-   [legacy SMB1](https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3).
-   Tater enables it only for one console address. Use a network that preserves
-   the console's IP. Never enter a router or shared proxy address.
-2. Scan your ROM library and match your Xbox 360 folders under **Systems**.
-   Keep each native package and its data together, or put each extracted
-   game in its own folder with `default.xex`. The share preserves these
-   paths beneath the ROM library. An existing `/xbox360/games` mount still
-   serves its own folder.
-3. In **Game library → Xbox 360**, enable sharing and enter the **console**
-   IP. The default share and username are both `xbox360`. Set a unique
-   password, save and check for **Running**.
-4. With ConnectX installed in Aurora, open **Settings → Modules → ConnectX**.
-   Enable loading at boot. Enter the **server** IP as Computer Name, then
-   the share name and login from step 3. Restart the console.
-5. Under **Content → Manage Paths**, select the Xbox 360 folder inside the
-   ConnectX share and scan. For a RetroNAS layout, select
-   `microsoft/xbox360/games` and try depth 4 for
-   `retail/Game/00007000` and `arcade/Game/000D0000`.
-
-RetroNAS documents extracted games with `default.xex`. The share also serves
-unmodified GoD and Arcade packages. Verify launch on your Aurora setup.
-ConnectX does not mount raw Xbox 360 ISOs. The original Xbox uses
-[Project Stellar SMB2](https://makemhz.com/blogs/news/project-stellar-firmware-update-1-6-0)
-instead. Other client addresses retain SMB2 or newer, including
-[MiSTer](https://github.com/retronas/retronas/wiki/MiSTer-FPGA).
+After scanning, pair Retro for Xbox 360 and choose a title in **Xbox 360 Games**.
+Retro downloads it to the internal drive, resumes interrupted transfers, and
+reports when it is ready to launch from Aurora. Installs use their normal
+`Content/0000000000000000/<TitleID>/00007000` layout. Retro can free space by
+removing its least recently used installs on that drive.
 
 ### Super Famicom MSU-1
 

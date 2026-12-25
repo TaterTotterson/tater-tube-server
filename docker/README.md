@@ -151,17 +151,10 @@ has its own switch and login. [Enable TaterMount](#enable-tatermount) ·
   streams playable files from TPAKs.
 - [MiSTer](../docs/GAME-LIBRARY.md#mister-fpga) puts matched games under the
   supported core folders.
-- [Xbox NetISO](../docs/GAME-LIBRARY.md#xbox-netiso) serves discs matched to
-  **Xbox**.
-- [Xbox 360 ConnectX](../docs/GAME-LIBRARY.md#xbox-360-aurora-connectx) serves
-  native packages and extracted games from **Xbox 360** folders. Legacy SMB
-  is limited to the configured console IP.
 
-Existing dedicated mounts at `/mister/games`, `/xbox`, and `/xbox360/games`
-still take priority for their respective shares. Remove the dedicated mapping
-if you want that share to follow the Game Library catalog. Keep backups
-outside any dedicated mount. The server checks for the backup folder before
-exposing a raw share.
+A dedicated `/mister/games` mount can provide a custom MiSTer layout.
+Remove that mapping to use matched games from the Game Library. Keep
+backups outside a dedicated mount.
 
 Use a read-only ROM mount for playback and downloads. Give the server write
 access for in-place packing or ROM Share uploads. [Manage games in place](../TATERPAK.md#manage-games-in-place)
@@ -189,7 +182,7 @@ inside the container.
 
 ## SMB networking and port 445
 
-ROM Share, MiSTer, Xbox NetISO and Xbox 360 ConnectX use TCP 445. If that
+ROM Share and MiSTer use TCP 445 and require SMB2 or newer. If that
 port is free on the Docker host's LAN address, publish it with the Compose
 mapping below. Replace the example IP with your host's LAN IP. Keep SMB
 accessible only on your private LAN.

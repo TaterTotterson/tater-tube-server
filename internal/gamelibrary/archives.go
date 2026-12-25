@@ -30,6 +30,16 @@ func (idx *Index) DownloadFiles(id string) []File {
 	return nil
 }
 
+// XboxDisc resolves only an original Xbox game's indexed disc member.
+func (idx *Index) XboxDisc(id string) (File, bool) {
+	g := idx.games[id]
+	if g == nil || g.System != "xbox" || len(g.Files) != 1 ||
+		!slices.Contains([]string{"iso", "xiso", "cso"}, ext(g.Files[0].Name)) {
+		return File{}, false
+	}
+	return g.Files[0], true
+}
+
 func (idx *Index) DownloadArchive(ctx context.Context, id string) (io.ReadCloser, File, error) {
 	g := idx.games[id]
 	if g == nil || idx.managed == nil || len(g.Files) == 0 || !idx.IsPacked(g.Files[0].ID) {

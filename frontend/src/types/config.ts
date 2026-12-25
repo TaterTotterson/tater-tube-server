@@ -1485,7 +1485,6 @@ export interface GameShareSettings {
 	enabled: boolean;
 	share: string;
 	user: string;
-	clientIP?: string;
 }
 
 export interface GameShareStatus extends GameShareSettings {

@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Folder, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { apiClient } from "../../api/client";
-import { validConnectXIP } from "../../lib/connectx";
 import { validMiSTerPassword } from "../../lib/mister";
 import type { GameShareSettings } from "../../types/config";
 import { MiSTerSetup } from "./MiSTerSetup";
@@ -13,16 +12,13 @@ export function GameSharing({
 	onFolders,
 	onSystems,
 }: {
-	service: "netiso" | "mister" | "xbox360" | "rom-share";
+	service: "mister" | "rom-share";
 	onFolders: () => void;
 	onSystems: () => void;
 }) {
-	const mister = service === "mister";
-	const connectX = service === "xbox360";
 	const roms = service === "rom-share";
-	const name = roms ? "ROM library" : mister ? "MiSTer" : connectX ? "Xbox 360" : "Xbox";
+	const name = roms ? "ROM library" : "MiSTer";
 	const key = ["game-share", service];
-	const legacyFolder = mister ? "/mister/games" : connectX ? "/xbox360/games" : "/xbox";
 	const [setupPassword, setSetupPassword] = useState("");
 	const client = useQueryClient();
 	const [draft, setDraft] = useState<GameShareSettings>();
@@ -41,13 +37,12 @@ export function GameSharing({
 				enabled: settings.enabled,
 				share: names.share.trim(),
 				user: names.user.trim(),
-				clientIP: connectX ? names.clientIP?.trim() : undefined,
 				password: settings.enabled && password ? password : undefined,
 			});
 		},
 		onSuccess: (next) => {
 			client.setQueryData(key, next);
-			if (mister) setSetupPassword(next.running ? password : "");
+			if (!roms) setSetupPassword(next.running ? password : "");
 			setPassword("");
 			setDraft(undefined);
 		},
@@ -57,11 +52,10 @@ export function GameSharing({
 	const settings = draft ?? saved;
 	const problem = save.error?.message || query.error?.message || saved.problem;
 	const validName = (name: string) => /^[A-Za-z][A-Za-z0-9_-]{0,30}$/.test(name.trim());
-	const addressOK = !connectX || validConnectXIP(settings.clientIP?.trim() ?? "");
 	const validPassword = password
-		? mister
-			? validMiSTerPassword(password)
-			: password.length >= 8
+		? roms
+			? password.length >= 8
+			: validMiSTerPassword(password)
 		: saved.configured;
 	const status = saved.running ? "Running" : saved.enabled ? "Stopped" : "Off";
 	const update = (patch: Partial<GameShareSettings>) => {
@@ -70,7 +64,6 @@ export function GameSharing({
 			enabled: settings.enabled,
 			share: settings.share,
 			user: settings.user,
-			clientIP: settings.clientIP,
 			...patch,
 		});
 		if (!save.isPending) save.reset();
@@ -80,18 +73,8 @@ export function GameSharing({
 			<section className="workspace-panel space-y-3">
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<h2 className="flex items-center gap-2 font-semibold text-base">
-						{roms ? (
-							<Folder size={19} />
-						) : (
-							<SystemIcon id={mister ? "mister" : connectX ? "xbox360" : "xbox"} compact />
-						)}
-						{roms
-							? "ROM Share"
-							: mister
-								? "MiSTer FPGA"
-								: connectX
-									? "Xbox 360 · Aurora ConnectX"
-									: "Xbox NetISO"}
+						{roms ? <Folder size={19} /> : <SystemIcon id="mister" compact />}
+						{roms ? "ROM Share" : "MiSTer FPGA"}
 					</h2>
 					<output className={saved.running ? "badge badge-success" : "badge badge-ghost"}>
 						{status}
@@ -100,18 +83,8 @@ export function GameSharing({
 				<p className="tube-muted">
 					{roms
 						? "Browse the ROM library over SMB. TaterPak archives appear as playable files, ready to copy to your computer."
-						: mister
-							? "Load games directly from Tater Tube Server with MiSTer’s CIFS script. This read-only share keeps your ROMs on the server."
-							: connectX
-								? "Share Xbox 360 games with Aurora’s ConnectX module. The read-only share keeps each Games on Demand package beside its data folder."
-								: "Tater Tube Server creates a read-only share so your Xbox can play disc images with Project Stellar. Games stay on the server."}
+						: "Load games directly from Tater Tube Server with MiSTer’s CIFS script. This read-only share keeps your ROMs on the server."}
 				</p>
-				{connectX && (
-					<p className="alert alert-warning text-sm">
-						ConnectX uses legacy SMB1. Use a trusted, isolated LAN and reserve an IP for the
-						console. Only that address can use this share. Keep port 445 off the internet.
-					</p>
-				)}
 				{!saved.available && roms ? (
 					<>
 						<label className="tube-muted flex items-center gap-3">
@@ -172,8 +145,7 @@ export function GameSharing({
 					<p className="rounded-xl bg-base-200 p-3 text-sm">
 						<strong>On Unraid</strong>, edit the Tater Tube Server container. Under Network Type,
 						choose <strong>Custom: br0</strong> and give Tater its own fixed LAN IP. Use that IP in{" "}
-						{mister ? "MiSTer" : connectX ? "Aurora’s Computer Name field" : "Retro and StellarOS"}.
-						Keep SMB port 445 on your home network.
+						MiSTer. Keep SMB port 445 on your home network.
 					</p>
 				)}
 			</section>
@@ -184,7 +156,7 @@ export function GameSharing({
 							<Folder size={17} /> Game source
 						</h3>
 						<span className="tube-muted text-sm">
-							{saved.library ? "Game Library" : `Dedicated mount · ${legacyFolder}`}
+							{saved.library ? "Game Library" : "Dedicated mount · /mister/games"}
 						</span>
 					</div>
 					{saved.library && (
@@ -199,12 +171,7 @@ export function GameSharing({
 								</>
 							) : (
 								<>
-									{mister
-										? "Serves supported systems in MiSTer’s core folders."
-										: connectX
-											? "Serves Xbox 360 packages and extracted games."
-											: "Serves Xbox ISO, XISO and CSO discs."}{" "}
-									Review folder matches under{" "}
+									Serves supported systems in MiSTer’s core folders. Review folder matches under{" "}
 									<button className="link" type="button" onClick={onSystems}>
 										Systems
 									</button>
@@ -215,25 +182,6 @@ export function GameSharing({
 					)}
 					{settings.enabled && (
 						<>
-							{connectX && (
-								<label className="grid gap-1 font-semibold text-sm">
-									Xbox 360 console IP
-									<input
-										className="input input-bordered w-full max-w-sm"
-										autoComplete="off"
-										inputMode="decimal"
-										maxLength={15}
-										placeholder="192.168.1.60"
-										value={settings.clientIP ?? ""}
-										aria-invalid={!addressOK}
-										onChange={(e) => update({ clientIP: e.target.value })}
-									/>
-									<span className="tube-muted font-normal">
-										Use the private IPv4 address shown on your Xbox 360. Give the server a different
-										IP.
-									</span>
-								</label>
-							)}
 							<div className="grid gap-3 md:grid-cols-3">
 								<label className="grid gap-1 font-semibold text-sm">
 									Share name
@@ -280,11 +228,7 @@ export function GameSharing({
 							<p className="tube-muted text-sm">
 								{roms
 									? "Use this login when connecting to the share from your computer."
-									: mister
-										? "Use 8–128 letters, digits or . _ @ % + = ! - for the MiSTer password. Save to create your setup file below."
-										: connectX
-											? "Choose a separate password for Aurora. Sign in under Modules → ConnectX."
-											: "Choose a dedicated Xbox password. You’ll enter it once in StellarOS."}
+									: "Use 8–128 letters, digits or . _ @ % + = ! - for the MiSTer password. Save to create your setup file below."}
 							</p>
 						</>
 					)}
@@ -300,7 +244,6 @@ export function GameSharing({
 							disabled={
 								settings.enabled &&
 								(!saved.folder ||
-									!addressOK ||
 									!validPassword ||
 									!validName(settings.share) ||
 									!validName(settings.user))
@@ -322,50 +265,8 @@ export function GameSharing({
 					</div>
 				</fieldset>
 			)}
-			{mister && saved.running && !draft && !password && !save.isPending && (
+			{!roms && saved.running && !draft && !password && !save.isPending && (
 				<MiSTerSetup saved={saved} password={setupPassword} setPassword={setSetupPassword} />
-			)}
-			{connectX && (
-				<section className="workspace-panel space-y-2">
-					<h3 className="font-semibold">Connect Aurora</h3>
-					<ol className="list-decimal space-y-1 pl-5 text-sm">
-						<li>
-							Open <strong>Settings → Modules → ConnectX</strong> and enable loading at boot.
-						</li>
-						<li>
-							Enter the server’s LAN IP for Computer Name and <strong>{settings.share}</strong> for
-							Share Name. Sign in as <strong>{settings.user}</strong> with the Xbox 360 password.
-						</li>
-						<li>
-							Restart the console. Open <strong>Content → Manage Paths</strong>, add ConnectX and
-							scan. Try depth 4 for RetroNAS folders such as <code>retail/Game/00007000</code>.
-						</li>
-					</ol>
-					<p className="tube-muted text-sm">
-						Test one game first. GoD launching depends on the console setup. Extracted games with{" "}
-						<code>default.xex</code> are the documented RetroNAS layout. ConnectX does not mount ISO
-						files.
-					</p>
-				</section>
-			)}
-			{service === "netiso" && saved.running && (
-				<section className="workspace-panel space-y-2">
-					<h3 className="font-semibold">Connect your Xbox once</h3>
-					<ol className="list-decimal space-y-1 pl-5 text-sm">
-						<li>
-							In StellarOS, enable <strong>SMB Filesystem Driver – NetISO</strong> under
-							Enhancements. Save and restart.
-						</li>
-						<li>
-							In File Explorer, set <strong>net0</strong> to Tater’s LAN IP and share{" "}
-							<strong>{saved.share}</strong>. Sign in as <strong>{saved.user}</strong> with your
-							Xbox password.
-						</li>
-						<li>
-							Pair Retro with this server and open <strong>Game Center → Xbox Games</strong>.
-						</li>
-					</ol>
-				</section>
 			)}
 		</div>
 	);

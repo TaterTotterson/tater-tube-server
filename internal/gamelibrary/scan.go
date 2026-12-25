@@ -53,6 +53,7 @@ type File struct {
 type Game struct {
 	ID          string `json:"id"`
 	ContentID   string `json:"contentID,omitempty"`
+	XboxTitleID uint32 `json:"xboxTitleId,omitempty"`
 	Region      string `json:"region,omitempty"`
 	Developer   string `json:"developer,omitempty"`
 	Publisher   string `json:"publisher,omitempty"`
@@ -167,12 +168,18 @@ func openEntry(e entry) (*os.File, File, error) {
 	if err != nil {
 		return nil, File{}, err
 	}
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || version(info) != e.file.Version {
+	if !MatchesRawFileVersion(f, e.file.Version) {
 		f.Close()
 		return nil, File{}, fs.ErrNotExist
 	}
 	return f, e.file, nil
+}
+
+// MatchesRawFileVersion also lets a long transfer detect in-place edits to its
+// open source. Packed downloads already read a verified private cache entry.
+func MatchesRawFileVersion(f *os.File, expected string) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode().IsRegular() && version(info) == expected
 }
 
 type metadata struct {
@@ -570,6 +577,7 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 	var archives []string
 	var packages []string
 	packageFiles := map[string][]string{}
+	packageTitleIDs := map[string]uint32{}
 	extracted := map[string]bool{}
 	extractedDirs := map[string]string{}
 	occupied := map[string]bool{}
@@ -666,8 +674,7 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 		packageHeader, packagePart := false, false
 		if systemID == "xbox360" || systemID == "" {
 			packageHeader = x == "" && xboxPackagePath(rel)
-			packagePart = strings.HasSuffix(dir, ".data") && xboxPartName.MatchString(d.Name()) &&
-				xboxPackagePath(strings.TrimSuffix(dir, ".data"))
+			packagePart = xboxPackagePart(rel)
 		}
 		if systemID == "xbox360" && known[x] && x != "iso" {
 			return nil
@@ -791,6 +798,9 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			occupied[strings.ToLower(rel)] = true
 			idx.packed[rel] = a
 			info[rel] = a.Source
+			if xboxPackagePath(rel) && strings.EqualFold(path.Base(dir), "00007000") {
+				packages = append(packages, rel)
+			}
 			// The CUE is the sole launch entry for a paired archive. A
 			// .bin track on its own would introduce unrelated system guesses.
 			if len(a.Members) == 2 && ext(rel) == "bin" {
@@ -801,18 +811,44 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			}
 		}
 	}
+	var packageCache taterpak.Store
+	defer packageCache.Close()
 	for _, rel := range packages {
+		if err := checkpoint(); err != nil {
+			return nil, err
+		}
 		pkg, ok := idx.dirs[path.Dir(rel)].packages[rel]
+		if a := idx.packed[rel]; a != nil {
+			name := path.Base(rel)
+			if m, exists := a.Member(name); exists && len(a.Members) == 1 && m.Size <= 1<<20 {
+				if f, openErr := packageCache.Open(ctx, a, name, false); openErr == nil {
+					pkg, ok = parseXboxPackage(f, rel, m.Size)
+					f.Close()
+				}
+			}
+		}
 		if !ok {
 			idx.Skipped++
 			continue
 		}
-		files := pkg.files(rel, info)
+		files := pkg.files(rel, func(part string) int64 {
+			if a := idx.packed[part]; a != nil {
+				if member, exists := a.Member(path.Base(part)); exists && len(a.Members) == 1 {
+					return member.Size
+				}
+				return 0
+			}
+			if fi := info[part]; fi != nil {
+				return fi.Size()
+			}
+			return 0
+		})
 		if len(files) == 0 {
 			idx.Skipped++
 			continue
 		}
 		packageFiles[rel] = files
+		packageTitleIDs[rel] = pkg.titleID
 		candidates = append(candidates, rel)
 	}
 	if len(archives) > 0 || len(packages) > 0 {
@@ -937,7 +973,7 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			return nil, err
 		}
 		if extracted[rel] {
-			continue // Its directory is served to ConnectX as an extracted game.
+			continue // An extracted Xbox 360 game is not a package.
 		}
 		key := parents[path.Dir(rel)]
 		id := cfg.Mappings[key]
@@ -986,6 +1022,9 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			}
 		}
 		game := Game{ID: hash(cfg.Root + "\x00" + saveSystem + "\x00" + rel), System: id, Folder: folder}
+		if id == "xbox360" {
+			game.XboxTitleID = packageTitleIDs[rel]
+		}
 		details := meta[rel]
 		if packaged && details.Name == "" {
 			details.Name = xboxPackageTitle(rel)

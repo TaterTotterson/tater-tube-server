@@ -9,10 +9,6 @@ services:
       # Optional scanned ROM library. Keep :ro for playback and downloads.
       # Remove :ro for in-place packing or ROM Share uploads.
       # - /path/to/roms:/media/roms:ro
-      # Optional dedicated Xbox NetISO override.
-      # - /path/to/xbox-games:/xbox:ro
-      # Optional dedicated Aurora ConnectX override.
-      # - /path/to/roms/microsoft/xbox360/games:/xbox360/games:ro
       # Optional dedicated MiSTer core folder override.
       # - /path/to/mister-games:/mister/games:ro
       # Optional writable location for the TaterPak cache.
@@ -30,8 +26,7 @@ services:
     #   - SYS_ADMIN
     ports:
       - "8080:8080"
-      # ROM Share, MiSTer, Xbox NetISO and Xbox 360 use one LAN port. Choose an IP where 445 is free.
-      # For ConnectX, the container must see the console's own source IP.
+      # ROM Share and MiSTer use one LAN port. Choose an IP where 445 is free.
       # - "LAN_IP:445:445/tcp"
       # On Unraid use Custom: br0 and a fixed IP for Tater. See docker/README.md.
     restart: unless-stopped

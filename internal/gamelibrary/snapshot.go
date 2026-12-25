@@ -158,7 +158,7 @@ func loadCatalog(dir string, cfg Settings) *Index {
 			}
 		}
 		idx.games[g.ID] = g
-		if strings.HasSuffix(g.Art, "-libretro1") {
+		if strings.HasSuffix(g.Art, "-"+libretroCoverVersion) || strings.HasSuffix(g.Art, "-"+xbox360CoverVersion) {
 			rel := idx.files[g.Files[0].ID].rel
 			systemDir := path.Dir(rel)
 			if g.Folder != "" {

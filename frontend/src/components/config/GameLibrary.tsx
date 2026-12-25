@@ -16,15 +16,7 @@ import { TaterFoil } from "./TaterFoil";
 export function GameLibrary() {
 	const [params] = useSearchParams();
 	const [tab, setTab] = useState<
-		| "systems"
-		| "folders"
-		| "options"
-		| "netiso"
-		| "mister"
-		| "xbox360"
-		| "rom-share"
-		| "switch"
-		| undefined
+		"systems" | "folders" | "options" | "mister" | "rom-share" | "switch" | undefined
 	>(
 		params.get("section") === "switch"
 			? "switch"
@@ -42,11 +34,9 @@ export function GameLibrary() {
 			setDraft(undefined);
 			setTab((previous) =>
 				previous === "options" ||
-				previous === "netiso" ||
 				previous === "mister" ||
 				previous === "rom-share" ||
-				previous === "switch" ||
-				previous === "xbox360"
+				previous === "switch"
 					? previous
 					: undefined,
 			);
@@ -56,8 +46,7 @@ export function GameLibrary() {
 	);
 	if (!data) return <output>{failure || "Loading game library…"}</output>;
 	const view = tab ?? (data.settings.root ? "systems" : "folders");
-	const sharing =
-		view === "netiso" || view === "mister" || view === "xbox360" || view === "rom-share";
+	const sharing = view === "mister" || view === "rom-share";
 	const cfg = draft ?? data.settings;
 	const { hours, minutes } = scanIntervals(cfg);
 	const fullScanRunning = data.running && !data.checking;
@@ -153,8 +142,6 @@ export function GameLibrary() {
 					{ id: "folders", label: "ROM & BIOS folders" },
 					{ id: "options", label: "Scanning & covers" },
 					{ id: "rom-share", label: "ROM Share", icon: <Folder size={16} /> },
-					{ id: "netiso", label: "Xbox NetISO", icon: <SystemIcon id="xbox" compact /> },
-					{ id: "xbox360", label: "Xbox 360", icon: <SystemIcon id="xbox360" compact /> },
 					{ id: "mister", label: "MiSTer", icon: <SystemIcon id="mister" compact /> },
 					{ id: "switch", label: "Switch", icon: <SystemIcon id="switch" compact /> },
 				]}
@@ -298,10 +285,10 @@ export function GameLibrary() {
 								}
 							/>
 							<span>
-								Look up missing box art on Libretro
+								Look up missing box art online
 								<span className="block text-xs opacity-70">
-									For games without local art, the server sends the system and filename without the
-									extension to GitHub.
+									Xbox 360 packages use their Title ID with x360db. Libretro uses the system and
+									filename stem for other supported systems.
 								</span>
 							</span>
 						</label>
@@ -318,7 +305,7 @@ export function GameLibrary() {
 								<span className="block text-xs opacity-70">
 									{cfg.onlineCovers
 										? "Downloads start after each scan and can run during playback. The ROM folder must be writable. With saving off, covers load as needed."
-										: "Turn on Libretro lookup to download covers with your ROMs."}
+										: "Turn on online lookup to download covers with your ROMs."}
 								</span>
 								<code className="mt-1 block break-all text-xs">
 									SNES/Tater Tube/covers/Game.png

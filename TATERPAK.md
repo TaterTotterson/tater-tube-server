@@ -36,8 +36,8 @@ The server saves the [game library catalog](docs/GAME-LIBRARY.md#game-library-sc
 | --- | --- | --- |
 | Paired Retro and Linux players | The original filenames, sizes and game bytes | TaterPak worker and an ordinary scanned ROM library |
 | MiSTer | Core folders with ordinary files such as games/NES/Example.nes | Linux Docker, TaterMount and the MiSTer SMB share |
-| Xbox with Project Stellar | An ISO, XISO or CSO at the NetISO share path | Linux Docker, TaterMount and Xbox sharing |
-| Xbox 360 with Aurora | Native GoD and Arcade packages with their original filenames | Linux Docker, TaterMount and [ConnectX sharing](docs/GAME-LIBRARY.md#xbox-360-aurora-connectx) |
+| Original Xbox with Retro | A game installed on the Xbox hard drive | TaterPak worker and a paired Game Library with compatible Xbox disc images |
+| Xbox 360 with Retro | A Games on Demand package installed on the internal drive | Paired Game Library with a complete GoD set and the TaterPak worker for packed members |
 | ROM Share | The library folder tree, with ordinary files and playable files from TPAKs | Linux Docker, TaterMount and the ROM Share SMB login |
 
 Docker and the macOS app include the TaterPak worker. Players use the same
@@ -63,7 +63,12 @@ Select an entire system row to open its games. **Back to systems** returns to th
 
 Downloads leave the ROM library, backups and management history unchanged. The server streams them through the dashboard's normal access controls. A multi-file download uses ZIP storage without a second compression pass.
 
-Game Library lists Xbox CSOs and Xbox 360 LIVE packages separately. Xbox CSOs are candidates for managed packing; only supported Stellar v2 images convert to ISO, and unsupported ones are skipped. PSP CSOs and Xbox 360 LIVE packages are excluded. For a split Xbox 360 package, the ZIP includes its header and matching data parts. See [Xbox and Xbox 360 in Game Library](docs/GAME-LIBRARY.md#xbox-and-xbox-360-in-game-library) for the folder layout.
+Game Library lists Xbox CSOs and Xbox 360 LIVE packages separately. Managed
+packing can convert supported Stellar v2 Xbox CSOs to ISO. A Games on Demand
+set can be served from separately packed header and data files in the original
+folders. For a split Xbox 360 package, the ZIP includes its header and matching
+data parts. See [Xbox 360 Downloads](docs/GAME-LIBRARY.md#xbox-360-downloads)
+for the folder layout.
 
 ### Nintendo Switch
 
@@ -212,4 +217,4 @@ The native worker bundles TaterPak source with revision 6 support in `native/tat
 
 The upstream TaterPak code is covered by the [MIT notice](native/taterpak/licenses/TaterPak.txt). The macOS app and Docker image include it with the worker’s dependency notices.
 
-Integration tests use synthetic games. A read-only Linux ARM64 Samba test verified that ordinary and projected ROMs were readable together and that a 72,000,003-byte image matched the original. A writable ROM Share on Docker Desktop for Mac also served a regular ROM and a TPAK-backed ROM byte for byte and accepted a new ROM upload. Physical MiSTer and Project Stellar startup, timeouts and throughput still need hardware testing.
+Integration tests use synthetic games. A read-only Linux ARM64 Samba test verified that ordinary and projected ROMs were readable together and that a 72,000,003-byte image matched the original. A writable ROM Share on Docker Desktop for Mac also served a regular ROM and a TPAK-backed ROM byte for byte and accepted a new ROM upload. Paired Xbox install tests cover ISO and TPAK delivery and resuming past 4 GiB.

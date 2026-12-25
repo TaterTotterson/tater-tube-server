@@ -15,10 +15,10 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
+	"github.com/TaterTotterson/tater-tube-server/internal/gameshare"
 	"github.com/TaterTotterson/tater-tube-server/internal/health"
 	"github.com/TaterTotterson/tater-tube-server/internal/importer"
 	"github.com/TaterTotterson/tater-tube-server/internal/metadata"
-	"github.com/TaterTotterson/tater-tube-server/internal/netiso"
 	"github.com/TaterTotterson/tater-tube-server/internal/nzbfilesystem"
 	"github.com/TaterTotterson/tater-tube-server/internal/nzbfilesystem/segcache"
 	"github.com/TaterTotterson/tater-tube-server/internal/pool"
@@ -106,6 +106,7 @@ type Server struct {
 	taterPlayerHomeCacheMu         sync.RWMutex
 	taterPlayerHomeCache           map[string]taterPlayerHomeCacheEntry
 	taterPlayerHomeRefreshes       map[string]*taterPlayerHomeRefresh
+	xboxInstalls                   xboxInstallCache
 	taterCorePlaybackGrants        sync.Map
 	taterDisplaySatellites         sync.Map
 	taterDisplayDeliveries         sync.Map
@@ -332,8 +333,6 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Post("/arrs/webhook", s.handleArrsWebhook)
 	api.Get("/tater/server", s.handleTaterServerInfo)
 	api.Post("/tater/players/pair", s.handleTaterPairPlayer)
-	xbox := netISOService{socket: netiso.Socket, root: netiso.ShareRoot(netiso.Root)}
-	api.Get("/v1/player/netiso", xbox.player(s))
 	api.Post("/v1/player/games/playback", s.handleGamePlaybackReport)
 	s.setupGamePlayers(api)
 	s.setupPublicAccessPlayers(api)
@@ -392,15 +391,10 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 
 	api.Get("/public-access", s.handlePublicAccess)
 	api.Post("/public-access", s.handlePublicAccess)
-	api.Get("/game-library/netiso", xbox.settings)
-	api.Post("/game-library/netiso", xbox.settings)
-	mister := netISOService{socket: netiso.Socket, route: netiso.MiSTerPath}
+	mister := gameShareService{socket: gameshare.Socket, route: gameshare.MiSTerPath}
 	api.Get("/game-library/mister", mister.settings)
 	api.Post("/game-library/mister", mister.settings)
-	connectX := netISOService{socket: netiso.Socket, route: netiso.ConnectXPath}
-	api.Get("/game-library/xbox360", connectX.settings)
-	api.Post("/game-library/xbox360", connectX.settings)
-	romShare := netISOService{socket: netiso.Socket, route: netiso.ROMSharePath}
+	romShare := gameShareService{socket: gameshare.Socket, route: gameshare.ROMSharePath}
 	api.Get("/game-library/rom-share", romShare.settings)
 	api.Post("/game-library/rom-share", romShare.settings)
 	api.Get("/game-library/tater-foil", s.foilSettings)
