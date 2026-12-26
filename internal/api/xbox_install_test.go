@@ -18,15 +18,17 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
 	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
+	"github.com/TaterTotterson/tater-tube-server/internal/testsupport/ccifixture"
 	"github.com/TaterTotterson/tater-tube-server/internal/xboxdisc"
 	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/require"
 )
 
 func TestXboxInstallAPI(t *testing.T) {
-	for _, fixture := range []string{"iso", "tpak"} {
+	for _, fixture := range []string{"iso", "tpak", "cci", "split-cci", "cci-in-tpak"} {
 		t.Run(fixture, func(t *testing.T) {
-			if fixture == "tpak" && !taterpak.Available() {
+			packed := fixture == "tpak" || fixture == "cci-in-tpak"
+			if packed && !taterpak.Available() {
 				t.Skip("build taterpak-worker for Xbox archive delivery")
 			}
 
@@ -47,15 +49,38 @@ func TestXboxInstallAPI(t *testing.T) {
 
 			root := t.TempDir()
 			require.NoError(t, os.Mkdir(filepath.Join(root, "xbox"), 0755))
-			require.NoError(t, os.WriteFile(filepath.Join(root, "xbox/Demo.iso"), image, 0600))
-			if fixture == "tpak" {
+			var files []string
+			write := func(name string, data []byte) {
+				t.Helper()
+				rel := "xbox/" + name
+				require.NoError(t, os.WriteFile(filepath.Join(root, rel), data, 0600))
+				files = append(files, rel)
+			}
+			switch fixture {
+			case "cci", "split-cci", "cci-in-tpak":
+				image = append(image, make([]byte, -len(image)&(sector-1))...)
+				if fixture == "cci" {
+					write("Demo.cci", ccifixture.Encode(image))
+				} else {
+					// A part boundary falls inside default.xbe and a second
+					// falls inside the same streamed frame.
+					write("Demo.1.cci", ccifixture.Encode(image[:38*sector]))
+					write("Demo.2.CCI", ccifixture.Encode(image[38*sector:100*sector]))
+					write("Demo.3.cci", ccifixture.Encode(image[100*sector:]))
+				}
+			default:
+				write("Demo.iso", image)
+			}
+			if packed {
 				out, err := os.OpenRoot(root)
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = out.Close() })
-				_, _, err = taterpak.PackWithMetadata(t.Context(), root, []string{"xbox/Demo.iso"}, out,
+				_, _, err = taterpak.PackWithMetadata(t.Context(), root, files, out,
 					taterpak.Options{Mode: "fast"}, taterpak.Metadata{System: "xbox"})
 				require.NoError(t, err)
-				require.NoError(t, out.Remove("xbox/Demo.iso"))
+				for _, rel := range files {
+					require.NoError(t, out.Remove(rel))
+				}
 			}
 
 			cfg := &config.Config{}
@@ -90,7 +115,16 @@ func TestXboxInstallAPI(t *testing.T) {
 			require.NoError(t, json.Unmarshal(body, &catalog))
 			require.Len(t, catalog.Data.Games, 1)
 			game := catalog.Data.Games[0]
-			if fixture == "tpak" {
+			require.Len(t, game.Files, 1)
+			require.Equal(t, "Demo.iso", game.Files[0].Name)
+			require.Equal(t, "Demo", game.Title)
+			if fixture == "split-cci" {
+				body, _ = get("catalog", "test", 200)
+				var full testAPIResponse[gamelibrary.Catalog]
+				require.NoError(t, json.Unmarshal(body, &full))
+				require.Len(t, full.Data.Games[0].Files, 3)
+			}
+			if packed {
 				index, _ := s.games.Snapshot()
 				require.True(t, index.IsPacked(game.Files[0].ID))
 			}
@@ -131,6 +165,12 @@ func TestXboxInstallAPI(t *testing.T) {
 					pos += size
 				}
 				require.Empty(t, wire)
+			}
+			if fixture == "split-cci" {
+				changed := filepath.Join(root, files[1])
+				modified := time.Now().Add(time.Minute)
+				require.NoError(t, os.Chtimes(changed, modified, modified))
+				get(route+"/manifest", "test", 409)
 			}
 			if fixture == "iso" {
 				path := filepath.Join(root, "xbox/Demo.iso")

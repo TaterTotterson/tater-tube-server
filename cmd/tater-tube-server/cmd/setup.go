@@ -386,8 +386,8 @@ func createHTTPServer(apiServer *api.Server, app *fiber.App, streamHandler *api.
 			foil.ServeHTTP(w, r)
 			return
 		}
-		if isXboxInstallStreamPath(path) {
-			serveXboxInstallStream(w, r, app)
+		if isGameDownloadStreamPath(path) {
+			serveGameDownloadStream(w, r, app)
 			return
 		}
 		// Route stream requests directly to stream handler

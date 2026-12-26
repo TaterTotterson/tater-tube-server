@@ -12,7 +12,7 @@ type csoIndex struct {
 	entries []uint32
 }
 
-func csoOffset(entry uint32) int64 {
+func indexedSectorOffset(entry uint32) int64 {
 	return int64(entry&0x7fffffff) * 4
 }
 
@@ -41,14 +41,14 @@ func parseCSO(src io.ReaderAt, length int64) (*csoIndex, error) {
 	for i := range entries {
 		entries[i] = binary.LittleEndian.Uint32(buf[i*4:])
 		if i > 0 {
-			block := csoOffset(entries[i]) - csoOffset(entries[i-1])
+			block := indexedSectorOffset(entries[i]) - indexedSectorOffset(entries[i-1])
 			if block < 4 || block > sectorSize {
 				return nil, ErrUnsupported
 			}
 		}
 	}
-	end := csoOffset(entries[count])
-	if csoOffset(entries[0]) != tableEnd || end > length || length-end > 1027 || entries[count]>>31 != 0 {
+	end := indexedSectorOffset(entries[count])
+	if indexedSectorOffset(entries[0]) != tableEnd || end > length || length-end > 1027 || entries[count]>>31 != 0 {
 		return nil, ErrUnsupported
 	}
 	return &csoIndex{size: int64(size), entries: entries}, nil
@@ -68,8 +68,8 @@ func (r csoReader) ReadAt(out []byte, offset int64) (int, error) {
 		return 0, nil
 	}
 	first, last := int(offset/sectorSize), int((end-1)/sectorSize)
-	begin := csoOffset(r.index.entries[first])
-	compressed := make([]byte, csoOffset(r.index.entries[last+1])-begin)
+	begin := indexedSectorOffset(r.index.entries[first])
+	compressed := make([]byte, indexedSectorOffset(r.index.entries[last+1])-begin)
 	if _, err := r.src.ReadAt(compressed, begin); err != nil {
 		return 0, err
 	}
@@ -77,7 +77,7 @@ func (r csoReader) ReadAt(out []byte, offset int64) (int, error) {
 	var copied int
 	for i := first; i <= last; i++ {
 		a := r.index.entries[i]
-		block := compressed[csoOffset(a)-begin : csoOffset(r.index.entries[i+1])-begin]
+		block := compressed[indexedSectorOffset(a)-begin : indexedSectorOffset(r.index.entries[i+1])-begin]
 		if a>>31 != 0 {
 			n := int(binary.LittleEndian.Uint32(block))
 			if n <= 0 || n > len(block)-4 || len(block)-4-n > 3 {

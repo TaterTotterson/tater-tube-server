@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
+	"github.com/TaterTotterson/tater-tube-server/internal/testsupport/ccifixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -219,6 +220,66 @@ func TestManagedStellarCSOOriginalBackup(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, bytes.Equal(data, restored))
 	require.NoFileExists(t, filepath.Join(root, backupDir, "microsoft/xbox/Disc.CsO"))
+}
+
+func TestManagedSplitXboxCCI(t *testing.T) {
+	if !taterpak.Available() {
+		t.Skip("build the native worker")
+	}
+	root, dir := t.TempDir(), t.TempDir()
+	_, iso := stellarFixture()
+	cut := 33 * ccifixture.SectorSize
+	sources := [][]byte{ccifixture.Encode(iso[:cut]), ccifixture.Encode(iso[cut:])}
+	files := []string{"xbox/Disc.Name.1.CCI", "xbox/Disc.Name.2.cci"}
+	for i, rel := range files {
+		fixture(t, root, rel, string(sources[i]))
+	}
+	fixture(t, root, "xbox/Gap.1.cci", string(sources[0]))
+	fixture(t, root, "xbox/Gap.3.cci", string(sources[1]))
+	fixture(t, root, "xbox/Damaged.1.cci", string(sources[0]))
+	fixture(t, root, "xbox/Damaged.2.cci", "not an Xbox CCI")
+	fixture(t, root, "xbox/Nintendo.cci", strings.Repeat("not an Xbox CCI", 100))
+
+	var l Library
+	defer l.Paks.Close()
+	require.True(t, l.Start(dir, &Settings{Root: root, TaterPak: taterpak.Options{Mode: "fast"}}))
+	d := settle(t, &l)
+	idx, _ := l.Snapshot()
+	require.Len(t, idx.Catalog.Games, 1)
+	require.Equal(t, "Disc.Name", idx.Catalog.Games[0].Title)
+	require.Len(t, idx.Catalog.Games[0].Files, 2)
+	require.NoError(t, l.Manage(t.Context(), dir, ManagementRequest{Action: "manage", System: "xbox", Revision: d.PackingRevision}))
+	d = settle(t, &l)
+	require.Empty(t, d.Packing.Failure)
+	require.Equal(t, 1, d.Packing.Packed)
+	idx, _ = l.Snapshot()
+	game := idx.Catalog.Games[0]
+	require.Equal(t, "Disc.Name.iso", game.Files[0].Name)
+	require.True(t, idx.IsPacked(game.Files[0].ID))
+	archive, err := taterpak.Inspect(t.Context(), root, "xbox/Disc.Name.tpak")
+	require.NoError(t, err)
+	require.EqualValues(t, len(sources[0])+len(sources[1]), archive.Metadata.SourceBytes)
+	reader, _, err := idx.Download(t.Context(), game.Files[0].ID, &l.Paks)
+	require.NoError(t, err)
+	got, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	require.Equal(t, iso, got)
+	for i, rel := range files {
+		require.NoFileExists(t, filepath.Join(root, rel))
+		backup, err := os.ReadFile(filepath.Join(root, backupDir, rel))
+		require.NoError(t, err)
+		require.Equal(t, sources[i], backup)
+	}
+	require.NoError(t, l.Manage(t.Context(), dir, ManagementRequest{Action: "restore", System: "xbox", ID: game.ID, Revision: d.PackingRevision}))
+	d = settle(t, &l)
+	require.Empty(t, d.Packing.Failure)
+	require.NoFileExists(t, filepath.Join(root, "xbox/Disc.Name.tpak"))
+	for i, rel := range files {
+		restored, err := os.ReadFile(filepath.Join(root, rel))
+		require.NoError(t, err)
+		require.Equal(t, sources[i], restored)
+	}
 }
 
 func TestManagedNKitPreservesInput(t *testing.T) {

@@ -251,11 +251,11 @@ void run(int argc, char **argv) {
                 opts.sector_maps = false;
             }
         }
-        // The private input folder contains one file or a same-stem pair.
+        // The private input folder contains one game and its parts.
         Paths files;
         for (const auto &item : fs::directory_iterator(argv[3]))
             files.push_back(item.path());
-        require(files.size() == 1 || files.size() == 2, "Invalid input count");
+        require(!files.empty() && files.size() <= max_cci_parts, "Invalid input count");
         if (any_of(files.begin(), files.end(), switch_package))
             require(opts.switch_keys.is_absolute(),
                     "Switch packing requires TATERPAK_SWITCH_KEYS to point to a readable prod.keys file");

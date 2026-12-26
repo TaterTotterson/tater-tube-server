@@ -78,6 +78,86 @@ bool expand_cso(const Path &source, const Path &iso) {
     return all_of(pad.begin(), pad.end(), [](auto x) { return !x; });
 }
 
+// Xbox CCI v1: https://github.com/Team-Resurgent/libCCI/blob/main/FORMAT.md
+bool is_cci(const Path &file) {
+    if (suffix(file) != ".cci" || fs::file_size(file) < 4)
+        return false;
+    auto src = input(file);
+    return view(read(src, 4)) == "CCIM";
+}
+
+unsigned cci_part(const Path &file) {
+    const auto number = file.stem().extension().u8string();
+    if (number.size() < 2 || number.find_first_not_of("0123456789", 1) != string::npos)
+        return 0;
+    unsigned value = 0;
+    for (size_t i = 1; i < number.size() && value <= max_cci_parts; ++i)
+        value = value * 10 + unsigned(number[i] - '0');
+    return value == 0 ? max_cci_parts + 1 : value;
+}
+
+Path cci_stem(const Path &file) {
+    auto stem = file.stem();
+    if (cci_part(file))
+        stem.replace_extension();
+    return stem;
+}
+
+void expand_cci(const Paths &files, const Path &iso) {
+    constexpr uint64_t sector_size = 2048;
+    constexpr uint64_t header_size = 32;
+    constexpr uint64_t max_image_size = 16ULL << 30;
+    constexpr auto invalid = "Unsupported or damaged Xbox CCI image";
+    auto out = output(iso);
+    uint64_t total = 0;
+    for (const auto &file : files) {
+        const auto bytes = fs::file_size(file);
+        require(bytes >= header_size, invalid);
+        auto src = input(file);
+        const auto header = read(src, header_size);
+        const auto size = le(&header[8], 8), index_offset = le(&header[16], 8);
+        require(view(header).substr(0, 4) == "CCIM" && le(&header[4]) == header_size &&
+                    le(&header[24]) == sector_size && le(&header[28]) == 0x0201 &&
+                    size && size % sector_size == 0 && size <= max_image_size - total &&
+                    index_offset >= header_size && index_offset <= min<uint64_t>(bytes, 0x7fffffffULL * 4) &&
+                    (size / sector_size + 1) * 4 <= bytes - index_offset,
+                invalid);
+        total += size;
+        const auto count = size / sector_size;
+        const auto index = at(src, index_offset, size_t((count + 1) * 4));
+        auto offset = [&](uint64_t i) { return (le(index.data() + i * 4) & 0x7fffffff) * 4; };
+        require(offset(0) == header_size && offset(count) == index_offset, invalid);
+        src.seekg(header_size);
+        array<char, sector_size> decoded{};
+        for (uint64_t i = 0, start = header_size; i < count; ++i) {
+            const auto end = offset(i + 1);
+            require(end > start && end <= start + sector_size, invalid);
+            const auto block_bytes = read(src, size_t(end - start));
+            const bool compressed = (index[i * 4 + 3] & 0x80) != 0;
+            if (compressed) {
+                const auto pad = block_bytes[0];
+                require(pad <= 3 && block_bytes.size() > size_t(1 + pad), invalid);
+                const auto payload = reinterpret_cast<const char *>(block_bytes.data() + 1);
+                const int length = int(block_bytes.size() - 1 - pad);
+                require(LZ4_decompress_safe(payload, decoded.data(), length, decoded.size()) == decoded.size(), invalid);
+                out.write(decoded.data(), decoded.size());
+            } else {
+                require(block_bytes.size() == sector_size, invalid);
+                write(out, block_bytes);
+            }
+            start = end;
+        }
+    }
+    out.close();
+    auto src = input(iso);
+    for (uint64_t base : {0ULL, 0x18300000ULL, 0x0fd90000ULL}) {
+        const auto location = base + 32 * sector_size;
+        if (total >= location + sector_size && xbox_volume(at(src, location, sector_size), total - base))
+            return;
+    }
+    throw runtime_error("Xbox CCI has no complete Xbox disc filesystem");
+}
+
 namespace {
 constexpr uint32_t repetition = 1u << 31;
 struct Run {

@@ -26,6 +26,7 @@ import (
 	"unicode"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
+	"github.com/TaterTotterson/tater-tube-server/internal/xboxdisc"
 )
 
 type Settings struct {
@@ -226,6 +227,10 @@ func short(s string, n int) string {
 }
 func (idx *Index) describe(game *Game, systemDir, rel string, m metadata, images map[string]fs.FileInfo) {
 	base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+	if game.System == "xbox" && ext(rel) == "cci" {
+		stem, _ := xboxdisc.CCIName(rel)
+		base = path.Base(stem)
+	}
 	a := idx.packed[rel]
 	if a != nil {
 		p := a.Metadata
@@ -573,7 +578,7 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 	msu := msuIndex{}
 	images := map[string]fs.FileInfo{}
 	meta := map[string]metadata{}
-	var candidates []string
+	var candidates, numberedCCI []string
 	var archives []string
 	var packages []string
 	packageFiles := map[string][]string{}
@@ -704,6 +709,16 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			}
 			listing.info[rel] = fi
 		}
+		if x == "cci" {
+			_, part := xboxdisc.CCIName(rel)
+			if part != 0 {
+				numberedCCI = append(numberedCCI, rel)
+			}
+			// Nintendo 3DS cartridge images can also use the .cci suffix.
+			if !isXboxCCI(root, rel) {
+				return nil
+			}
+		}
 		// An empty .msu is a valid marker for music-only games.
 		if fi.Size() == 0 && x != "msu" {
 			if (known[x] || packageHeader || packagePart) && fi.ModTime().After(recent) {
@@ -805,6 +820,11 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			// .bin track on its own would introduce unrelated system guesses.
 			if len(a.Members) == 2 && ext(rel) == "bin" {
 				continue
+			}
+			if ext(rel) == "cci" {
+				if _, part := xboxdisc.CCIName(rel); part != 0 {
+					numberedCCI = append(numberedCCI, rel)
+				}
 			}
 			if known[ext(rel)] {
 				candidates = append(candidates, rel)
@@ -968,6 +988,7 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 	}
 	sort.Slice(idx.Folders, func(i, j int) bool { return idx.Folders[i].Path < idx.Folders[j].Path })
 	tracks := map[string]bool{}
+	cciSets := xboxCCISets(numberedCCI, info)
 	for _, rel := range candidates {
 		if err := checkpoint(); err != nil {
 			return nil, err
@@ -989,7 +1010,12 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			idx.Skipped++
 			continue
 		}
-		if !packaged {
+		if parts, numbered := cciSets[rel]; !packaged && id == "xbox" && numbered {
+			if len(parts) == 0 {
+				continue
+			}
+			group = parts
+		} else if !packaged {
 			group, err = idx.bundle(root, rel, info, previous, reuse)
 			if err != nil {
 				idx.Skipped++

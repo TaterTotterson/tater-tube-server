@@ -327,8 +327,11 @@ func (l *Library) manage(ctx, parent context.Context, dir string, idx *Index, id
 		recordID := id
 		g := idx.games[id]
 		if g != nil && p.Operation != "restore" && p.Operation != "discard" {
-			if files := idx.manageable(*g); len(files) == 1 && expandedRel(g.System, files[0]) != files[0] {
-				recordID = hash(idx.Settings.Root + "\x00" + g.System + "\x00" + expandedRel(g.System, files[0]))
+			if files := idx.manageable(*g); len(files) > 0 {
+				output := outputMembers(g.System, files)[0]
+				if output != files[0] {
+					recordID = hash(idx.Settings.Root + "\x00" + g.System + "\x00" + output)
+				}
 			}
 		}
 		rec := records[recordID]

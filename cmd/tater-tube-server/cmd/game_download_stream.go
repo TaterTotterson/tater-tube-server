@@ -13,15 +13,25 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
-func isXboxInstallStreamPath(requestPath string) bool {
-	remainder, ok := strings.CutPrefix(strings.ToLower(path.Clean(requestPath)), "/api/v1/player/games/xbox/")
-	id, action, hasAction := strings.Cut(remainder, "/")
-	return ok && hasAction && id != "" && action == "stream"
+func isGameDownloadStreamPath(requestPath string) bool {
+	clean := strings.ToLower(path.Clean(requestPath))
+	if id, ok := strings.CutPrefix(clean, "/api/v1/player/games/files/"); ok {
+		return id != "" && !strings.Contains(id, "/")
+	}
+	if remainder, ok := strings.CutPrefix(clean, "/api/v1/player/games/xbox/"); ok {
+		id, action, _ := strings.Cut(remainder, "/")
+		return id != "" && action == "stream"
+	}
+	if remainder, ok := strings.CutPrefix(clean, "/api/game-library/taterpak/"); ok {
+		id, format, _ := strings.Cut(remainder, "/")
+		return id != "" && (format == "rom" || format == "tpak")
+	}
+	return false
 }
 
-// Keep Fiber's paired-player middleware and Xbox handler. Copy the resulting
-// stream directly because adaptor.FiberApp buffers Response.Body() in memory.
-func serveXboxInstallStream(w http.ResponseWriter, r *http.Request, app *fiber.App) {
+// Run the same Fiber handlers and authorization middleware as other requests.
+// Copy the stream directly because adaptor.FiberApp buffers Response.Body().
+func serveGameDownloadStream(w http.ResponseWriter, r *http.Request, app *fiber.App) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -68,7 +78,7 @@ func serveXboxInstallStream(w http.ResponseWriter, r *http.Request, app *fiber.A
 			return
 		}
 		if _, err := io.Copy(w, stream); err != nil && r.Context().Err() == nil {
-			slog.WarnContext(r.Context(), "Xbox install stream interrupted", "error", err)
+			slog.WarnContext(r.Context(), "Game download stream interrupted", "path", r.URL.Path, "error", err)
 		}
 		return
 	}

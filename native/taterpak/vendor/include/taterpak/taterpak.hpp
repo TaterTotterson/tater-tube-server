@@ -13,7 +13,7 @@
 namespace taterpak {
 using Path = std::filesystem::path;
 using Paths = std::vector<Path>;
-inline constexpr char version[] = "1.1.2";
+inline constexpr char version[] = "1.1.3";
 inline constexpr unsigned revision = 6;
 inline constexpr std::uint32_t default_block_size = 512u << 10;
 inline constexpr std::uint32_t max_block_size = 64u << 20;
@@ -39,7 +39,7 @@ struct Member {
     std::string name, profile, sha256, reconstruction;
     std::uint64_t size = 0, stored_size = 0;
     std::uint32_t blocks = 0;
-    bool expanded_cso = false;
+    bool expanded_cso = false; // Legacy flag for an expanded Xbox CSO or CCI.
     bool expanded_nsz = false;
     bool expanded_xcz = false;
     std::string original_extension;

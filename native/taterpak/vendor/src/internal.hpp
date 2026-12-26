@@ -107,6 +107,11 @@ Layout identify(const Path &, const string &requested, const Path &cue = {});
 bool valid_profile(const string &);
 bool xbox_volume(const Bytes &, uint64_t size);
 bool expand_cso(const Path &source, const Path &iso);
+constexpr unsigned max_cci_parts = 16;
+bool is_cci(const Path &file);
+unsigned cci_part(const Path &file);
+Path cci_stem(const Path &file);
+void expand_cci(const Paths &files, const Path &iso);
 bool compact_sectors(const Path &source, const Path &dest, Layout &layout);
 void restore_sectors(const Path &compact, ostream &out, uint64_t size);
 void restore_sectors(istream &mapfile, istream &literals, istream &refs, uint64_t bytes,

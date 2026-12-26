@@ -6,8 +6,10 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
+	"github.com/TaterTotterson/tater-tube-server/internal/xboxdisc"
 )
 
 type downloadSource struct {
@@ -30,14 +32,43 @@ func (idx *Index) DownloadFiles(id string) []File {
 	return nil
 }
 
-// XboxDisc resolves only an original Xbox game's indexed disc member.
+// XboxDisc describes the disc served by the install endpoints. On CCI
+// sets the version covers every part, so a changed part invalidates a resume.
 func (idx *Index) XboxDisc(id string) (File, bool) {
 	g := idx.games[id]
-	if g == nil || g.System != "xbox" || len(g.Files) != 1 ||
-		!slices.Contains([]string{"iso", "xiso", "cso"}, ext(g.Files[0].Name)) {
+	if g == nil || g.System != "xbox" || len(g.Files) == 0 {
 		return File{}, false
 	}
-	return g.Files[0], true
+	first := g.Files[0]
+	if ext(first.Name) == "cci" {
+		stem, _ := xboxdisc.CCIName(first.Name)
+		disc := File{ID: first.ID, Name: stem + ".iso"}
+		var versions strings.Builder
+		for _, part := range g.Files {
+			disc.Size += part.Size
+			versions.WriteString(part.ID)
+			versions.WriteByte(0)
+			versions.WriteString(part.Version)
+			versions.WriteByte(0)
+		}
+		disc.Version = hash(versions.String())
+		return disc, true
+	}
+	if len(g.Files) != 1 || !slices.Contains([]string{"iso", "xiso", "cso"}, ext(first.Name)) {
+		return File{}, false
+	}
+	return first, true
+}
+
+// XboxBrowseFiles keeps the original Xbox's one-disc catalog contract.
+// The regular catalog and file download endpoints still expose the real files.
+func (idx *Index) XboxBrowseFiles(game Game) []File {
+	if game.System == "xbox" && len(game.Files) > 0 && ext(game.Files[0].Name) == "cci" {
+		if disc, ok := idx.XboxDisc(game.ID); ok {
+			return []File{disc}
+		}
+	}
+	return game.Files
 }
 
 func (idx *Index) DownloadArchive(ctx context.Context, id string) (io.ReadCloser, File, error) {

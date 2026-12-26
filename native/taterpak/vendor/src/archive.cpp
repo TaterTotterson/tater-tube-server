@@ -1,3 +1,4 @@
+#include <set>
 #include "internal.hpp"
 #include "portable.hpp"
 
@@ -757,7 +758,10 @@ void write_archive(const Path &path, const Bytes &index, const Paths &payloads, 
 Archive pack_one(const Paths &inputs, const Path &target, const Options &opts, PackProgress progress) {
     auto scratch = make_unique<Scratch>();
     Scratch stage(target.parent_path());
-    const bool single = inputs.size() == 1;
+    const bool cci = (opts.profile == "auto" || opts.profile == "xbox") && is_cci(inputs.front());
+    const Paths cci_member = cci ? Paths{inputs.front()} : Paths{};
+    const Paths &members = cci ? cci_member : inputs;
+    const bool single = members.size() == 1;
     Bytes index;
     Paths payloads;
     uint64_t base = 0, source_bytes = 0;
@@ -765,14 +769,14 @@ Archive pack_one(const Paths &inputs, const Path &target, const Options &opts, P
     Path cue;
     auto notify = [&](string_view phase, uint64_t done = 0, uint64_t total = 0) {
         if (progress)
-            progress(phase, done, total, min(payloads.size() + 1, inputs.size()), inputs.size());
+            progress(phase, done, total, min(payloads.size() + 1, members.size()), members.size());
     };
     for (const auto &file : inputs) {
         source_bytes += fs::file_size(file);
         if (suffix(file) == ".cue")
             cue = file;
     }
-    for (const auto &file : inputs) {
+    for (const auto &file : members) {
         notify("preparing");
         auto dir = scratch->path / to_string(payloads.size());
         fs::create_directory(dir);
@@ -784,14 +788,21 @@ Archive pack_one(const Paths &inputs, const Path &target, const Options &opts, P
             original = expand_switch(file, dir, opts.switch_keys);
             flags |= nsz_input;
         }
+        if (cci) {
+            original = dir / "expanded.iso";
+            expand_cci(inputs, original);
+            flags |= xiso;
+        }
         auto layout = identify(original, switch_file ? "auto" : opts.profile, cue);
+        if (cci)
+            layout.profile = "xbox";
         if (switch_file) {
             // XCI normally uses the generic detector layout. Store the Switch
             // profile when the Switch helper is responsible for reconstruction.
             if (suffix(original) == ".xci")
                 layout.profile = "switch";
             require(layout.profile == "switch", "Expected a recognizable Switch package");
-        } else if (opts.profile == "xbox" || opts.profile == "auto") {
+        } else if (!cci && (opts.profile == "xbox" || opts.profile == "auto")) {
             auto iso = dir / "expanded.iso";
             if (expand_cso(file, iso)) {
                 original = iso;
@@ -800,14 +811,15 @@ Archive pack_one(const Paths &inputs, const Path &target, const Options &opts, P
             }
         }
         require(switch_file || layout.profile != "switch", "Use an NSP, XCI, NSZ or XCZ filename for Switch packing");
-        auto filename = flags & xiso ? name(file.filename().replace_extension(".iso")) :
+        auto filename = cci ? cci_stem(file).u8string() + ".iso" :
+                        flags & xiso ? name(file.filename().replace_extension(".iso")) :
                         flags & nsz_input ? name(file.filename().replace_extension(
                             suffix(file) == ".xcz" ? ".xci" : ".nsp")) : name(file);
         validate_name(filename);
         if (extra.empty()) {
             auto metadata = opts.metadata;
-            identify_metadata(metadata, file, layout.profile);
-            extra = portable_index(metadata, inputs, source_bytes, uint64_t(time(nullptr)));
+            identify_metadata(metadata, cci ? fs::u8path(filename) : file, layout.profile);
+            extra = portable_index(metadata, members, source_bytes, uint64_t(time(nullptr)));
         }
         auto size = layout.size;
         Digest sha{};
@@ -964,10 +976,45 @@ static vector<Archive> pack_impl(const Paths &inputs, const Path &folder, const 
         throw invalid_argument("Use a power-of-two block size from 512 KiB through 64 MiB. Larger blocks require Fast load");
     parallelism(opts.threads);
     auto files = select(inputs, true, !single);
+    const bool cci_enabled = opts.profile == "xbox" || opts.profile == "auto";
+    auto cci_key = [](const Path &file) {
+        return file.parent_path() / fs::u8path(lower(cci_stem(file).u8string()));
+    };
+    set<Path> cci_discs, selected(files.begin(), files.end());
+    Paths additional;
+    for (const auto &file : files) {
+        if (!cci_enabled || !is_cci(file) || !cci_part(file) || !cci_discs.insert(cci_key(file)).second)
+            continue;
+        for (const auto &entry : fs::directory_iterator(file.parent_path())) {
+            const auto part = entry.path();
+            if (suffix(part) != ".cci" || !cci_part(part) || cci_key(part) != cci_key(file))
+                continue;
+            require(entry.is_regular_file() && !linked_path(part), "Expected a regular CCI part");
+            require(is_cci(part), "Unsupported or damaged Xbox CCI part");
+            if (selected.insert(part).second)
+                additional.push_back(part);
+        }
+    }
+    if (!additional.empty()) {
+        auto extra = select(additional, true, false);
+        files.insert(files.end(), extra.begin(), extra.end());
+    }
     vector<Paths> jobs;
-    map<Path, size_t> pairs;
+    map<Path, size_t> pairs, cci_jobs;
     Paths targets;
     for (const auto &file : files) {
+        if (cci_enabled && is_cci(file)) {
+            if (cci_part(file)) {
+                auto [it, first] = cci_jobs.emplace(cci_key(file), jobs.size());
+                if (!first) {
+                    jobs[it->second].push_back(file);
+                    continue;
+                }
+            }
+            jobs.push_back({file});
+            targets.push_back(fs::absolute(folder) / fs::u8path(cci_stem(file).u8string() + ".tpak"));
+            continue;
+        }
         if (suffix(file) == ".bin" || suffix(file) == ".cue") {
             auto [it, first] = pairs.emplace(file.parent_path() / file.stem(), jobs.size());
             if (!first) {
@@ -981,8 +1028,16 @@ static vector<Archive> pack_impl(const Paths &inputs, const Path &folder, const 
         jobs.push_back({file});
         targets.push_back(fs::absolute(folder) / file.filename().replace_extension(".tpak"));
     }
+    for (const auto &[key, i] : cci_jobs) {
+        auto &parts = jobs[i];
+        require(parts.size() <= max_cci_parts, "Too many Xbox CCI parts");
+        sort(parts.begin(), parts.end(), [](const Path &a, const Path &b) { return cci_part(a) < cci_part(b); });
+        for (size_t part = 0; part < parts.size(); ++part)
+            require(cci_part(parts[part]) == part + 1, "Xbox CCI parts must start at 1 with no gaps or duplicates");
+        targets[i] = fs::absolute(folder) / fs::u8path(cci_stem(parts.front()).u8string() + ".tpak");
+    }
     if (single && jobs.size() != 1)
-        throw invalid_argument("Supply one game or a matching BIN/CUE pair");
+        throw invalid_argument("Supply one game, matching BIN/CUE files, or an Xbox CCI set");
     auto keys = opts.switch_keys;
     if (any_of(files.begin(), files.end(), switch_package))
         keys = switch_packing_keys(keys);

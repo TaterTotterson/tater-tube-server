@@ -119,9 +119,9 @@ Add and scan your game folders, then pair the updated Tater Tube Retro app
 on your console. Both consoles download games from the server over HTTP.
 
 - **Original Xbox** uses **Game Center → Xbox Games** to install compatible
-  ISO, XISO and CSO disc images, including images stored in TPAKs. Retro shows
-  install progress, resumes interrupted downloads, and launches from the hard
-  drive. [Xbox Download & Play](docs/GAME-LIBRARY.md#xbox-download--play)
+  ISO, XISO, CSO and CCI disc images, including split CCIs and images stored in
+  TPAKs. Retro shows install progress, resumes interrupted downloads, and
+  launches from the hard drive. [Xbox Download & Play](docs/GAME-LIBRARY.md#xbox-download--play)
 - **Xbox 360** uses **Xbox 360 Games** to install complete Games on Demand
   packages to the internal drive. After the download finishes, launch the
   game in Aurora. [Xbox 360 Downloads](docs/GAME-LIBRARY.md#xbox-360-downloads)

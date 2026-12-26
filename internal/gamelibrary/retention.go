@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/taterpak"
+	"github.com/TaterTotterson/tater-tube-server/internal/xboxdisc"
 	"github.com/gofrs/flock"
 	"github.com/google/uuid"
 )
@@ -206,6 +207,9 @@ func expandedRel(system, rel string) string {
 		return strings.TrimSuffix(rel, path.Ext(rel)) + ".nsp"
 	case system == "switch" && ext(rel) == "xcz":
 		return strings.TrimSuffix(rel, path.Ext(rel)) + ".xci"
+	case system == "xbox" && ext(rel) == "cci":
+		stem, _ := xboxdisc.CCIName(rel)
+		return stem + ".iso"
 	case system == "xbox" && ext(rel) == "cso":
 		return strings.TrimSuffix(rel, path.Ext(rel)) + ".iso"
 	case ext(rel) == "chd":
@@ -231,7 +235,7 @@ func chdOutput(system string) string {
 }
 
 func outputMembers(system string, files []string) []string {
-	if len(files) != 1 {
+	if len(files) != 1 && !(system == "xbox" && ext(files[0]) == "cci") {
 		return files
 	}
 	rel := expandedRel(system, files[0])
@@ -274,7 +278,8 @@ func (idx *Index) convert(ctx context.Context, dir string, g Game, prior managed
 		return err
 	}
 	defer tx.finish(&result)
-	target := targetName(files[0])
+	outputs := outputMembers(g.System, files)
+	target := targetName(outputs[0])
 	if _, err = tx.root.Lstat(target); err == nil {
 		return errUnchanged
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -286,14 +291,10 @@ func (idx *Index) convert(ctx context.Context, dir string, g Game, prior managed
 			return errChanged
 		}
 	}
-	outputs := outputMembers(g.System, files)
 	converted := outputs[0] != files[0]
 	chd := converted && ext(files[0]) == "chd"
 	var sources []taterpak.Member
 	if converted {
-		if len(files) != 1 {
-			return fs.ErrInvalid
-		}
 		directory, err := tx.root.Open(path.Dir(files[0]))
 		if err != nil {
 			return err
@@ -310,11 +311,13 @@ func (idx *Index) convert(ctx context.Context, dir string, g Game, prior managed
 				}
 			}
 		}
-		fi, digest, err := tx.fingerprint(ctx, files[0], g.Files[0].Size)
-		if err != nil || version(fi) != g.Files[0].Version {
-			return errChanged
+		for i, rel := range files {
+			fi, digest, err := tx.fingerprint(ctx, rel, g.Files[i].Size)
+			if err != nil || version(fi) != g.Files[i].Version {
+				return errChanged
+			}
+			sources = append(sources, taterpak.Member{Name: path.Base(rel), Size: fi.Size(), SHA256: digest})
 		}
-		sources = []taterpak.Member{{Name: path.Base(files[0]), Size: fi.Size(), SHA256: digest}}
 	}
 	cfg.TaterPak.Directory = tx.scratch
 	stage, err := tx.root.OpenRoot(tx.work)

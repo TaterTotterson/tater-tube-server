@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/xboxdisc"
 	"github.com/google/uuid"
 )
 
@@ -42,7 +43,11 @@ func PackCHD(ctx context.Context, root, file, format string, out *os.Root, optio
 
 func pack(ctx context.Context, root string, files []string, out *os.Root, options Options, meta Metadata,
 	chdFormat string, report PackReporter) (int64, int64, error) {
-	if len(files) < 1 || len(files) > 2 {
+	if len(files) < 1 {
+		return 0, 0, fs.ErrInvalid
+	}
+	cci := (meta.System == "" || meta.System == "xbox") && strings.EqualFold(path.Ext(files[0]), ".cci")
+	if len(files) > 2 && (!cci || len(files) > xboxdisc.MaxCCIParts) {
 		return 0, 0, fs.ErrInvalid
 	}
 	var keys string
@@ -59,7 +64,11 @@ func pack(ctx context.Context, root string, files []string, out *os.Root, option
 	} else if strings.EqualFold(path.Ext(files[0]), ".nup") {
 		system = "switch2"
 	}
-	target := strings.TrimSuffix(files[0], path.Ext(files[0])) + ".tpak"
+	stem := strings.TrimSuffix(files[0], path.Ext(files[0]))
+	if cci {
+		stem, _ = xboxdisc.CCIName(files[0])
+	}
+	target := stem + ".tpak"
 	if !fs.ValidPath(target) {
 		return 0, 0, fs.ErrInvalid
 	}

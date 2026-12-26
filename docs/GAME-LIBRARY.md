@@ -227,14 +227,16 @@ MiSTer uses its own menu and cores. Each SMB share has its own switch and login.
 
 ### Xbox and Xbox 360 in Game Library
 
-Game Library recognizes ISO, XISO and CSO files under Xbox folders such as
-`microsoft/xbox/iso`. PSP also uses CSO. If the folder name
-doesn't identify the system, choose **Xbox** or **PSP** under **Systems**.
-The server lists existing CSOs and offers them for download. Managed TaterPak
-packing accepts single-part Stellar v2 Xbox CSOs, expands them to ISO for
-compression and serves the ISO from the TPAK. With backups enabled, the exact
-CSO is kept and **Restore originals** puts it back. Without a backup, restore
-produces the ISO. Unsupported Xbox CSOs and PSP CSOs remain unchanged.
+Game Library recognizes ISO, XISO, Stellar v2 CSO and Repackinator CCI images
+under Xbox folders such as `microsoft/xbox/iso`. Keep numbered CCI parts such
+as `Game.1.cci` and `Game.2.cci` together in the same folder. Game Library
+lists the set as one game. PSP also uses CSO. If the folder name doesn't
+identify the system, choose **Xbox** or **PSP** under **Systems**.
+
+Managed TaterPak packing expands supported Xbox CSOs and CCIs to ISO before
+compression. With backups enabled, **Restore originals** puts back the exact
+CSO or all original CCI parts. Without a backup, restore produces the ISO.
+PSP CSOs are kept in their original format.
 
 Xbox 360 has its own system entry. The scanner recognizes ISO images and
 extensionless LIVE packages in `000D0000` (Arcade) and `00007000` (Games on
@@ -252,8 +254,9 @@ Add-ons, saves and title updates are excluded from package detection.
    Retro installs the game on the Xbox hard drive and launches it when ready.
    Select the game again to resume an interrupted install or play a finished one.
 
-This works with compatible ISO, XISO and Stellar v2 CSO images, including Xbox
-images inside TPAKs. Each extracted file must fit FATX’s per-file limit.
+This works with compatible ISO, XISO, Stellar v2 CSO and Repackinator CCI
+images, including Xbox images inside TPAKs. Each extracted file must fit
+FATX’s per-file limit.
 If the Xbox needs more space for a game, Retro removes its least recently
 played installs until the game fits.
 

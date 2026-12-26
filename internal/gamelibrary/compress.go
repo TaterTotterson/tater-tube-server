@@ -56,7 +56,7 @@ func (cfg Settings) checkCache() error {
 
 // Skip unsupported multi-track sets rather than publish a partial game.
 func (idx *Index) packFiles(g Game) []string {
-	if len(g.Files) < 1 || len(g.Files) > 2 {
+	if len(g.Files) < 1 {
 		return nil
 	}
 	var rels []string
@@ -68,6 +68,12 @@ func (idx *Index) packFiles(g Game) []string {
 		rels = append(rels, e.rel)
 	}
 	first := rels[0]
+	if g.System == "xbox" && ext(first) == "cci" {
+		return rels
+	}
+	if len(rels) > 2 {
+		return nil
+	}
 	if len(rels) == 2 {
 		if ext(first) != "cue" || ext(rels[1]) != "bin" || strings.TrimSuffix(first, path.Ext(first)) != strings.TrimSuffix(rels[1], path.Ext(rels[1])) {
 			return nil

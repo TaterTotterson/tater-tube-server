@@ -61,6 +61,6 @@ var Systems = []System{
 	{"doom", "Doom", []string{"Doom", "DOOM", "PrBoom"}, []string{"wad", "iwad", "zip", "7z"}},
 	{"quake", "Quake", []string{"Quake", "TyrQuake"}, []string{"pak", "zip", "7z"}},
 	{"gamecube", "GameCube (ports)", []string{"GameCube", "Nintendo GameCube", "GC"}, []string{"iso", "gcm", "ciso", "gcz", "nfs", "rvz", "wbfs", "wia", "tgc"}},
-	{"xbox", "Xbox", []string{"Xbox Original", "Original Xbox", "Microsoft Xbox", "Xbox (ports)", "Stellar NetISO"}, []string{"iso", "xiso", "cso"}},
+	{"xbox", "Xbox", []string{"Xbox Original", "Original Xbox", "Microsoft Xbox", "Xbox (ports)", "Stellar NetISO"}, []string{"iso", "xiso", "cso", "cci"}},
 	{"xbox360", "Xbox 360", []string{"Microsoft Xbox 360", "X360"}, []string{"iso"}},
 }

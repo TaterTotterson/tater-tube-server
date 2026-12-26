@@ -59,7 +59,7 @@ Select an entire system row to open its games. **Back to systems** returns to th
 
 - **.tpak** downloads the stored archive.
 - **ROM** downloads the game in its playable format. A multi-file game has a **ZIP** button instead, so a BIN/CUE pair arrives together with its relative names intact.
-- **Restore** changes the server library. After confirmation, the server verifies the restored files before removing the corresponding archive. Existing destinations block restoration. With a managed backup, an expanded Stellar CSO restores as the exact original CSO. Without a backup, it restores as ISO.
+- **Restore** changes the server library. After confirmation, the server verifies the restored files before removing the corresponding archive. Existing destinations block restoration. With a managed backup, Restore brings back the exact Xbox CSO or all original CCI parts. Without a backup, it restores the ISO.
 
 Downloads leave the ROM library, backups and management history unchanged. The server streams them through the dashboard's normal access controls. A multi-file download uses ZIP storage without a second compression pass.
 
@@ -70,9 +70,10 @@ of a BIN/CUE pair. Each download finishes only after the restored file's
 checksum matches. The Xbox and Xbox 360 installers also read eligible disc and
 package members by block when they need to jump to a specific offset.
 
-Game Library lists Xbox CSOs and Xbox 360 LIVE packages separately. Managed
-packing can convert supported Stellar v2 Xbox CSOs to ISO. A Games on Demand
-set can be served from separately packed header and data files in the original
+Managed packing converts supported Stellar v2 CSOs and Repackinator CCIs to
+ISO before compression. Keep numbered CCI parts together to pack them as one
+disc. Xbox 360 Games on Demand sets can be served from separately packed
+header and data files in the original
 folders. For a split Xbox 360 package, the ZIP includes its header and matching
 data parts. See [Xbox 360 Downloads](docs/GAME-LIBRARY.md#xbox-360-downloads)
 for the folder layout.
@@ -142,7 +143,7 @@ A writable local cache reduces network traffic.
 
 Wait for file transfers to finish before starting a packing job. The [Game Library scan](docs/GAME-LIBRARY.md#game-library-scans) discovers new files. After packing or restoring, the server refreshes the affected folders.
 
-Managed packing accepts supported raw games, NSZ/XCZ, Stellar Xbox CSOs, standalone CHDs, `.nkit.iso` and matching same-stem BIN/CUE pairs. It skips other existing archives, compressed containers such as ZIP and unsupported sets. NKit stays in its supplied form and restores byte for byte. The server reopens and decodes the archive, checks member names, sizes and SHA-256 hashes, and keeps the original if verification fails. For expanded containers, the server checks the original source separately from the archived files. A verified TPAK becomes the active library copy even if it uses as much space as the original or more. Leave room for staging files and the new archive even in delete mode.
+Managed packing accepts supported raw games, NSZ/XCZ, Stellar Xbox CSOs, Repackinator CCIs, standalone CHDs, `.nkit.iso` and matching same-stem BIN/CUE pairs. It skips other existing archives, compressed containers such as ZIP and unsupported sets. NKit stays in its supplied form and restores byte for byte. The server reopens and decodes the archive, checks member names, sizes and SHA-256 hashes, and keeps the original if verification fails. For expanded containers, the server checks the original source separately from the archived files. A verified TPAK becomes the active library copy even if it uses as much space as the original or more. Leave room for staging files and the new archive even in delete mode.
 
 ## Restore and manage backups
 

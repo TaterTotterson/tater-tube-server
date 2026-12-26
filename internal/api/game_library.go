@@ -184,7 +184,7 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 				if system != "" && game.System != system {
 					continue
 				}
-				row := gamelibrary.Game{ID: game.ID, System: game.System, Files: game.Files}
+				row := gamelibrary.Game{ID: game.ID, System: game.System, Files: idx.XboxBrowseFiles(game)}
 				if system != "" {
 					row.Title, row.Genre, row.Art = game.Title, game.Genre, game.Art
 				}

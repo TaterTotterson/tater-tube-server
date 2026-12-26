@@ -48,13 +48,26 @@ func TestLoopbackOnly(t *testing.T) {
 	}
 }
 
-func TestXboxInstallHTTPServerStreamsBeforeEOF(t *testing.T) {
+func TestHTTPServerStreamsGameDownloadsBeforeEOF(t *testing.T) {
 	if strconv.IntSize < 64 {
 		t.Skip("multi-gigabyte fixed HTTP lengths require a 64-bit server")
 	}
-	const route = "/api/v1/player/games/xbox/:id/stream"
-	const requestPath = "/api/v1/player/games/xbox/fixture/stream?version=sample&offset=0"
-	advertisedSize := int64(1)<<32 + 128
+	for _, test := range []struct {
+		name, route, requestPath string
+		size                     int64
+	}{
+		{"Xbox install", "/api/v1/player/games/xbox/:id/stream", "/api/v1/player/games/xbox/fixture/stream?version=sample&offset=0", int64(1)<<32 + 128},
+		{"Game Center ROM", "/api/v1/player/games/files/:id", "/api/v1/player/games/files/fixture?version=sample&offset=0", 543878832},
+		{"TaterPak dashboard ZIP", "/api/game-library/taterpak/:id/:format", "/api/game-library/taterpak/fixture/rom?version=sample&offset=0", -1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testHTTPGameDownloadStream(t, test.route, test.requestPath, test.size)
+		})
+	}
+}
+
+func testHTTPGameDownloadStream(t *testing.T, route, requestPath string, advertisedSize int64) {
+	t.Helper()
 	first := bytes.Repeat([]byte{0x5a}, 8192)
 	stayOpen := make(chan struct{})
 	app := fiber.New()
@@ -72,7 +85,7 @@ func TestXboxInstallHTTPServerStreamsBeforeEOF(t *testing.T) {
 				<-stayOpen
 			}
 		}()
-		c.Set("X-Tater-Output", "xbox-install-v1")
+		c.Set("X-Tater-Output", "game-download-fixture")
 		return c.SendStream(reader, int(advertisedSize))
 	})
 
@@ -98,7 +111,7 @@ func TestXboxInstallHTTPServerStreamsBeforeEOF(t *testing.T) {
 	require.NoError(t, err)
 	defer response.Body.Close()
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.Equal(t, "xbox-install-v1", response.Header.Get("X-Tater-Output"))
+	require.Equal(t, "game-download-fixture", response.Header.Get("X-Tater-Output"))
 	require.Equal(t, advertisedSize, response.ContentLength)
 	got := make([]byte, len(first))
 	_, err = io.ReadFull(response.Body, got)
