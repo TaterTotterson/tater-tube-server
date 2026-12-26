@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -190,6 +191,9 @@ func (h *OverTheAirHandler) serveXbox(w http.ResponseWriter, r *http.Request, ff
 	}
 	cmd := exec.CommandContext(r.Context(), ffmpeg, args...)
 	cmd.Stdin = source
+	cmd.WaitDelay = 2 * time.Second
+	var stderr limitedBuffer
+	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		http.Error(w, "FFmpeg unavailable", http.StatusServiceUnavailable)
@@ -197,7 +201,16 @@ func (h *OverTheAirHandler) serveXbox(w http.ResponseWriter, r *http.Request, ff
 	}
 	w.Header().Set("Content-Type", "video/x-msvideo")
 	w.Header().Set("X-Tater-Output", format)
-	_, _ = io.Copy(w, out)
+	written, streamErr := io.Copy(w, out)
+	clientGone := r.Context().Err() != nil
+	if streamErr != nil {
+		cancel()
+	}
+	waitErr := cmd.Wait()
 	cancel()
-	_ = cmd.Wait()
+	if !clientGone {
+		slog.Warn("Over The Air console stream ended", "channel", q.Get("channel"),
+			"bytes", written, "stream_error", streamErr, "ffmpeg_error", waitErr,
+			"ffmpeg_stderr", stderr.String())
+	}
 }

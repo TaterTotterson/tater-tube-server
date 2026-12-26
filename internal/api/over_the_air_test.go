@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os/exec"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,6 +23,80 @@ import (
 )
 
 const overTheAirTestToken = "test-ota-player"
+
+func TestOverTheAirViewerSurvivesTranscoderReadPause(t *testing.T) {
+	// A console can pause reading tuner packets while FFmpeg drains a video
+	// frame. A short burst must remain available when it resumes.
+	payload := bytes.Repeat([]byte{0x47}, 188*64*192)
+	station := overTheAirStation{tuner: netip.MustParseAddr("192.168.1.40"), channel: "3.1"}
+	var feeds overTheAirFeeds
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	viewer, err := feeds.subscribe(t.Context(), station, func(context.Context) (io.ReadCloser, error) {
+		return reader, nil
+	})
+	require.NoError(t, err)
+	defer viewer.release()
+	finished := make(chan error, 1)
+	go func() {
+		_, err := writer.Write(payload)
+		_ = writer.CloseWithError(err)
+		finished <- err
+	}()
+	// Let the tuner producer finish before the transcoder starts reading.
+	select {
+	case err := <-finished:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("tuner producer did not finish")
+	}
+	got, err := io.ReadAll(viewer)
+	require.NoError(t, err)
+	require.Equal(t, payload, got)
+}
+
+func TestOverTheAirConsoleStreamProducesAVI(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg required")
+	}
+	fixture := filepath.Join(t.TempDir(), "channel.ts")
+	command := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+		"-t", "1", "-c:v", "mpeg2video", "-c:a", "mp2", "-f", "mpegts", fixture)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("create tuner fixture: %v: %s", err, output)
+	}
+	tuner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/auto/v3.1" {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, fixture)
+	}))
+	defer tuner.Close()
+	cfg := config.DefaultConfig(t.TempDir())
+	cfg.OverTheAir.HDHomeRunAddress = "192.168.1.40"
+	cfg.Transcoding.FFmpegPath = ffmpeg
+	cfg.Players.Paired = []config.PlayerConfig{{ID: "retro", TokenHash: hashTaterSecret(overTheAirTestToken)}}
+	handler := NewOverTheAirHandler(func() *config.Config { return cfg }, nil)
+	handler.resolve = func(_ context.Context, ip netip.Addr) netip.Addr { return ip }
+	handler.http.Transport = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, tuner.Listener.Addr().String())
+	}}
+	req := httptest.NewRequest(http.MethodGet,
+		OverTheAirStreamPath+"?channel=3.1&retro_output=xbox-avi-v1&retro_quality=dvd&retro_display=wide", nil)
+	req.Header.Set("Authorization", "Bearer "+overTheAirTestToken)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Equal(t, xboxDVDWide, response.Header().Get("X-Tater-Output"))
+	require.True(t, bytes.HasPrefix(response.Body.Bytes(), []byte("RIFF")))
+	require.Contains(t, response.Body.String(), "movi")
+	require.Contains(t, response.Body.String(), "00dc")
+}
 
 func TestOverTheAirViewersShareOneTunerPerStation(t *testing.T) {
 	var starts, active atomic.Int32

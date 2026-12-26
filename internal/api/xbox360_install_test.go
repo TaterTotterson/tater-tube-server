@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,9 +24,9 @@ import (
 )
 
 func TestXbox360InstallAPI(t *testing.T) {
-	for _, format := range []string{"raw", "tpak"} {
+	for _, format := range []string{"raw", "tpak", "managed"} {
 		t.Run(format, func(t *testing.T) {
-			if format == "tpak" && !taterpak.Available() {
+			if format != "raw" && !taterpak.Available() {
 				t.Skip("build taterpak-worker for Xbox 360 archive delivery")
 			}
 			root := t.TempDir()
@@ -67,9 +69,18 @@ func TestXbox360InstallAPI(t *testing.T) {
 			defer s.games.Paks.Close()
 			app := fiber.New()
 			s.setupGamePlayers(app.Group("/api"))
+			app.Get("/game-library/taterpak/:id/:format", s.handleGameDownload)
 			require.True(t, s.games.Start(s.gameDir(), &gamelibrary.Settings{Root: root, OnlineCovers: true}))
 			require.Eventually(t, func() bool { return !s.games.Dashboard().Running }, 5*time.Second, time.Millisecond)
 			require.Empty(t, s.games.Dashboard().Failure)
+			if format == "managed" {
+				require.NoError(t, s.games.Manage(t.Context(), s.gameDir(), gamelibrary.ManagementRequest{
+					Action: "manage", System: "xbox360", Revision: s.games.Dashboard().PackingRevision,
+				}))
+				require.Eventually(t, func() bool { return !s.games.Dashboard().Packing.Running }, 5*time.Second, time.Millisecond)
+				require.Empty(t, s.games.Dashboard().Packing.Failure)
+				require.Equal(t, 1, s.games.Dashboard().Packing.Packed)
+			}
 
 			get := func(route, token string, status int) ([]byte, http.Header) {
 				t.Helper()
@@ -128,6 +139,31 @@ func TestXbox360InstallAPI(t *testing.T) {
 			require.Equal(t, disc[xbox360ChunkSize:], got)
 			got, _ = get(base+"&part=2&offset=0", "test", 200)
 			require.Equal(t, trailer, got)
+			if format == "managed" {
+				req := httptest.NewRequest("GET", "/game-library/taterpak/"+game.ID+"/tpak", nil)
+				res, err := app.Test(req, 5000)
+				require.NoError(t, err)
+				defer res.Body.Close()
+				require.Equal(t, http.StatusOK, res.StatusCode)
+				require.Equal(t, "application/zip", res.Header.Get("Content-Type"))
+				blob, err := io.ReadAll(res.Body)
+				require.NoError(t, err)
+				z, err := zip.NewReader(bytes.NewReader(blob), int64(len(blob)))
+				require.NoError(t, err)
+				require.Len(t, z.File, len(members))
+				for i, member := range members {
+					rel := strings.TrimPrefix(member.name, filepath.ToSlash(filepath.Dir(packagePath))+"/") + ".tpak"
+					require.Equal(t, rel, z.File[i].Name)
+					f, err := z.File[i].Open()
+					require.NoError(t, err)
+					payload, err := io.ReadAll(f)
+					require.NoError(t, f.Close())
+					require.NoError(t, err)
+					want, err := out.ReadFile(member.name + ".tpak")
+					require.NoError(t, err)
+					require.Equal(t, want, payload)
+				}
+			}
 		})
 	}
 }

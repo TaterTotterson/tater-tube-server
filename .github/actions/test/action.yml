@@ -32,6 +32,11 @@ runs:
         make build-taterpak
         printf 'TATERPAK_WORKER=%s\n' "$GITHUB_WORKSPACE/build/taterpak/taterpak-worker" >> "$GITHUB_ENV"
 
+    - name: Test Xbox 360 ISO converter
+      if: runner.os == 'Linux'
+      shell: bash
+      run: cargo test --locked --manifest-path native/iso2god/Cargo.toml --test trim_iso
+
     - name: Tests
       shell: bash
       run: |

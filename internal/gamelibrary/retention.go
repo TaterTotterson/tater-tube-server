@@ -261,6 +261,12 @@ func (idx *Index) convert(ctx context.Context, dir string, g Game, prior managed
 	if prior.ID != "" && !prior.Restored && !prior.unavailable {
 		return errors.New("there is an existing management record for this game")
 	}
+	if g.System == "xbox360" {
+		if len(g.Files) == 1 && ext(g.Files[0].Name) == "iso" {
+			return idx.packXbox360ISO(ctx, dir, g, prior, save, report)
+		}
+		return idx.packGoD(ctx, dir, g, prior, files, save, report)
+	}
 	cfg := idx.Settings
 	if slices.ContainsFunc(files, taterpak.IsSwitchPackage) {
 		keys, err := resolveSwitchKeys(dir)
@@ -428,6 +434,9 @@ func (idx *Index) convert(ctx context.Context, dir string, g Game, prior managed
 }
 
 func (idx *Index) recoverGame(ctx context.Context, dir string, rec managedGame, restore bool, save func(managedGame) error) (result error) {
+	if len(rec.GoDArchives) > 0 {
+		return idx.recoverGoD(ctx, dir, rec, restore, save)
+	}
 	if !safe(rec.Archive) || ext(rec.Archive) != "tpak" || strings.HasPrefix(rec.Archive, ".") {
 		return fs.ErrInvalid
 	}

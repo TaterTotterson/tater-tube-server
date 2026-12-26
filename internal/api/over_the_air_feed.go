@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/netip"
 	"sync"
 	"time"
@@ -79,7 +80,9 @@ func (h *overTheAirFeeds) subscribe(ctx context.Context, station overTheAirStati
 			h.active[station] = feed
 			go h.run(sourceCtx, station, feed, open)
 		}
-		chunks := make(chan []byte, 96)
+		// A native console's transcoder can pause input while its video output
+		// drains. Give that viewer several seconds of tuner data to catch up.
+		chunks := make(chan []byte, 512)
 		feed.viewers[chunks] = struct{}{}
 		h.mu.Unlock()
 
@@ -130,14 +133,22 @@ func (h *overTheAirFeeds) run(ctx context.Context, station overTheAirStation, fe
 	defer body.Close()
 
 	const readTimeout = 15 * time.Second
-	watchdog := time.AfterFunc(readTimeout, feed.cancel)
+	watchdog := time.AfterFunc(readTimeout, func() {
+		if ctx.Err() == nil {
+			slog.Warn("Over The Air tuner stopped sending data", "tuner", station.tuner,
+				"channel", station.channel, "timeout", readTimeout)
+			feed.cancel()
+		}
+	})
 	defer watchdog.Stop()
+	var received int64
 	for ctx.Err() == nil {
 		// MPEG-TS packets are 188 bytes. A small batch keeps joining viewers
 		// close to the live edge without making the source wait on their clocks.
 		data := make([]byte, 188*64)
 		n, err := io.ReadFull(body, data)
 		if n != 0 {
+			received += int64(n)
 			watchdog.Reset(readTimeout)
 			h.mu.Lock()
 			for viewer := range feed.viewers {
@@ -145,6 +156,8 @@ func (h *overTheAirFeeds) run(ctx context.Context, station overTheAirStation, fe
 				case viewer <- data[:n]:
 				default:
 					// A stalled viewer cannot hold up the other players.
+					slog.Warn("Over The Air viewer fell behind tuner feed", "tuner", station.tuner,
+						"channel", station.channel, "buffered_chunks", cap(viewer))
 					close(viewer)
 					delete(feed.viewers, viewer)
 				}
@@ -155,6 +168,10 @@ func (h *overTheAirFeeds) run(ctx context.Context, station overTheAirStation, fe
 			h.mu.Unlock()
 		}
 		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("Over The Air tuner feed ended", "tuner", station.tuner,
+					"channel", station.channel, "bytes", received, "error", err)
+			}
 			return
 		}
 	}

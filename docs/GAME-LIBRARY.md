@@ -268,17 +268,24 @@ title, keep the original package header in `00007000` and its `Data0000`,
 Retro reads the package's title ID for the install path, so the library's
 outer folder can use a readable game name.
 
-The header and individual data files can also be independent `.tpak`
-archives in their original folders. Each archive must restore the original
-filename. Scans accept a mix of raw and packed members and use the restored
-sizes to check that the set is complete. TaterPak's managed packing job
-still handles other compatible formats separately.
+The TaterPak dashboard packs a complete, unpacked GoD set as one game. It
+writes one `.tpak` per header or data part in its original directory.
+Restore works on the complete set, and the dashboard exports its archives as
+a ZIP that preserves the folder layout. Scans also accept existing sets that
+mix loose and individually packed members. Xbox 360 ISOs are eligible for
+managed packing when the bundled `tater-iso2god` converter is available. The
+server stages the ISO, trims unused XDVDFS space, converts it to a GoD
+header and data set, verifies each TPAK, then publishes the archives under
+a game folder. The Xbox 360 player catalog lists complete GoD sets,
+including packed sets, and does not list the ISO. With **Delete originals**
+off, the ISO stays in the library and the dashboard marks it **GoD ready**.
+With that option on, the ISO is removed after the archives and management
+record are saved.
 
 After scanning, pair Retro for Xbox 360 and choose a title in **Xbox 360 Games**.
-Retro downloads it to the internal drive, resumes interrupted transfers, and
-reports when it is ready to launch from Aurora. Installs use their normal
-`Content/0000000000000000/<TitleID>/00007000` layout. Retro can free space by
-removing its least recently used installs on that drive.
+Retro downloads it to the internal drive or an available USB drive and
+resumes interrupted transfers. Installs use their normal
+`Content/0000000000000000/<TitleID>/00007000` layout.
 
 ### Super Famicom MSU-1
 

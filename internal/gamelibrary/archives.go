@@ -77,7 +77,7 @@ func (idx *Index) DownloadArchive(ctx context.Context, id string) (io.ReadCloser
 		return nil, File{}, fs.ErrNotExist
 	}
 	r, ok := idx.managed.records[id]
-	if !ok || r.Restored || r.unavailable {
+	if !ok || r.Restored || r.unavailable || len(r.GoDArchives) > 0 {
 		return nil, File{}, fs.ErrNotExist
 	}
 	rel := idx.files[g.Files[0].ID].rel
@@ -97,6 +97,40 @@ func (idx *Index) DownloadArchive(ctx context.Context, id string) (io.ReadCloser
 		return nil, File{}, err
 	}
 	return f, File{Name: path.Base(a.Rel), Size: a.Source.Size()}, nil
+}
+
+func (idx *Index) DownloadGoDArchives(id string) []File {
+	g := idx.games[id]
+	if g == nil || idx.managed == nil {
+		return nil
+	}
+	r := idx.managed.records[id]
+	if r.Restored || r.unavailable || len(r.GoDArchives) == 0 || !idx.packedGoD(*g) {
+		return nil
+	}
+	files := slices.Clone(g.Files)
+	for i, file := range files {
+		rel := idx.files[file.ID].rel
+		if a := idx.packed[rel]; a != nil {
+			files[i].Size = a.Source.Size()
+		} else {
+			files[i].Size = idx.cachedPaks[rel].Stored
+		}
+		files[i].Name = targetName(file.Name)
+	}
+	return files
+}
+
+func (idx *Index) OpenGoDArchive(ctx context.Context, id string) (io.ReadCloser, File, error) {
+	e, a, err := idx.resolveDownload(ctx, id)
+	if err != nil {
+		return nil, File{}, err
+	}
+	if a == nil || len(a.Members) != 1 || a.Members[0].Name != path.Base(e.rel) {
+		return nil, File{}, fs.ErrNotExist
+	}
+	f, err := a.OpenArchive()
+	return f, File{Name: path.Base(targetName(e.rel)), Size: a.Source.Size()}, err
 }
 
 func (idx *Index) IsPacked(id string) bool {

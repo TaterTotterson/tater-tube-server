@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -35,8 +36,18 @@ func (s *Server) handleGameDownload(c *fiber.Ctx) error {
 		c.Set("Content-Type", kind)
 		c.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(name)}))
 	}
+	open := func(id string) (io.ReadCloser, gamelibrary.File, error) {
+		return idx.StreamDownload(ctx, id, &s.games.Paks)
+	}
 	switch c.Params("format") {
 	case "tpak":
+		if archives := idx.DownloadGoDArchives(id); len(archives) > 0 {
+			files = archives
+			open = func(id string) (io.ReadCloser, gamelibrary.File, error) {
+				return idx.OpenGoDArchive(ctx, id)
+			}
+			break
+		}
 		f, meta, err := idx.DownloadArchive(ctx, id)
 		if err != nil {
 			return c.SendStatus(404)
@@ -48,7 +59,7 @@ func (s *Server) handleGameDownload(c *fiber.Ctx) error {
 		return c.SendStatus(404)
 	}
 
-	first, meta, err := idx.StreamDownload(ctx, files[0].ID, &s.games.Paks)
+	first, meta, err := open(files[0].ID)
 	if err != nil {
 		return RespondServiceUnavailable(c, "Could not open the game", "Rescan the library and check the game or archive")
 	}
@@ -70,14 +81,18 @@ func (s *Server) handleGameDownload(c *fiber.Ctx) error {
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
 		z := zip.NewWriter(w)
 		for n, file := range files {
-			src := first
+			src, size := first, meta.Size
 			if n > 0 {
-				next, _, err := idx.StreamDownload(ctx, file.ID, &s.games.Paks)
+				next, info, err := open(file.ID)
 				if err != nil {
 					slog.Warn("Could not open game companion", "error", err)
 					return
 				}
-				src = next
+				src, size = next, info.Size
+			}
+			if size != file.Size {
+				src.Close()
+				return
 			}
 			entry, err := z.CreateHeader(&zip.FileHeader{Name: file.Name, Method: zip.Store})
 			if err == nil {

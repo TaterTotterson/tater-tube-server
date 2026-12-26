@@ -84,6 +84,21 @@ cmake -S "${REPO_ROOT}/native/taterpak" -B "${WORKER_BUILD}" \
 cmake --build "${WORKER_BUILD}" --config Release --target taterpak-worker --parallel 3
 install -m 755 "${WORKER_BUILD}/taterpak-worker" "${WORKER}"
 cp -R "${REPO_ROOT}/native/taterpak/licenses" "${RESOURCES_DIR}/TaterPak Licenses"
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "Rust cargo is required to build the bundled Xbox 360 ISO converter" >&2
+  exit 1
+fi
+CARGO_TARGET_DIR="${PROJECT_DIR}/build/iso2god" \
+  cargo build --release --locked --manifest-path "${REPO_ROOT}/native/iso2god/Cargo.toml"
+install -m 755 "${PROJECT_DIR}/build/iso2god/release/iso2god" "${SERVER_DIR}/tater-iso2god"
+install -m 644 "${REPO_ROOT}/native/iso2god/LICENSE" "${RESOURCES_DIR}/ISO2GoD License.txt"
+converter_dependencies="$(otool -L "${SERVER_DIR}/tater-iso2god" | tail -n +2 | awk '{print $1}')"
+while IFS= read -r dep; do
+  case "${dep}" in
+    /System/*|/usr/lib/*) ;;
+    *) echo "Non-system ISO2GoD dependency: ${dep}" >&2; exit 1 ;;
+  esac
+done <<< "${converter_dependencies}"
 worker_dependencies="$(otool -L "${WORKER}" | tail -n +2 | awk '{print $1}')"
 while IFS= read -r dep; do
   case "${dep}" in

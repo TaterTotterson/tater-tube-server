@@ -12,6 +12,8 @@ dist/
 **/*.tar.gz
 **/target/
 **/bin/
+!native/iso2god/src/bin/
+!native/iso2god/src/bin/iso2god.rs
 **/__pycache__/
 **/.pytest_cache/
 

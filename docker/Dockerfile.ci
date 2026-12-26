@@ -26,6 +26,13 @@ COPY native/taterpak /codec
 RUN cmake -S /codec -B /build -DCMAKE_BUILD_TYPE=Release && \
     cmake --build /build --parallel 2 && strip /build/taterpak-worker
 
+FROM rust:1.88-bullseye AS iso2god-builder
+WORKDIR /codec
+COPY native/iso2god/Cargo.toml native/iso2god/Cargo.lock ./
+COPY native/iso2god/src ./src
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    cargo build --release --locked && strip target/release/iso2god
+
 # Backend build stage with Debian for reliable ARM64 QEMU support
 FROM golang:1.26-bookworm AS backend-builder
 
@@ -100,7 +107,9 @@ WORKDIR /app
 COPY --from=backend-builder /app/tater-tube-server /app/tater-tube-server
 COPY --from=backend-builder /app/tater-gameshare /app/tater-gameshare
 COPY --from=taterpak-builder /build/taterpak-worker /usr/local/bin/taterpak-worker
+COPY --from=iso2god-builder /codec/target/release/iso2god /usr/local/bin/tater-iso2god
 COPY --from=taterpak-builder /codec/licenses/ /usr/local/share/licenses/taterpak/
+COPY native/iso2god/LICENSE /usr/local/share/licenses/iso2god/LICENSE
 COPY --from=backend-builder /app/frontend/dist ./frontend/dist
 
 # Install required packages for runtime (mime-support already in custom-base)

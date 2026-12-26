@@ -50,21 +50,25 @@ type managedGame struct {
 	Backup, Restored                bool
 	Original, Stored, LifetimeSaved int64
 	Restores                        int
-	derived, unavailable            bool   // scan state, never written to history
-	BackupVersion                   string `json:",omitempty"`
+	derived, unavailable            bool     // scan state, never written to history
+	BackupVersion                   string   `json:",omitempty"`
+	GoDArchives                     []string `json:",omitempty"` // One archive per GoD member, in package order.
+	SourceISO                       string   `json:",omitempty"`
+	SourceISOVersion                string   `json:",omitempty"`
 }
 
 type ManagedItem struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Region   string `json:"region,omitempty"`
-	Name     string `json:"name"`
-	Files    int    `json:"files"`
-	Packed   bool   `json:"packed"`
-	Eligible bool   `json:"eligible"`
-	Backup   bool   `json:"backup"`
-	Original int64  `json:"original"`
-	Stored   int64  `json:"stored"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Region    string `json:"region,omitempty"`
+	Name      string `json:"name"`
+	Files     int    `json:"files"`
+	Packed    bool   `json:"packed"`
+	Eligible  bool   `json:"eligible"`
+	Converted bool   `json:"converted,omitempty"`
+	Backup    bool   `json:"backup"`
+	Original  int64  `json:"original"`
+	Stored    int64  `json:"stored"`
 }
 
 func (r managedGame) expandedCHD() bool {
@@ -117,7 +121,8 @@ func (idx *Index) readRecords(ctx context.Context, dir string, previous *Index, 
 				continue
 			}
 			g := idx.games[id]
-			r.unavailable = g == nil || idx.cachedPaks[idx.files[g.Files[0].ID].rel].Rel != r.Archive
+			r.unavailable = g == nil || idx.cachedPaks[idx.files[g.Files[0].ID].rel].Rel != r.Archive ||
+				(len(r.GoDArchives) > 0 && !idx.packedGoD(*g))
 			m.records[id] = r
 		}
 		for id, rec := range imports {
@@ -134,11 +139,15 @@ func (idx *Index) readRecords(ctx context.Context, dir string, previous *Index, 
 }
 
 func (idx *Index) manageable(g Game) []string {
+	if g.System == "xbox360" {
+		if len(g.Files) == 1 && ext(g.Files[0].Name) == "iso" && !idx.IsPacked(g.Files[0].ID) &&
+			!idx.convertedISO(idx.files[g.Files[0].ID].rel) && taterpak.Xbox360ConverterAvailable() {
+			return []string{idx.files[g.Files[0].ID].rel}
+		}
+		return idx.goDPackFiles(g)
+	}
 	files := idx.packFiles(g)
 	if len(files) == 0 {
-		return nil
-	}
-	if g.System == "xbox360" && ext(files[0]) == "" {
 		return nil
 	}
 	if (ext(files[0]) == "nsz" || ext(files[0]) == "xcz") && g.System != "switch" {
@@ -174,7 +183,9 @@ func (idx *Index) summarize() {
 		rel := idx.files[g.Files[0].ID].rel
 		r := idx.managed.records[g.ID]
 		var original, compressed int64
-		if a := idx.packed[rel]; a != nil {
+		if len(r.GoDArchives) > 0 && !r.Restored && !r.unavailable {
+			original, compressed = r.Original, r.Stored
+		} else if a := idx.packed[rel]; a != nil {
 			original, compressed = a.Metadata.SourceBytes, a.Source.Size()
 		} else if a, ok := idx.cachedPaks[rel]; ok {
 			original, compressed = a.Bytes, a.Stored
@@ -225,6 +236,9 @@ func (idx *Index) ManagedItems(system string) []ManagedItem {
 			item.Original, item.Stored = r.Original, r.Stored
 		} else {
 			item.Eligible = len(idx.manageable(g)) > 0
+			if g.System == "xbox360" && len(g.Files) == 1 && ext(g.Files[0].Name) == "iso" {
+				item.Converted = idx.convertedISO(idx.files[g.Files[0].ID].rel)
+			}
 			for _, f := range g.Files {
 				item.Original += f.Size
 			}
@@ -350,9 +364,11 @@ func (l *Library) manage(ctx, parent context.Context, dir string, idx *Index, id
 		publish()
 		save := func(next managedGame) error {
 			next.derived = false
-			if next.ID != recordID {
+			if next.ID != recordID && !(g != nil && g.System == "xbox360" &&
+				len(g.Files) == 1 && ext(g.Files[0].Name) == "iso") {
 				return fs.ErrInvalid
 			}
+			recordID = next.ID
 			if err := store(filepath.Join(idx.recordDir(dir), recordID+".json"), next); err != nil {
 				return err
 			}
@@ -454,6 +470,14 @@ func (idx *Index) discover(ctx context.Context) error {
 		if a == nil {
 			continue
 		}
+		if idx.Xbox360GoD(g.ID) != nil {
+			if idx.packedGoD(g) {
+				rec := idx.discoverGoD(g, records[g.ID])
+				rec.Backup, rec.BackupVersion = verifyBackups(ctx, backups, rec)
+				records[g.ID] = rec
+			}
+			continue
+		}
 		r, known := records[g.ID]
 		same := known && !r.Restored && slices.Equal(a.Members, r.Members)
 		recordedCHD := r.expandedCHD() && same && r.Archive == a.Rel &&
@@ -501,7 +525,7 @@ func verifyBackups(ctx context.Context, backups *os.Root, r managedGame) (bool, 
 	var stamp string
 	members := sourceMembers(r)
 	for _, m := range members {
-		name := path.Join(path.Dir(r.Archive), m.Name)
+		name := r.memberPath(m.Name)
 		fi, err := backups.Lstat(name)
 		if err != nil || !fi.Mode().IsRegular() || fi.Size() != m.Size {
 			return false, ""
@@ -510,7 +534,7 @@ func verifyBackups(ctx context.Context, backups *os.Root, r managedGame) (bool, 
 	}
 	if stamp != r.BackupVersion || !r.Backup {
 		for _, m := range members {
-			if _, err := tx.check(ctx, path.Join(path.Dir(r.Archive), m.Name), m); err != nil {
+			if _, err := tx.check(ctx, r.memberPath(m.Name), m); err != nil {
 				return false, ""
 			}
 		}

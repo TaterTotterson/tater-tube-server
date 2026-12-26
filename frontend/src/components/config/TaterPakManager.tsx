@@ -297,15 +297,17 @@ export function TaterPakManager({
 		</div>
 	);
 	const download = (g: ManagedGame, format: "tpak" | "rom") => {
-		const kind = format === "tpak" ? ".tpak" : g.files > 1 ? "ZIP" : "ROM";
-		const title =
-			"Download " +
-			g.title +
-			(format === "tpak"
-				? " as .tpak"
-				: g.files > 1
-					? ` as a ZIP containing ${g.files} files`
-					: " as a ROM");
+		const godArchives = format === "tpak" && system === "xbox360" && g.files > 1;
+		let kind = "ROM";
+		let description = "a ROM";
+		if (format === "tpak") {
+			kind = godArchives ? "TPAK ZIP" : ".tpak";
+			description = godArchives ? "a ZIP containing the GoD TPAK members" : ".tpak";
+		} else if (g.files > 1) {
+			kind = "ZIP";
+			description = `a ZIP containing ${g.files} files`;
+		}
+		const title = `Download ${g.title} as ${description}`;
 		return (
 			<a
 				className="pak-button"
@@ -653,11 +655,17 @@ export function TaterPakManager({
 											? "Backup kept"
 											: g.packed
 												? "Archive only"
+											: g.converted
+												? "GoD ready"
 												: g.eligible
-													? "Unpacked"
-													: g.name.toLowerCase().endsWith(".cso")
-														? "CSO compressed"
-														: "Ineligible"}
+												? system === "xbox360" && g.name.toLowerCase().endsWith(".iso")
+													? "ISO → GoD → TPAK"
+													: "Unpacked"
+													: system === "xbox360" && g.name.toLowerCase().endsWith(".iso")
+												? "Converter unavailable"
+														: g.name.toLowerCase().endsWith(".cso")
+															? "CSO compressed"
+															: "Ineligible"}
 									</div>
 								)}
 								<div className="pak-actions">

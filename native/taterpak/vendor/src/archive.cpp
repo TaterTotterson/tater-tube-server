@@ -976,6 +976,10 @@ static vector<Archive> pack_impl(const Paths &inputs, const Path &folder, const 
         throw invalid_argument("Use a power-of-two block size from 512 KiB through 64 MiB. Larger blocks require Fast load");
     parallelism(opts.threads);
     auto files = select(inputs, true, !single);
+    if (opts.profile == "xbox360" || opts.metadata.system == "xbox360")
+        require(none_of(files.begin(), files.end(), [](const Path &file) {
+                    return suffix(file) == ".iso" || suffix(file) == ".xiso";
+                }), "Xbox 360 packing expects Games on Demand files");
     const bool cci_enabled = opts.profile == "xbox" || opts.profile == "auto";
     auto cci_key = [](const Path &file) {
         return file.parent_path() / fs::u8path(lower(cci_stem(file).u8string()));

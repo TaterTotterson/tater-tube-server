@@ -1525,6 +1525,7 @@ export interface ManagedGame {
 	files: number;
 	packed: boolean;
 	eligible: boolean;
+	converted?: boolean;
 	id: string;
 	title: string;
 	original: number;
