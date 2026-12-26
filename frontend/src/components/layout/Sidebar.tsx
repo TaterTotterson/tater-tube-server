@@ -29,6 +29,7 @@ const server: Record<string, Item[]> = {
 		home,
 		{ name: "Players", href: "/config/players", icon: MonitorSmartphone, admin: true },
 		{ name: "Tube TV", href: "/tv-guide", icon: Tv },
+		{ name: "Over The Air", href: "/config/over_the_air", icon: Tv, admin: true },
 	],
 	Library: [
 		{ ...libraries, href: "/config/local_media" },

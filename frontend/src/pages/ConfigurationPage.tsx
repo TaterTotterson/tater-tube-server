@@ -43,6 +43,7 @@ import { LocalMediaConfigSection } from "../components/config/LocalMediaConfigSe
 import { MediaMarkersConfigSection } from "../components/config/MediaMarkersConfigSection";
 import { MetadataConfigSection } from "../components/config/MetadataConfigSection";
 import { NewznabConfigSection } from "../components/config/NewznabConfigSection";
+import { OverTheAirConfigSection } from "../components/config/OverTheAirConfigSection";
 import { ProvidersConfigSection } from "../components/config/ProvidersConfigSection";
 import { SABnzbdConfigSection } from "../components/config/SABnzbdConfigSection";
 import { SeekPreviewsConfigSection } from "../components/config/SeekPreviewsConfigSection";
@@ -81,6 +82,7 @@ import type {
 	MediaMarkersConfig,
 	MetadataConfig,
 	NewznabConfig,
+	OverTheAirConfig,
 	ProviderConfig,
 	SABnzbdConfig,
 	SeekPreviewsConfig,
@@ -112,6 +114,12 @@ const mainPages: Page[] = [
 		label: "Tube TV",
 		hint: "Choose where players show Tater Tube bumpers.",
 		icon: Film,
+	},
+	{
+		name: "over_the_air",
+		label: "Over The Air",
+		hint: "Share your HDHomeRun with paired Retro players.",
+		icon: Radio,
 	},
 	{
 		name: "local_media",
@@ -450,6 +458,11 @@ export function ConfigurationPage() {
 					section: "tube_tv",
 					config: { tube_tv: data as unknown as TubeTVConfig },
 				});
+			} else if (section === "over_the_air") {
+				await updateConfigSection.mutateAsync({
+					section: "over_the_air",
+					config: { over_the_air: data as OverTheAirConfig },
+				});
 			} else if (section === "tater_bumpers") {
 				await updateConfigSection.mutateAsync({
 					section: "tater_bumpers",
@@ -695,6 +708,13 @@ export function ConfigurationPage() {
 							isUpdating={updateConfigSection.isPending}
 						/>
 					)}
+					{activeSection === "over_the_air" && (
+						<OverTheAirConfigSection
+							address={config.over_the_air?.hdhomerun_address ?? ""}
+							onSave={(address) => handleConfigUpdate("over_the_air", { hdhomerun_address: address })}
+							isUpdating={updateConfigSection.isPending}
+						/>
+					)}
 					{activeSection === "tater_bumpers" && (
 						<TaterBumpersConfigSection
 							config={config}
@@ -735,6 +755,7 @@ export function ConfigurationPage() {
 						"taterpak",
 						"public_access",
 						"tube_tv",
+						"over_the_air",
 						"tater_bumpers",
 						"players",
 						"tater",

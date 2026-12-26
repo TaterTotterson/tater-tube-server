@@ -63,6 +63,17 @@ automatic channels for a lineup based on your library, or choose the media
 yourself in **Custom channels**. Each channel can have a schedule, commercial
 and bumper groups, and a logo. Check **TV guide** for the lineup.
 
+## Over The Air
+
+1. Sign in to Tater Tube Server as an admin and choose **Over The Air** in the sidebar.
+2. Leave the address blank to discover your HDHomeRun automatically, or enter the
+   tuner's private IPv4 address. If discovery fails, enter the address manually.
+3. Open **Over The Air** in a paired version of Tater Tube Retro that supports
+   server-provided channels.
+
+Players watching the same channel use one tuner. Watching a different channel
+uses another available tuner.
+
 ## YouTube
 
 Open **Library → YouTube** and choose how to add a playlist.

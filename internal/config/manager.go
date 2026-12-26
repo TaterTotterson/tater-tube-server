@@ -58,6 +58,7 @@ type Config struct {
 	Newznab          NewznabConfig          `yaml:"newznab" mapstructure:"newznab" json:"newznab"`
 	LocalMedia       LocalMediaConfig       `yaml:"local_media" mapstructure:"local_media" json:"local_media"`
 	TubeTV           TubeTVConfig           `yaml:"tube_tv" mapstructure:"tube_tv" json:"tube_tv"`
+	OverTheAir       OverTheAirConfig       `yaml:"over_the_air" mapstructure:"over_the_air" json:"over_the_air"`
 	TaterBumpers     TaterBumpersConfig     `yaml:"tater_bumpers" mapstructure:"tater_bumpers" json:"tater_bumpers"`
 	Players          PlayersConfig          `yaml:"players" mapstructure:"players" json:"players"`
 	Fuse             FuseConfig             `yaml:"fuse" mapstructure:"fuse" json:"-"`
@@ -793,6 +794,10 @@ func (c *Config) GetDownloadClientBaseURL() string {
 
 // Validate validates the configuration
 func (c *Config) Validate() error {
+	c.OverTheAir.HDHomeRunAddress = strings.TrimSpace(c.OverTheAir.HDHomeRunAddress)
+	if _, ok := ParseHDHomeRunAddress(c.OverTheAir.HDHomeRunAddress); !ok {
+		return fmt.Errorf("enter a private IPv4 address for the HDHomeRun, or leave the address blank for automatic discovery")
+	}
 	if c.Server.Port <= 0 || c.Server.Port > 65535 {
 		return fmt.Errorf("server port must be between 1 and 65535")
 	}

@@ -60,7 +60,7 @@ func TestRetroPickArt(t *testing.T) {
 		t.Helper()
 		body, _ := json.Marshal(payload)
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
-		if path == "/regular" || path == "/regular?retro=1" || path == "/candidates?include_games=1" {
+		if req.URL.Path == "/regular" || req.URL.Path == "/candidates" {
 			req.Method = http.MethodGet
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -91,6 +91,13 @@ func TestRetroPickArt(t *testing.T) {
 	original := call("/regular", "paired", nil, 200)
 	require.Len(t, original["items"], 2)
 	require.NotContains(t, original, "game_picks")
+	xboxFallback := call("/regular?retro=1&xbox_systems=snes", "paired", nil, 200)
+	require.Len(t, xboxFallback["game_picks"], 1)
+	xboxGame := xboxFallback["game_picks"].([]any)[0].(map[string]any)
+	require.Equal(t, "From your game library", xboxGame["reason"])
+	require.Equal(t, game, xboxGame["id"])
+	require.Len(t, xboxGame["game"].(map[string]any)["files"], 1)
+	require.Empty(t, call("/regular?retro=1&xbox_systems=n64", "paired", nil, 200)["game_picks"])
 	require.Nil(t, call("/claim", "worker", claim, 200)["job"])
 	call("/art", "paired", fiber.Map{"batch_id": "stale", "watch_ids": []string{"film"}, "game_ids": []string{"unknown"}}, 200)
 	require.Nil(t, call("/claim", "worker", claim, 200)["job"])
@@ -198,6 +205,11 @@ func TestRetroPickArt(t *testing.T) {
 		retro := call("/regular?retro=1", "paired", nil, 200)
 		require.Len(t, retro["game_picks"], 1)
 		require.Equal(t, "An adventure like your favorite.", retro["game_picks"].([]any)[0].(map[string]any)["reason"])
+		xbox := call("/regular?retro=1&xbox_systems=snes", "paired", nil, 200)
+		require.Len(t, xbox["game_picks"], 1)
+		xboxPick := xbox["game_picks"].([]any)[0].(map[string]any)
+		require.Equal(t, "An adventure like your favorite.", xboxPick["reason"])
+		require.Equal(t, "Pixel Game", xboxPick["game"].(map[string]any)["title"])
 		require.Equal(t, "batch", retro["batch"].(map[string]any)["id"])
 		bootID, _ := retro["boot_batch_id"].(string)
 		require.NotEmpty(t, bootID)

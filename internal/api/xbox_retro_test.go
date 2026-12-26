@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"image/jpeg"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -109,6 +111,35 @@ func TestRetroXboxStreams(t *testing.T) {
 	if out, err := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "color=red:size=360x240:rate=24", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "1", "-vf", "setsar=32/27", "-c:v", "ffv1", "-c:a", "pcm_s16le", input).CombinedOutput(); err != nil {
 		t.Fatalf("create fixture %v %s", err, out)
 	}
+	t.Run("Xbox Stream uses the authenticated virtual file", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			if r.URL.Path != "/api/files/stream" || q.Get("path") != "demo/fixture.mkv" ||
+				q.Get("player_token") != "fixture-token" || q.Get(taterInternalTranscodeInputQuery) != "1" ||
+				q.Has("retro_output") {
+				t.Error("Invalid virtual input request")
+				http.Error(w, "Invalid input", http.StatusBadRequest)
+				return
+			}
+			http.ServeFile(w, r, input)
+		}))
+		defer upstream.Close()
+		u, err := url.Parse(upstream.URL)
+		require.NoError(t, err)
+		port, err := strconv.Atoi(u.Port())
+		require.NoError(t, err)
+		cfg := config.DefaultConfig(t.TempDir())
+		cfg.Server.Port, cfg.Transcoding.FFmpegPath = port, ffmpeg
+		handler := &StreamHandler{configGetter: func() *config.Config { return cfg }}
+		req := httptest.NewRequest(http.MethodGet, "/api/files/stream?path=demo%2Ffixture.mkv&retro_output=xbox-avi-v1&retro_quality=dvd&retro_codec=mpeg4", nil)
+		req.Header.Set("Authorization", "Bearer fixture-token")
+		w := httptest.NewRecorder()
+		handler.serveXboxVirtual(w, req, nil)
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Equal(t, xboxXvidStandard, w.Header().Get("X-Tater-Output"))
+		require.True(t, bytes.HasPrefix(w.Body.Bytes(), []byte("RIFF")))
+		require.Contains(t, w.Body.String(), "01wb")
+	})
 	for _, profile := range []string{xboxRetroFormat, xboxAudioFormat, xboxDVDStandard, xboxDVDWide, xboxXvidStandard, xboxXvidWide} {
 		w := httptest.NewRecorder()
 		xboxLocal(w, httptest.NewRequest("GET", "/", nil), ffmpeg, input, profile)
@@ -193,19 +224,6 @@ func TestRetroXboxStreams(t *testing.T) {
 		}
 		if frames != wantFrames || samples != 192000 {
 			t.Fatalf("%d frames %d bytes", frames, samples)
-		}
-	}
-}
-func TestXboxTunerRejectsInvalidInput(t *testing.T) {
-	for _, test := range []struct {
-		host, channel string
-		want          int
-	}{{"", "lineup", 503}, {"127.0.0.1", "1", 503}, {"192.168.1.100", "../path", 400}} {
-		t.Setenv("TATER_XBOX_HDHR", test.host)
-		w := httptest.NewRecorder()
-		xboxTuner(w, httptest.NewRequest("GET", "/?xbox_tuner="+test.channel, nil), "")
-		if w.Code != test.want {
-			t.Fatal(w.Code)
 		}
 	}
 }

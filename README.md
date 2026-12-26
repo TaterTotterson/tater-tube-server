@@ -23,6 +23,9 @@ browser dashboard and see what each device is playing.
 ## What you can do
 
 - Browse your library, build **Tube TV** channels, and share YouTube playlists.
+- Share an HDHomeRun with paired Retro players through **Over The Air**.
+  Viewers watching the same channel share one tuner.
+  [Set up Over The Air](docs/SERVER-GUIDE.md#over-the-air)
 - Play games in **Game Center**, save covers with your ROMs, and compress games
   with **TaterPak**. Install original Xbox and Xbox 360 games over your home
   network with Tater Tube Retro.

@@ -472,7 +472,10 @@ func (s *Server) handleTaterPlayerRecommendations(c *fiber.Ctx) error {
 	profileID := cleanTaterProfileID(c.Query("profile_id"))
 	response := fiber.Map{"profile_id": profileID, "items": []any{}}
 	if c.Query("retro") == "1" {
-		if games, owner := s.activeGamePicks(c.Context(), profileID); owner != "" {
+		games, owner := s.activeGamePicks(c.Context(), profileID)
+		if systems := c.Query("xbox_systems"); systems != "" && len(systems) <= 256 {
+			response["game_picks"] = s.xboxGamePicks(profileID, systems, games, owner != "")
+		} else if owner != "" {
 			response["game_picks"] = games
 		}
 		batchID, err := s.queueRepo.GetActiveTaterBootBatchID(c.Context(), profileID, time.Now().UTC())

@@ -359,6 +359,7 @@ func createHTTPServer(apiServer *api.Server, app *fiber.App, streamHandler *api.
 	localStreamHTTPHandler := api.NewLocalStreamHandler(
 		configGetter, streamTracker, apiServer.AuthorizeTaterCorePlaybackStream,
 	).GetHTTPHandler()
+	overTheAirHTTPHandler := api.NewOverTheAirHandler(configGetter, streamTracker)
 	taterTVStreamHTTPHandler := api.NewTaterTVStreamHandler(configGetter, streamTracker).GetHTTPHandler()
 	taterBumperStreamHTTPHandler := api.NewTaterBumperStreamHandler(configGetter, streamTracker).GetHTTPHandler()
 	foil := apiServer.TaterFoilHandler()
@@ -393,6 +394,11 @@ func createHTTPServer(apiServer *api.Server, app *fiber.App, streamHandler *api.
 		// Route stream requests directly to stream handler
 		if isDirectFileStreamPath(path) {
 			streamHTTPHandler.ServeHTTP(w, r)
+			return
+		}
+		if path == api.OverTheAirLineupPath || path == api.OverTheAirStreamPath ||
+			(path == "/api/tater/local/stream" && r.URL.Query().Has("xbox_tuner")) {
+			overTheAirHTTPHandler.ServeHTTP(w, r)
 			return
 		}
 		if strings.HasPrefix(path, "/api/tater/local/stream") {

@@ -59,6 +59,10 @@ func gameMetadata(g gamelibrary.Game) playCandidate {
 // Send a small rotating shortlist to the model even for large libraries.
 // Reserve space for discovery beyond the most-played platform and genre.
 func (s *Server) gamePickCandidates(profile string) ([]playCandidate, []playCandidate) {
+	return s.gamePickCandidatesFor(profile, nil)
+}
+
+func (s *Server) gamePickCandidatesFor(profile string, supported map[string]bool) ([]playCandidate, []playCandidate) {
 	idx, stats := s.gamePickLibrary(profile)
 	if idx == nil {
 		return nil, nil
@@ -111,7 +115,7 @@ func (s *Server) gamePickCandidates(profile string) ([]playCandidate, []playCand
 	var pool []choice
 	for i, g := range idx.Catalog.Games {
 		a := stats[g.ID]
-		if a.Hidden || played(a) || g.Title == "" {
+		if a.Hidden || played(a) || g.Title == "" || (supported != nil && !supported[g.System]) {
 			continue
 		}
 		score := 3*genres[strings.ToLower(g.Genre)] + systems[g.System]
@@ -136,6 +140,52 @@ func (s *Server) gamePickCandidates(profile string) ([]playCandidate, []playCand
 type gamePick struct {
 	ID     string `json:"id"`
 	Reason string `json:"reason"`
+}
+
+type xboxGamePick struct {
+	gamePick
+	Game gamelibrary.Game `json:"game"`
+}
+
+// Xbox uses the same rank and library IDs as other Retro players. Include
+// launch metadata for its selected systems so each pick can open directly.
+func (s *Server) xboxGamePicks(profile, supported string, picks []gamePick, hasCore bool) []xboxGamePick {
+	rows := []xboxGamePick{}
+	idx, dir := s.games.Snapshot()
+	if idx == nil || dir != s.gameDir() {
+		return rows
+	}
+	systems := map[string]bool{}
+	for _, system := range strings.Split(supported, ",") {
+		if system != "" {
+			systems[system] = true
+		}
+	}
+	if !hasCore {
+		_, candidates := s.gamePickCandidatesFor(profile, systems)
+		for _, candidate := range candidates {
+			picks = append(picks, gamePick{ID: candidate.ID, Reason: "From your game library"})
+		}
+	}
+	wanted := map[string]gamelibrary.Game{}
+	for _, pick := range picks {
+		wanted[pick.ID] = gamelibrary.Game{}
+	}
+	for _, game := range idx.Catalog.Games {
+		if _, ok := wanted[game.ID]; ok && systems[game.System] {
+			wanted[game.ID] = gamelibrary.Game{ID: game.ID, System: game.System, Title: game.Title,
+				Genre: game.Genre, Art: game.Art, Files: idx.XboxBrowseFiles(game)}
+		}
+	}
+	for _, pick := range picks {
+		if game := wanted[pick.ID]; game.ID != "" {
+			rows = append(rows, xboxGamePick{gamePick: pick, Game: game})
+		}
+		if len(rows) == 6 {
+			break
+		}
+	}
+	return rows
 }
 
 func (s *Server) validGamePicks(profile string, picks []gamePick) []gamePick {

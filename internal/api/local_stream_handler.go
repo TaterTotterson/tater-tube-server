@@ -68,14 +68,6 @@ func (h *LocalStreamHandler) GetHTTPHandler() http.Handler {
 			return
 		}
 
-		if r.URL.Query().Get("xbox_tuner") != "" {
-			if _, paired := findTaterPlayerByToken(cfg, token); !paired {
-				http.Error(w, "Pair this Xbox first", http.StatusUnauthorized)
-				return
-			}
-			xboxTuner(w, r, effectiveFFmpegPath(cfg.Transcoding.FFmpegPath))
-			return
-		}
 		if !taterLocalMediaEnabled(cfg) {
 			http.Error(w, "Local media is not configured", http.StatusServiceUnavailable)
 			return

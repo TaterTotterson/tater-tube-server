@@ -274,6 +274,10 @@ func (h *StreamHandler) serveFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Cannot stream directory", http.StatusBadRequest)
 		return
 	}
+	if playerID != "" && r.URL.Query().Get("retro_output") == xboxRetroFormat {
+		h.serveXboxVirtual(w, r.WithContext(ctx), file)
+		return
+	}
 
 	if h.shouldTranscode(r, path) {
 		h.serveTranscoded(w, r, ctx, path, file)
@@ -349,6 +353,27 @@ func (h *StreamHandler) serveFile(w http.ResponseWriter, r *http.Request) {
 	filename := filepath.Base(path)
 	w.Header().Set("Content-Disposition", `inline; filename="`+filename+`"`)
 	http.ServeContent(w, r, filename, stat.ModTime(), file)
+}
+
+func (h *StreamHandler) serveXboxVirtual(w http.ResponseWriter, r *http.Request, file afero.File) {
+	cfg := h.configGetter()
+	input := taterSeekableVirtualInputURL(r, cfg)
+	if input == "" {
+		http.Error(w, "Xbox transcoding configuration unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	query := r.URL.Query()
+	format := xboxVideoFormat(query.Get("retro_quality"), query.Get("retro_display"), query.Get("retro_codec"))
+	playback, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	start := parseTranscodeStartSeconds(query.Get("retro_start"))
+	if id := h.markTranscodedStream(w, file, format, "Retro Xbox", "none", "", xboxVideoCodec(format), start, 0); id != "" {
+		h.streamTracker.SetCancelFunc(id, cancel)
+		if stream := h.streamTracker.GetStream(id); stream != nil {
+			w = &trackedResponseWriter{ResponseWriter: w, stream: stream, streamTracker: h.streamTracker}
+		}
+	}
+	xboxLocal(w, r.WithContext(playback), effectiveFFmpegPath(cfg.Transcoding.FFmpegPath), input, format)
 }
 
 func applyTaterRequestedTrackInfo(tracker *StreamTracker, streamID string, r *http.Request) {

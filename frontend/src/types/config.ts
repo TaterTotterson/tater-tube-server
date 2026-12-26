@@ -24,6 +24,7 @@ export interface ConfigResponse {
 	newznab: NewznabConfig;
 	local_media: LocalMediaConfig;
 	tube_tv: TubeTVConfig;
+	over_the_air: OverTheAirConfig;
 	tater_bumpers: TaterBumpersConfig;
 	players: TaterPlayersConfig;
 	providers: ProviderConfig[];
@@ -509,9 +510,14 @@ export interface ConfigUpdateRequest {
 	newznab?: Partial<NewznabConfig>;
 	local_media?: Partial<LocalMediaConfig>;
 	tube_tv?: Partial<TubeTVConfig>;
+	over_the_air?: Partial<OverTheAirConfig>;
 	tater_bumpers?: Partial<TaterBumpersConfig>;
 	providers?: ProviderUpdateRequest[];
 	profiler_enabled?: boolean;
+}
+
+export interface OverTheAirConfig {
+	hdhomerun_address: string;
 }
 
 // Server update request
@@ -655,6 +661,7 @@ export type ConfigSection =
 	| "public_access"
 	| "local_media"
 	| "tube_tv"
+	| "over_the_air"
 	| "tater_bumpers"
 	| "players"
 	| "tater"
@@ -1437,6 +1444,12 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 		title: "Tube TV",
 		description: "Server-side The Tube channels, custom lineups, and commercial breaks.",
 		icon: "Tv",
+		canEdit: true,
+	},
+	over_the_air: {
+		title: "Over The Air",
+		description: "Share a single HDHomeRun with paired Retro players.",
+		icon: "Radio",
 		canEdit: true,
 	},
 	tater_bumpers: {

@@ -16,16 +16,32 @@ const xbox360ChunkSize = 1 << 20
 
 func (s *Server) handleXbox360Catalog(c *fiber.Ctx) error {
 	idx := c.Locals("gameIndex").(*gamelibrary.Index)
+	type installInfo struct {
+		TitleID string  `json:"titleId"`
+		Header  string  `json:"header"`
+		Sizes   []int64 `json:"sizes"`
+	}
 	type gameRow struct {
-		ID    string `json:"id"`
-		Title string `json:"title"`
-		Art   string `json:"art,omitempty"`
+		ID      string       `json:"id"`
+		Title   string       `json:"title"`
+		Art     string       `json:"art,omitempty"`
+		Install *installInfo `json:"install,omitempty"`
 	}
 	games := make([]gameRow, 0)
 	for _, game := range idx.Catalog.Games {
-		if idx.Xbox360GoD(game.ID) != nil {
-			games = append(games, gameRow{game.ID, game.Title, game.Art})
+		files := idx.Xbox360GoD(game.ID)
+		if files == nil {
+			continue
 		}
+		row := gameRow{ID: game.ID, Title: game.Title, Art: game.Art}
+		if game.XboxTitleID != 0 {
+			sizes := make([]int64, len(files))
+			for i, file := range files {
+				sizes[i] = file.Size
+			}
+			row.Install = &installInfo{fmt.Sprintf("%08X", game.XboxTitleID), files[0].Name, sizes}
+		}
+		games = append(games, row)
 	}
 	return RespondSuccess(c, fiber.Map{"games": games})
 }

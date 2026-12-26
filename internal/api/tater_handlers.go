@@ -56,6 +56,8 @@ func (s *Server) handleTaterServerInfo(c *fiber.Ctx) error {
 			"music_catalog":        "/api/tater/music/catalog",
 			"local_stream":         "/api/tater/local/stream",
 			"tv_lineup":            "/api/tater/tv/lineup",
+			"ota_lineup":           OverTheAirLineupPath,
+			"ota_stream":           OverTheAirStreamPath,
 			"tv_commercial_file":   "/api/tater/tv/commercials/file",
 		},
 	})

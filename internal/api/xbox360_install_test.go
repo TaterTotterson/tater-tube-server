@@ -87,12 +87,24 @@ func TestXbox360InstallAPI(t *testing.T) {
 			}
 			get("catalog", "", 401)
 			data, _ := get("catalog", "test", 200)
-			var catalog testAPIResponse[gamelibrary.Catalog]
+			var catalog testAPIResponse[struct {
+				Games []struct {
+					gamelibrary.Game
+					Install struct {
+						TitleID string `json:"titleId"`
+						Header  string `json:"header"`
+						Sizes   []int  `json:"sizes"`
+					} `json:"install"`
+				} `json:"games"`
+			}]
 			require.NoError(t, json.Unmarshal(data, &catalog))
 			require.Len(t, catalog.Data.Games, 1)
 			game := catalog.Data.Games[0]
 			require.Equal(t, "Sample Game", game.Title)
 			require.True(t, len(game.Art) > 64 && game.Art[64:] == "-x360db1", game.Art)
+			require.Equal(t, "1020ABCD", game.Install.TitleID)
+			require.Equal(t, "0123456789ABCDEF", game.Install.Header)
+			require.Equal(t, []int{len(header), len(disc), len(trailer)}, game.Install.Sizes)
 			manifest, headers := get(game.ID+"/manifest", "test", 200)
 			require.Len(t, manifest, 64)
 			require.Equal(t, "GOD11020ABCD", string(manifest[:12]))
