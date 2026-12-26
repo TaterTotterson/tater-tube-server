@@ -26,8 +26,10 @@ bool compact_cube(const Path &source, const Path &dest) {
 }
 void restore_cube(const Path &compact, ostream &out) {
     auto src = input(compact);
-    gamecube::restore(src, out);
+    restore_cube(src, out);
 }
+
+void restore_cube(istream &compact, ostream &out) { gamecube::restore(compact, out); }
 
 namespace {
 struct Audio {

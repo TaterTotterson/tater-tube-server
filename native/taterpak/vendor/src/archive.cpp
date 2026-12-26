@@ -277,7 +277,7 @@ size_t validate_payload(istream &src, const Index &ix, ostream *raw = nullptr,
                 raw = nullptr;
                 require(it->second.decoded == n, "Conflicting reference size");
             }
-            if (references && i == member)
+            if (references && (i == member || member == ix.rows.size()))
                 references->push_back(unique[it->second.reference]);
             remaining -= n;
         }
@@ -293,7 +293,7 @@ size_t validate_payload(istream &src, const Index &ix, ostream *raw = nullptr,
 // Validate the full payload before invoking a codec. Cache only offsets
 // referenced more than once.
 void decode(istream &src, const Index &ix, const Entry &e, ostream &out, unsigned workers,
-            size_t skip = 0) {
+            size_t skip = 0, const vector<BlockReference> *verified = nullptr) {
     if (skip == e.offsets.size())
         return;
     using Job = shared_future<Bytes>;
@@ -319,7 +319,10 @@ void decode(istream &src, const Index &ix, const Entry &e, ostream &out, unsigne
         } else {
             if (offset != next)
                 src.seekg(ix.base + offset);
-            auto r = record(src, n, block_bytes);
+            Digest actual;
+            auto r = record(src, n, block_bytes, nullptr, verified ? &actual : nullptr);
+            if (verified)
+                require(actual == verified->at(i).hash, "Compressed block changed after validation");
             next = offset + stream_size + r.data.size();
             bool threaded = workers > 1 && r.tag != 0 && r.tag != 16 && e.offsets.size() > 1;
             if (!threaded && jobs.empty() && remaining.at(offset) == 1) {
@@ -412,6 +415,139 @@ Bytes decode_checked_block(Bytes encoded, size_t size) {
         return encoded;
     }
     return decode_block(tag, Bytes(encoded.begin() + stream_size, encoded.end()), size);
+}
+
+// Reconstruction reads compact literals and a footer in different parts of
+// the member. Decode only the needed blocks and share them between cursors.
+class CompactBlocks {
+    using Block = pair<uint64_t, Bytes>;
+    istream &source;
+    const vector<BlockReference> &refs;
+    vector<Block> recent;
+    future<Bytes> ahead;
+    uint64_t ahead_offset = 0;
+
+    auto cached(uint64_t offset) {
+        return find_if(recent.begin(), recent.end(), [offset](const Block &item) {
+            return item.first == offset;
+        });
+    }
+
+    void remember(uint64_t offset, Bytes data) {
+        if (recent.size() == (64ULL << 20) / block_bytes)
+            recent.erase(recent.begin());
+        recent.emplace_back(offset, std::move(data));
+    }
+
+    void prefetch(uint64_t index) {
+        if (ahead.valid() || index >= refs.size())
+            return;
+        const auto &ref = refs[index];
+        if (cached(ref.offset) != recent.end())
+            return;
+        const auto length = min(block_bytes, size - index * block_bytes);
+        auto encoded = checked_block(source, ref, length);
+        ahead_offset = ref.offset;
+        ahead = async(launch::async, decode_checked_block, std::move(encoded), length);
+    }
+
+  public:
+    const uint64_t size, block_bytes;
+    CompactBlocks(istream &source, const vector<BlockReference> &refs, uint64_t size,
+                  uint64_t block_bytes)
+        : source(source), refs(refs), size(size), block_bytes(block_bytes) {}
+
+    const Bytes &get(uint64_t position, bool read_ahead) {
+        const auto index = position / block_bytes;
+        const auto &ref = refs.at(index);
+        const auto length = min(block_bytes, size - index * block_bytes);
+        auto existing = cached(ref.offset);
+        if (existing != recent.end()) {
+            require(existing->second.size() == length, "Conflicting reference size");
+            rotate(existing, existing + 1, recent.end());
+        } else {
+            if (ahead.valid() && ahead_offset != ref.offset &&
+                ahead.wait_for(chrono::seconds(0)) == future_status::ready)
+                remember(ahead_offset, ahead.get());
+            if (ahead.valid() && ahead_offset == ref.offset) {
+                auto current = std::move(ahead);
+                if (read_ahead && index + 1 < refs.size() && ref.offset != refs[index + 1].offset)
+                    prefetch(index + 1);
+                auto data = current.get();
+                require(data.size() == length, "Conflicting reference size");
+                remember(ref.offset, std::move(data));
+            } else {
+                if (read_ahead && index + 1 < refs.size() && ref.offset != refs[index + 1].offset)
+                    prefetch(index + 1);
+                remember(ref.offset, decode_checked_block(checked_block(source, ref, length), length));
+            }
+        }
+        return recent.back().second;
+    }
+};
+
+class CompactCursor final : public streambuf {
+    CompactBlocks &blocks;
+    bool read_ahead;
+    int64_t position = 0;
+
+    int_type underflow() override {
+        if (uint64_t(position) == blocks.size)
+            return traits_type::eof();
+        return traits_type::to_int_type(blocks.get(position, read_ahead)[position % blocks.block_bytes]);
+    }
+    int_type uflow() override {
+        const auto value = underflow();
+        if (!traits_type::eq_int_type(value, traits_type::eof()))
+            ++position;
+        return value;
+    }
+    streamsize xsgetn(char *dest, streamsize count) override {
+        streamsize done = 0;
+        while (done < count && uint64_t(position) < blocks.size) {
+            const auto &data = blocks.get(position, read_ahead);
+            const auto offset = position % blocks.block_bytes;
+            const auto n = min<uint64_t>(count - done, data.size() - offset);
+            memcpy(dest + done, data.data() + offset, n);
+            position += n;
+            done += n;
+        }
+        return done;
+    }
+    pos_type seekoff(off_type offset, ios_base::seekdir way, ios_base::openmode) override {
+        const int64_t length = blocks.size;
+        const auto from = way == ios_base::beg ? 0 : way == ios_base::end ? length : position;
+        if (offset < -from || offset > length - from)
+            return pos_type(off_type(-1));
+        position = from + offset;
+        return pos_type(position);
+    }
+    pos_type seekpos(pos_type position, ios_base::openmode mode) override {
+        return seekoff(off_type(position), ios_base::beg, mode);
+    }
+
+  public:
+    CompactCursor(CompactBlocks &blocks, bool read_ahead) : blocks(blocks), read_ahead(read_ahead) {}
+};
+
+void stream_verified_member(istream &source, const Index &ix, const Entry &row,
+                            const vector<BlockReference> &refs, ostream &out, unsigned workers) {
+    init_codec();
+    if (!(row.flags & reconstruction_flags)) {
+        decode(source, ix, row, out, workers, 0, &refs);
+        return;
+    }
+    require(!(row.flags & switch_plain), "Use the Switch range reader for this member");
+    CompactBlocks blocks(source, refs, row.info.stored_size, ix.info.block_size);
+    CompactCursor first(blocks, workers > 1 && !(row.flags & sectors));
+    istream data(&first);
+    if (row.flags & sectors) {
+        CompactCursor second(blocks, workers > 1), third(blocks, false);
+        istream literals(&second), referenced(&third);
+        restore_sectors(data, literals, referenced, blocks.size, out, row.info.size);
+    } else {
+        restore_cube(data, out);
+    }
 }
 
 void materialize(istream &src, const Index &ix, size_t member, ostream &dest, unsigned workers) {

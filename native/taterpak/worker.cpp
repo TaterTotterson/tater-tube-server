@@ -87,6 +87,12 @@ void info(const Index &ix) {
     cout << "]}";
 }
 
+void append_reference(Bytes &data, const BlockReference &ref) {
+    append(data, ref.offset, 8);
+    append(data, ref.length);
+    data.insert(data.end(), ref.hash.begin(), ref.hash.end());
+}
+
 // The archive has a single payload digest. Authenticate the compressed bytes
 // once, then retain a SHA-256 per encoded record for later positional reads.
 // Do not send even the first reference to the caller until the digest matches.
@@ -117,9 +123,7 @@ void plan_switch(istream &in, const Index &ix, const char *member_hash) {
             pos += ref.length;
         }
         require(ref.decoded == n, "Conflicting block length");
-        append(result, ix.base + off, 8);
-        append(result, ref.length);
-        result.insert(result.end(), ref.hash.begin(), ref.hash.end());
+        append_reference(result, {ix.base + off, ref.length, ref.hash});
         remaining -= n;
     }
     auto expected = read(in, 32);
@@ -136,12 +140,48 @@ void plan_direct(istream &in, const Index &ix, const char *member_hash) {
         require(ix.rows[0].info.sha256 == member_hash, "Changed member digest");
     auto refs = direct_plan(in, ix, 0, member_hash != nullptr);
     Bytes result;
-    for (const auto &ref : refs) {
-        append(result, ref.offset, 8);
-        append(result, ref.length);
-        result.insert(result.end(), ref.hash.begin(), ref.hash.end());
-    }
+    for (const auto &ref : refs)
+        append_reference(result, ref);
     write(cout, result);
+}
+
+void plan_stream(istream &in, const Index &ix) {
+    vector<BlockReference> refs;
+    validate_payload(in, ix, nullptr, &refs, ix.rows.size());
+    Bytes result;
+    for (const auto &row : ix.rows)
+        append(result, row.offsets.size());
+    for (const auto &ref : refs)
+        append_reference(result, ref);
+    write(cout, result);
+}
+
+BlockReference read_reference(istream &in) {
+    auto bytes = read(in, 12 + Digest{}.size());
+    BlockReference ref{le(bytes.data(), 8), uint32_t(le(bytes.data() + 8)), {}};
+    copy_n(bytes.data() + 12, ref.hash.size(), ref.hash.begin());
+    return ref;
+}
+
+void stream_member(const char *name, const char *hash, uint64_t size) {
+    ArchiveBuffer buffer(3);
+    istream archive(&buffer);
+    const auto ix = parse(archive, Path("/dev/fd/3"));
+    const auto row = find_if(ix.rows.begin(), ix.rows.end(), [&](const Entry &e) {
+        return e.info.name == name;
+    });
+    require(row != ix.rows.end() && row->info.sha256 == hash && row->info.size == size,
+            "Archive member changed");
+    require(!(row->flags & switch_plain), "Use the Switch range reader for this member");
+    vector<BlockReference> refs;
+    refs.reserve(row->offsets.size());
+    for (const auto offset : row->offsets) {
+        auto ref = read_reference(cin);
+        require(ref.offset == ix.base + offset, "Archive member layout changed");
+        refs.push_back(ref);
+    }
+    require(cin.peek() == EOF && !cin.bad(), "Unexpected stream references");
+    stream_verified_member(archive, ix, *row, refs, cout, 2);
 }
 
 void read_blocks(uint64_t bytes, uint64_t block_bytes) {
@@ -153,9 +193,7 @@ void read_blocks(uint64_t bytes, uint64_t block_bytes) {
     init_codec();
     vector<future<Bytes>> jobs;
     while (bytes) {
-        auto item = read(cin, 12 + Digest{}.size());
-        BlockReference ref{le(item.data(), 8), uint32_t(le(item.data() + 8)), {}};
-        copy_n(item.data() + 12, ref.hash.size(), ref.hash.begin());
+        auto ref = read_reference(cin);
         auto size = min(bytes, block_bytes);
         auto encoded = checked_block(archive, ref, size);
         jobs.push_back(async(launch::async, decode_checked_block, std::move(encoded), size));
@@ -235,6 +273,10 @@ void run(int argc, char **argv) {
         read_blocks(stoull(argv[2]), argc == 4 ? stoull(argv[3]) : block);
         return;
     }
+    if (op == "stream-member" && argc == 5) {
+        stream_member(argv[2], argv[3], stoull(argv[4]));
+        return;
+    }
 
     const Path file("/dev/fd/0");
     ArchiveBuffer buffer(STDIN_FILENO);
@@ -247,6 +289,8 @@ void run(int argc, char **argv) {
         plan_direct(in, ix, argc == 3 ? argv[2] : nullptr);
     } else if (op == "plan-switch" && argc == 3) {
         plan_switch(in, ix, argv[2]);
+    } else if (op == "plan-stream" && argc == 2) {
+        plan_stream(in, ix);
     } else {
         require(argc >= 3 && ix.info.restored_bytes == stoull(argv[2]), "Changed size");
         if (op == "verify" && argc == 3) {

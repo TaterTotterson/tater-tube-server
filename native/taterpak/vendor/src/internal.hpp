@@ -109,8 +109,11 @@ bool xbox_volume(const Bytes &, uint64_t size);
 bool expand_cso(const Path &source, const Path &iso);
 bool compact_sectors(const Path &source, const Path &dest, Layout &layout);
 void restore_sectors(const Path &compact, ostream &out, uint64_t size);
+void restore_sectors(istream &mapfile, istream &literals, istream &refs, uint64_t bytes,
+                     ostream &out, uint64_t size);
 bool compact_cube(const Path &source, const Path &dest);
 void restore_cube(const Path &compact, ostream &out);
+void restore_cube(istream &compact, ostream &out);
 inline bool switch_package(const Path &file) {
     auto ext = suffix(file);
     return ext == ".nsp" || ext == ".xci" || ext == ".nsz" || ext == ".xcz";

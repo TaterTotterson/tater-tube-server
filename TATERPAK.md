@@ -63,6 +63,13 @@ Select an entire system row to open its games. **Back to systems** returns to th
 
 Downloads leave the ROM library, backups and management history unchanged. The server streams them through the dashboard's normal access controls. A multi-file download uses ZIP storage without a second compression pass.
 
+Game Center and browser downloads start sending playable bytes as TaterPak
+unpacks them across supported systems. The first request checks the compressed
+archive and saves its block index for later requests, including other members
+of a BIN/CUE pair. Each download finishes only after the restored file's
+checksum matches. The Xbox and Xbox 360 installers also read eligible disc and
+package members by block when they need to jump to a specific offset.
+
 Game Library lists Xbox CSOs and Xbox 360 LIVE packages separately. Managed
 packing can convert supported Stellar v2 Xbox CSOs to ISO. A Games on Demand
 set can be served from separately packed header and data files in the original

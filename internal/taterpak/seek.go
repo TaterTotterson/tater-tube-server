@@ -43,6 +43,15 @@ func (a *Archive) rangeLayout() (references, mapLimit, window int64) {
 }
 
 func (s *Store) random(ctx context.Context, a *Archive, f *os.File) (ReadHandle, error) {
+	r, release, err := s.blockSource(ctx, a, f)
+	if err != nil {
+		return nil, err
+	}
+	section := io.NewSectionReader(r, 0, a.Bytes)
+	return &handle{section, section, sync.OnceFunc(func() { f.Close(); release() })}, nil
+}
+
+func (s *Store) blockSource(ctx context.Context, a *Archive, f *os.File) (*blockReader, func(), error) {
 	size, mapLimit, window := a.rangeLayout()
 	switchPlain := mapLimit > 0
 	charge := size + mapLimit
@@ -68,20 +77,18 @@ func (s *Store) random(ctx context.Context, a *Archive, f *os.File) (ReadHandle,
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var sections []switchSection
 	if switchPlain {
 		sections, err = parseSwitchSections(e.data[size:], a.Bytes)
 		if err != nil {
 			release()
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	r := &blockReader{store: s, file: f, key: a.key, size: a.Bytes, block: a.BlockSize,
-		window: window, plan: e.data[:size], sections: sections}
-	section := io.NewSectionReader(r, 0, a.Bytes)
-	return &handle{section, section, sync.OnceFunc(func() { f.Close(); release() })}, nil
+	return &blockReader{store: s, file: f, key: a.key, size: a.Bytes, block: a.BlockSize,
+		window: window, plan: e.data[:size], sections: sections}, release, nil
 }
 
 func (r *blockReader) ReadAt(dst []byte, off int64) (int, error) {

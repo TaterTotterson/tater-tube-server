@@ -57,8 +57,7 @@ func (s *Server) openXboxInstall(c *fiber.Ctx, version string) (taterpak.ReadHan
 	if version != "" && version != file.Version {
 		return nil, nil, RespondError(c, 409, "XBOX_DISC_CHANGED", "The disc changed. Install it again.", "")
 	}
-	// Use the verified Game Library download, including packed image members.
-	source, opened, err := idx.Download(c.UserContext(), file.ID, &s.games.Paks)
+	source, opened, err := idx.OpenConsoleFile(c.UserContext(), file.ID, &s.games.Paks)
 	if err != nil {
 		return nil, nil, RespondServiceUnavailable(c, "Cannot open the Xbox disc", "Check the file and TaterPak cache on the server")
 	}

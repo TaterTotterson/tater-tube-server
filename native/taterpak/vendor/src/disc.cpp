@@ -186,9 +186,13 @@ bool compact_sectors(const Path &source, const Path &dest, Layout &l) {
 }
 
 void restore_sectors(const Path &compact, ostream &out, uint64_t size) {
-    uint64_t bytes = fs::file_size(compact);
-    require(bytes >= 21 && bytes < size, "Bad sector map length");
     auto mapfile = input(compact), literals = input(compact), refs = input(compact);
+    restore_sectors(mapfile, literals, refs, fs::file_size(compact), out, size);
+}
+
+void restore_sectors(istream &mapfile, istream &literals, istream &refs, uint64_t bytes,
+                     ostream &out, uint64_t size) {
+    require(bytes >= 21 && bytes < size, "Bad sector map length");
     auto footer = at(mapfile, bytes - 21, 21);
     uint64_t count = le(&footer[12]);
     bool cd = footer[16] == 1;

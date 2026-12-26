@@ -48,12 +48,13 @@ func (s *Server) handleGameDownload(c *fiber.Ctx) error {
 		return c.SendStatus(404)
 	}
 
-	first, meta, err := idx.Download(ctx, files[0].ID, &s.games.Paks)
+	first, meta, err := idx.StreamDownload(ctx, files[0].ID, &s.games.Paks)
 	if err != nil {
 		return RespondServiceUnavailable(c, "Could not open the game", "Rescan the library and check the game or archive")
 	}
 	if len(files) == 1 {
 		attachment(meta.Name, "application/octet-stream")
+		c.Response().ImmediateHeaderFlush = true
 		return c.SendStream(first, int(meta.Size))
 	}
 	// Keep companion files and relative paths together. Stream a ZIP with
@@ -65,12 +66,13 @@ func (s *Server) handleGameDownload(c *fiber.Ctx) error {
 		}
 	}
 	attachment(strings.TrimSuffix(meta.Name, path.Ext(meta.Name))+".zip", "application/zip")
+	c.Response().ImmediateHeaderFlush = true
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
 		z := zip.NewWriter(w)
 		for n, file := range files {
 			src := first
 			if n > 0 {
-				next, _, err := idx.Download(ctx, file.ID, &s.games.Paks)
+				next, _, err := idx.StreamDownload(ctx, file.ID, &s.games.Paks)
 				if err != nil {
 					slog.Warn("Could not open game companion", "error", err)
 					return

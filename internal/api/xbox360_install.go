@@ -44,7 +44,7 @@ func (s *Server) handleXbox360Manifest(c *fiber.Ctx) error {
 	if files == nil {
 		return RespondError(c, 404, "XBOX360_PACKAGE", "This Xbox 360 package is unavailable", "")
 	}
-	source, header, err := idx.Download(c.UserContext(), files[0].ID, &s.games.Paks)
+	source, header, err := idx.OpenConsoleFile(c.UserContext(), files[0].ID, &s.games.Paks)
 	if err != nil {
 		return RespondServiceUnavailable(c, "Cannot open the Xbox 360 package", "Check the file and TaterPak cache")
 	}
@@ -101,7 +101,7 @@ func (s *Server) handleXbox360Data(c *fiber.Ctx) error {
 	if offset >= file.Size {
 		return RespondError(c, 416, "XBOX360_RANGE", "The offset is outside the package member", "")
 	}
-	source, opened, err := idx.Download(c.UserContext(), file.ID, &s.games.Paks)
+	source, opened, err := idx.OpenConsoleFile(c.UserContext(), file.ID, &s.games.Paks)
 	if err != nil {
 		return RespondServiceUnavailable(c, "Cannot read the package member", "Check the file and TaterPak cache")
 	}

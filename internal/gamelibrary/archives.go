@@ -78,39 +78,64 @@ func (idx *Index) Download(ctx context.Context, id string, cache *taterpak.Store
 }
 
 func (idx *Index) download(ctx context.Context, id string, cache *taterpak.Store, seek bool) (taterpak.ReadHandle, File, error) {
+	e, a, err := idx.resolveDownload(ctx, id)
+	if err != nil {
+		return nil, File{}, err
+	}
+	if a == nil {
+		return openEntry(e)
+	}
+	r, err := cache.Open(ctx, a, path.Base(e.rel), seek)
+	return r, e.file, err
+}
+
+// StreamDownload supplies sequential player and browser downloads. Consumers
+// that address arbitrary offsets can still open the same catalog entry with Download.
+func (idx *Index) StreamDownload(ctx context.Context, id string, cache *taterpak.Store) (io.ReadCloser, File, error) {
+	e, a, err := idx.resolveDownload(ctx, id)
+	if err != nil {
+		return nil, File{}, err
+	}
+	if a == nil {
+		return openEntry(e)
+	}
+	r, err := cache.OpenStream(ctx, a, path.Base(e.rel))
+	return r, e.file, err
+}
+
+func (idx *Index) resolveDownload(ctx context.Context, id string) (entry, *taterpak.Archive, error) {
+	e, found := idx.files[id]
+	if !found {
+		return entry{}, nil, fs.ErrNotExist
+	}
 	if idx.managed != nil {
 		if source, ok := idx.managed.moves.Load(id); ok {
-			e, found := idx.files[id]
-			if !found || e.root != idx.Settings.Root {
-				return nil, File{}, fs.ErrNotExist
+			if e.root != idx.Settings.Root {
+				return entry{}, nil, fs.ErrNotExist
 			}
 			next := source.(downloadSource)
-			if next.archive != nil {
-				r, err := cache.Open(ctx, next.archive, path.Base(e.rel), seek)
-				return r, e.file, err
+			if next.archive == nil {
+				e.file.Version = version(next.raw)
 			}
-			e.file.Version = version(next.raw)
-			return openEntry(e)
+			return e, next.archive, nil
 		}
 	}
 	if !idx.IsPacked(id) {
-		return idx.Open(id)
+		return e, nil, nil
 	}
-	e := idx.files[id]
 	a := idx.packed[e.rel]
 	if saved, ok := idx.cachedPaks[e.rel]; ok {
 		// A disk snapshot cannot retain the identity of an open file.
 		// Reinspect the archive and verify this member before serving it.
 		current, err := taterpak.Refresh(ctx, e.root, saved.Rel, nil)
 		if err != nil {
-			return nil, File{}, err
+			return entry{}, nil, err
 		}
 		m, ok := current.Member(path.Base(e.rel))
 		if !ok || m.SHA256 != e.file.Version || m.Size != e.file.Size {
-			return nil, File{}, fs.ErrNotExist
+			return entry{}, nil, fs.ErrNotExist
 		}
 		a = current
 	}
-	r, err := cache.Open(ctx, a, path.Base(e.rel), seek)
-	return r, e.file, err
+	return e, a, nil
 }

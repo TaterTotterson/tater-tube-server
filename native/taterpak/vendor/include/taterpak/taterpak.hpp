@@ -13,7 +13,7 @@
 namespace taterpak {
 using Path = std::filesystem::path;
 using Paths = std::vector<Path>;
-inline constexpr char version[] = "1.1.1";
+inline constexpr char version[] = "1.1.2";
 inline constexpr unsigned revision = 6;
 inline constexpr std::uint32_t default_block_size = 512u << 10;
 inline constexpr std::uint32_t max_block_size = 64u << 20;

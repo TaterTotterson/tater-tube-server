@@ -197,6 +197,19 @@ func TestSwitchLargeBlockPlayback(t *testing.T) {
 	require.EqualValues(t, largeBlock, a.BlockSize)
 	require.NoError(t, a.Verify(t.Context()))
 
+	var streaming Store
+	streaming.Configure(Options{MemoryMiB: 32})
+	defer streaming.Close()
+	download, err := streaming.OpenStream(t.Context(), a, "Game.iso")
+	require.NoError(t, err)
+	digest := sha256.New()
+	n, err := io.Copy(digest, download)
+	require.NoError(t, err)
+	require.NoError(t, download.Close())
+	require.Equal(t, int64(len(data)), n)
+	require.Equal(t, a.Members[0].SHA256, fmt.Sprintf("%x", digest.Sum(nil)))
+	require.Zero(t, streaming.Stats().Disk)
+
 	for _, memory := range []int{128, 32} {
 		t.Run(fmt.Sprintf("%dMiB", memory), func(t *testing.T) {
 			var store Store

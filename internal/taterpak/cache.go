@@ -166,8 +166,8 @@ type handle struct {
 
 func (h *handle) Close() error { h.close(); return nil }
 
-// HTTP requests require fully verified files. SMB can seek through a direct
-// disc image after validating the compressed stream and its block references.
+// Positional callers can use a fully restored file or seek through a direct
+// disc image after validation of the compressed stream and block references.
 func (s *Store) Open(ctx context.Context, a *Archive, name string, seek bool) (ReadHandle, error) {
 	o := s.Options()
 	m, f, err := openMemberSource(a, name, o)

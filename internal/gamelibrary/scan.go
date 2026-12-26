@@ -176,7 +176,7 @@ func openEntry(e entry) (*os.File, File, error) {
 }
 
 // MatchesRawFileVersion also lets a long transfer detect in-place edits to its
-// open source. Packed downloads already read a verified private cache entry.
+// open source. Packed downloads check the archive identity and its member hash.
 func MatchesRawFileVersion(f *os.File, expected string) bool {
 	info, err := f.Stat()
 	return err == nil && info.Mode().IsRegular() && version(info) == expected

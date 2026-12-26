@@ -201,7 +201,7 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 	players.Get("/files/:id", func(c *fiber.Ctx) error {
 		idx := c.Locals("gameIndex").(*gamelibrary.Index)
 		id := c.Params("id")
-		game, file, err := idx.Download(c.UserContext(), id, &s.games.Paks)
+		game, file, err := idx.StreamDownload(c.UserContext(), id, &s.games.Paks)
 		var f io.ReadCloser = game
 		if err != nil && idx.IsPacked(id) {
 			slog.Warn("Could not restore archived game", "id", id, "error", err)
@@ -219,6 +219,10 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 		c.Set("Content-Type", "application/octet-stream")
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("X-Game-Version", file.Version)
+		if idx.IsPacked(id) {
+			c.Set("X-Tater-Output", "taterpak-stream")
+			c.Response().ImmediateHeaderFlush = true
+		}
 		return c.SendStream(f, int(file.Size))
 	})
 	players.Get("/xbox/:id/manifest", s.handleXboxInstallManifest)
