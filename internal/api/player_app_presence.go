@@ -40,5 +40,6 @@ func (s *Server) handlePlayerAppPresence(c *fiber.Ctx) error {
 		return RespondUnauthorized(c, "Invalid player token", "")
 	}
 	s.appPresence.update(player.ID, time.Now())
+	s.gamePlayback.stopPlayer(player.ID, time.Now())
 	return RespondSuccess(c, fiber.Map{"app": "Tater Tube Retro"})
 }

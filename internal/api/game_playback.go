@@ -118,6 +118,16 @@ func (t *gamePlaybackTracker) active(player string, now time.Time) (gamePlayback
 	return session, ok && session.State == "playing" && now.Sub(session.lastSeen) < gamePlaybackTimeout
 }
 
+func (t *gamePlaybackTracker) stopPlayer(player string, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if session, ok := t.sessions[player]; ok {
+		session.State = "stopped"
+		session.lastSeen = now
+		t.sessions[player] = session
+	}
+}
+
 type activeGame struct {
 	SessionID      string `json:"session_id"`
 	PlayerID       string `json:"player_id"`
