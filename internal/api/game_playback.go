@@ -1,10 +1,12 @@
 package api
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +32,36 @@ type gamePlaybackReport struct {
 	Title          string `json:"title"`
 	System         string `json:"system"`
 	ElapsedSeconds int64  `json:"elapsed_seconds"`
+	XboxTitleID    string `json:"xbox_title_id,omitempty"`
+}
+
+func (s *Server) resolveXbox360Playback(report *gamePlaybackReport) bool {
+	if report.XboxTitleID == "" {
+		return true
+	}
+	if report.System != "xbox360" || len(report.XboxTitleID) != 8 {
+		return false
+	}
+	value, err := strconv.ParseUint(report.XboxTitleID, 16, 32)
+	if err != nil || value == 0 {
+		return false
+	}
+	idx, dir := s.games.Snapshot()
+	if idx != nil && dir == s.gameDir() {
+		for _, game := range idx.Catalog.Games {
+			if game.System == "xbox360" && game.XboxTitleID == uint32(value) {
+				report.GameID, report.Title = game.ID, game.Title
+				return true
+			}
+		}
+	}
+	upper := strings.ToUpper(report.XboxTitleID)
+	sum := sha256.Sum256([]byte("xbox360:" + upper))
+	report.GameID = hex.EncodeToString(sum[:])
+	if report.Title == "" {
+		report.Title = "Xbox 360 " + upper
+	}
+	return true
 }
 
 func (r gamePlaybackReport) valid() bool {
@@ -113,7 +145,7 @@ func (s *Server) handleGamePlaybackReport(c *fiber.Ctx) error {
 	report.Title = strings.TrimSpace(report.Title)
 	report.System = strings.TrimSpace(report.System)
 	report.GameID = strings.ToLower(report.GameID)
-	if !report.valid() {
+	if !s.resolveXbox360Playback(&report) || !report.valid() {
 		return RespondBadRequest(c, "Invalid game playback report", "")
 	}
 	s.gamePlayback.update(player.ID, report, time.Now())

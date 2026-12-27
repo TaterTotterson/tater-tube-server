@@ -41,7 +41,9 @@ and scan again.
 
 **Overview → Now playing** shows game activity from supported paired players,
 including the player name, elapsed time, and cover art when available. The
-Xbox app appears in the paired players list.
+Xbox app appears in the paired players list. Xbox 360 players can report an
+eight-digit Title ID; the server resolves it to a scanned game for its name
+and cover, or displays the Title ID when no library entry matches.
 
 ## Game library scans
 

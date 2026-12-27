@@ -57,6 +57,7 @@ func TestXbox360ArcadeAPI(t *testing.T) {
 			defer s.games.Paks.Close()
 			app := fiber.New()
 			s.setupGamePlayers(app.Group("/api"))
+			app.Post("/api/v1/player/games/playback", s.handleGamePlaybackReport)
 			require.True(t, s.games.Start(s.gameDir(), &gamelibrary.Settings{Root: root}))
 			require.Eventually(t, func() bool { return !s.games.Dashboard().Running }, 5*time.Second, time.Millisecond)
 			require.Empty(t, s.games.Dashboard().Failure)
@@ -111,6 +112,33 @@ func TestXbox360ArcadeAPI(t *testing.T) {
 				sum := sha256.Sum256(got)
 				require.Equal(t, hex.EncodeToString(sum[:]), headers.Get("X-Game-SHA256"))
 			}
+			postPlayback := func(report gamePlaybackReport, status int) {
+				t.Helper()
+				body, err := json.Marshal(report)
+				require.NoError(t, err)
+				req := httptest.NewRequest("POST", "/api/v1/player/games/playback", bytes.NewReader(body))
+				req.Header.Set("Authorization", "Bearer test")
+				req.Header.Set("Content-Type", "application/json")
+				res, err := app.Test(req)
+				require.NoError(t, err)
+				res.Body.Close()
+				require.Equal(t, status, res.StatusCode)
+			}
+			report := gamePlaybackReport{SessionID: "arcade", StartedAtMS: 1000,
+				State: "playing", System: "xbox360", XboxTitleID: "584109D8"}
+			postPlayback(report, 204)
+			active, ok := s.gamePlayback.active("test", time.Now())
+			require.True(t, ok)
+			require.Equal(t, game.ID, active.GameID)
+			require.Equal(t, "Arcade Sample", active.Title)
+			report.SessionID, report.StartedAtMS, report.XboxTitleID = "local", 2000, "DEADBEEF"
+			postPlayback(report, 204)
+			active, ok = s.gamePlayback.active("test", time.Now())
+			require.True(t, ok)
+			require.Equal(t, "Xbox 360 DEADBEEF", active.Title)
+			require.Len(t, active.GameID, 64)
+			report.XboxTitleID = "bad"
+			postPlayback(report, 400)
 		})
 	}
 }
