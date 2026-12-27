@@ -14,6 +14,34 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPairedPlayerAppPresenceExpires(t *testing.T) {
+	manager := &mockConfigManager{cfg: &config.Config{}}
+	manager.cfg.Players.Paired = []config.PlayerConfig{{ID: "console", Name: "Xbox 360",
+		TokenHash: hashTaterSecret("paired-token")}}
+	server := &Server{configManager: manager}
+	app := fiber.New()
+	app.Post("/presence", server.handlePlayerAppPresence)
+	app.Get("/players", server.handleTaterPlayers)
+	request := httptest.NewRequest(http.MethodPost, "/presence", bytes.NewReader([]byte("{}")))
+	request.Header.Set("Authorization", "Bearer paired-token")
+	response, err := app.Test(request)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	response.Body.Close()
+	get := func() taterPlayersResponse {
+		t.Helper()
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, "/players", nil))
+		require.NoError(t, err)
+		defer response.Body.Close()
+		var body testAPIResponse[taterPlayersResponse]
+		require.NoError(t, json.NewDecoder(response.Body).Decode(&body))
+		return body.Data
+	}
+	require.Equal(t, "Tater Tube Retro", get().Players[0].App)
+	server.appPresence.update("console", time.Now().Add(-playerAppPresenceTimeout))
+	require.Empty(t, get().Players[0].App)
+}
+
 type testAPIResponse[T any] struct {
 	Success bool `json:"success"`
 	Data    T    `json:"data"`

@@ -44,6 +44,9 @@ including the player name, elapsed time, and cover art when available. The
 Xbox app appears in the paired players list. Xbox 360 players can report an
 eight-digit Title ID; the server resolves it to a scanned game for its name
 and cover, or displays the Title ID when no library entry matches.
+While Retro is open on Xbox 360, it sends an idle heartbeat every thirty
+seconds. **Overview → Player status** shows **Tater Tube Retro is running**;
+this status expires after ninety seconds if the app closes.
 
 ## Game library scans
 

@@ -24,6 +24,7 @@ type taterPlayerResponse struct {
 	Name            string `json:"name"`
 	CreatedAt       string `json:"created_at"`
 	LastSeenAt      string `json:"last_seen_at,omitempty"`
+	App             string `json:"app,omitempty"`
 	RevokedAt       string `json:"revoked_at,omitempty"`
 	LinkedDisplayID string `json:"linked_display_id,omitempty"`
 }
@@ -71,6 +72,11 @@ func (s *Server) handleTaterPlayers(c *fiber.Ctx) error {
 		return RespondServiceUnavailable(c, "Configuration not available", "")
 	}
 	response := taterPlayersConfigResponse(cfg.Players, time.Now().UTC())
+	for i := range response.Players {
+		if s.appPresence.active(response.Players[i].ID, time.Now()) {
+			response.Players[i].App = "Tater Tube Retro"
+		}
+	}
 	response.Displays = s.availableTaterDisplaySatellites(time.Now().UTC())
 	return RespondSuccess(c, response)
 }

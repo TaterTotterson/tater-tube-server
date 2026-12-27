@@ -446,6 +446,11 @@ function GamePlaybackCard({
 
 export function Dashboard() {
 	const { data: config } = useConfig();
+	const { data: livePlayers } = useQuery({
+		queryKey: ["dashboard", "players"],
+		queryFn: () => apiClient.getTaterPlayers(),
+		refetchInterval: 30_000,
+	});
 	const { data: localMediaScan } = useLocalMediaScanStatus();
 	const { data: queueStats } = useQueueStats(10000);
 	const { data: poolMetrics } = usePoolMetrics();
@@ -486,10 +491,10 @@ export function Dashboard() {
 
 	const players = useMemo(
 		() =>
-			(Array.isArray(config?.players?.players) ? config.players.players : []).filter(
+			(Array.isArray(livePlayers?.players) ? livePlayers.players : config?.players?.players ?? []).filter(
 				(player) => !player.revoked_at,
 			),
-		[config?.players?.players],
+		[livePlayers?.players, config?.players?.players],
 	);
 	const onlinePlayers = players.filter((player) => isOnline(player.last_seen_at));
 	const localMediaCategories = Array.isArray(config?.local_media?.categories)
@@ -1230,7 +1235,7 @@ export function Dashboard() {
 														</div>
 													</div>
 												) : (
-													"No playback yet"
+														player.app ? `${player.app} is running` : "No playback yet"
 												)}
 											{!game && mode?.detail && (
 													<div className="dashboard-line-clamp mt-1 text-base-content/50 text-xs">

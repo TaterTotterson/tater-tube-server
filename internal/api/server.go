@@ -52,6 +52,7 @@ type Server struct {
 	retroArt            retroArtState
 	games               gamelibrary.Library
 	gamePlayback        gamePlaybackTracker
+	appPresence         playerAppPresence
 	foil                taterfoil.Store
 	gameStorageErr      error
 	publicAccessMu      sync.Mutex
@@ -334,6 +335,7 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Get("/tater/server", s.handleTaterServerInfo)
 	api.Post("/tater/players/pair", s.handleTaterPairPlayer)
 	api.Post("/v1/player/games/playback", s.handleGamePlaybackReport)
+	api.Post("/v1/player/presence", s.handlePlayerAppPresence)
 	s.setupGamePlayers(api)
 	s.setupPublicAccessPlayers(api)
 	api.Get("/v1/player/home", s.handleTaterPlayerHome)

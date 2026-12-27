@@ -1141,6 +1141,7 @@ export interface TaterPlayer {
 	name: string;
 	created_at: string;
 	last_seen_at?: string;
+	app?: string;
 	revoked_at?: string;
 	linked_display_id?: string;
 }
