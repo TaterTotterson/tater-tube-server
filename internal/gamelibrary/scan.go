@@ -813,7 +813,7 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 			occupied[strings.ToLower(rel)] = true
 			idx.packed[rel] = a
 			info[rel] = a.Source
-			if xboxPackagePath(rel) && strings.EqualFold(path.Base(dir), "00007000") {
+			if xboxPackagePath(rel) {
 				packages = append(packages, rel)
 			}
 			// The CUE is the sole launch entry for a paired archive. A
@@ -840,7 +840,8 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 		pkg, ok := idx.dirs[path.Dir(rel)].packages[rel]
 		if a := idx.packed[rel]; a != nil {
 			name := path.Base(rel)
-			if m, exists := a.Member(name); exists && len(a.Members) == 1 && m.Size <= 1<<20 {
+			if m, exists := a.Member(name); exists && len(a.Members) == 1 &&
+				(strings.EqualFold(path.Base(path.Dir(rel)), "000D0000") || m.Size <= 1<<20) {
 				if f, openErr := packageCache.Open(ctx, a, name, false); openErr == nil {
 					pkg, ok = parseXboxPackage(f, rel, m.Size)
 					f.Close()

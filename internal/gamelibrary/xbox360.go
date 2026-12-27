@@ -134,6 +134,25 @@ func (idx *Index) Xbox360GoD(id string) []File {
 	return g.Files
 }
 
+// Xbox360Arcade exposes one complete Arcade STFS package. The scan already
+// checked its header; these path and size checks prevent an unrelated library
+// file from being offered as console-installable content.
+func (idx *Index) Xbox360Arcade(id string) []File {
+	g := idx.games[id]
+	if g == nil || g.System != "xbox360" || g.XboxTitleID == 0 || len(g.Files) != 1 {
+		return nil
+	}
+	file := g.Files[0]
+	header := idx.files[file.ID]
+	name := path.Base(header.rel)
+	if header.root != idx.Settings.Root || !strings.EqualFold(path.Base(path.Dir(header.rel)), "000D0000") ||
+		!xboxPackageName.MatchString(name) || len(name) > 42 || file.Name != name ||
+		file.Size < 0xad0e || file.Size > int64(^uint32(0)) {
+		return nil
+	}
+	return g.Files
+}
+
 func xboxPackageTitle(rel string) string {
 	// RetroNAS stores the readable title above the content type directory.
 	title := path.Base(path.Dir(path.Dir(rel)))

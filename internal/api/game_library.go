@@ -231,6 +231,9 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 	players.Get("/xbox360/catalog", s.handleXbox360Catalog)
 	players.Get("/xbox360/:id/manifest", s.handleXbox360Manifest)
 	players.Get("/xbox360/:id/data", s.handleXbox360Data)
+	players.Get("/xbox360/arcade/catalog", s.handleXbox360ArcadeCatalog)
+	players.Get("/xbox360/arcade/:id/manifest", s.handleXbox360ArcadeManifest)
+	players.Get("/xbox360/arcade/:id/data", s.handleXbox360ArcadeData)
 	players.Post("/activity", func(c *fiber.Ctx) error {
 		var events []gamelibrary.Event
 		if len(c.Body()) > 512<<10 || c.BodyParser(&events) != nil {

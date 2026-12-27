@@ -25,6 +25,7 @@ func (s *Server) handleXbox360Catalog(c *fiber.Ctx) error {
 		ID      string       `json:"id"`
 		Title   string       `json:"title"`
 		Art     string       `json:"art,omitempty"`
+		Kind    string       `json:"kind"`
 		Install *installInfo `json:"install,omitempty"`
 	}
 	games := make([]gameRow, 0)
@@ -33,7 +34,7 @@ func (s *Server) handleXbox360Catalog(c *fiber.Ctx) error {
 		if files == nil {
 			continue
 		}
-		row := gameRow{ID: game.ID, Title: game.Title, Art: game.Art}
+		row := gameRow{ID: game.ID, Title: game.Title, Art: game.Art, Kind: "retail"}
 		if game.XboxTitleID != 0 {
 			sizes := make([]int64, len(files))
 			for i, file := range files {

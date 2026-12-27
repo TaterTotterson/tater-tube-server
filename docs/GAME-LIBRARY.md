@@ -287,6 +287,14 @@ Retro downloads it to the internal drive or an available USB drive and
 resumes interrupted transfers. Installs use their normal
 `Content/0000000000000000/<TitleID>/00007000` layout.
 
+**Xbox Live Arcade** lists complete `LIVE` packages scanned from `000D0000`,
+including packages inside TPAKs. Retro verifies each download block and
+installs the package under
+`Content/0000000000000000/<TitleID>/000D0000`. An Arcade package already on
+the console appears once with **Play**. **Indie Games** lists installed XNA
+packages from the console's `00000002` content folder; the server does not
+offer Indie downloads.
+
 ### Super Famicom MSU-1
 
 The server groups `nintendo/superfamicom/msu1` under **Super Famicom MSU-1**.

@@ -125,9 +125,9 @@ on your console. Both consoles download games from the server over HTTP.
   ISO, XISO, CSO and CCI disc images, including split CCIs and images stored in
   TPAKs. Retro shows install progress, resumes interrupted downloads, and
   launches from the hard drive. [Xbox Download & Play](docs/GAME-LIBRARY.md#xbox-download--play)
-- **Xbox 360** uses **Xbox 360 Games** to install complete Games on Demand
-  packages to the internal drive. After the download finishes, launch the
-  game in Aurora. [Xbox 360 Downloads](docs/GAME-LIBRARY.md#xbox-360-downloads)
+- **Xbox 360** uses **Game Center** to install complete Games on Demand and
+  Xbox Live Arcade packages to the internal drive or a USB drive. Installed
+  Indie games appear separately. [Xbox 360 Downloads](docs/GAME-LIBRARY.md#xbox-360-downloads)
 
 Use **Game library → Switch** to set up Switch downloads through Tater Foil.
 [Switch setup](docs/GAME-LIBRARY.md#switch)
