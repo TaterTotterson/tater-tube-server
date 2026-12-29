@@ -134,6 +134,8 @@ for formats and additional firmware examples.
 All paired players on this server share one household's game saves,
 favorites, recents and playtime. The player checks saves before launch and
 syncs after exit. Save states are separate for each exact core build.
+Games reported by paired players also appear in **Queue → Playback activity**
+and **Overview → Recent activity**, with time played instead of video progress.
 Controller backups belong to the paired player. Keep the dashboard on your
 trusted network and enable dashboard authentication. Revoke players you no
 longer use. Only share game and BIOS folders you intend these players to read.

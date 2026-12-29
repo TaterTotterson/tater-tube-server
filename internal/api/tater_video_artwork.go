@@ -723,15 +723,7 @@ func writeTaterVideoArtworkSidecar(cfg *config.Config, video taterLocalVideoInde
 		artworkPath = filepath.Join(target, "poster"+ext)
 	} else {
 		dir := filepath.Dir(target)
-		mediaFiles := 0
-		if entries, readErr := os.ReadDir(dir); readErr == nil {
-			for _, entry := range entries {
-				if !entry.IsDir() && isMediaExtension(filepath.Ext(entry.Name())) {
-					mediaFiles++
-				}
-			}
-		}
-		if mediaFiles <= 1 {
+		if taterVideoMediaFilesInDirectory(dir) <= 1 {
 			artworkPath = filepath.Join(dir, "poster"+ext)
 		} else {
 			base := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
@@ -746,6 +738,20 @@ func writeTaterVideoArtworkSidecar(cfg *config.Config, video taterLocalVideoInde
 		return "", err
 	}
 	return cleanLocalRelativePath(filepath.ToSlash(rel)), nil
+}
+
+func taterVideoMediaFilesInDirectory(directory string) int {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && isMediaExtension(filepath.Ext(entry.Name())) {
+			count++
+		}
+	}
+	return count
 }
 
 func writeTaterMusicArtworkSidecar(
@@ -844,7 +850,7 @@ func refreshTaterVideoArtwork(ctx context.Context, cfg *config.Config, index *ta
 	return supplementalErr
 }
 
-func scrapeTaterMissingVideoArtwork(ctx context.Context, cfg *config.Config, index *taterLocalLibraryIndex, libraryType string, progress func(taterVideoArtworkProgress)) error {
+func scrapeTaterMissingVideoArtwork(ctx context.Context, cfg *config.Config, index *taterLocalLibraryIndex, libraryType string, progress func(taterVideoArtworkProgress), selected ...map[string]bool) error {
 	if index == nil || !taterTMDBConfigured(cfg) {
 		return nil
 	}
@@ -852,6 +858,9 @@ func scrapeTaterMissingVideoArtwork(ctx context.Context, cfg *config.Config, ind
 	totalVideos := 0
 	for i := range index.Videos {
 		video := &index.Videos[i]
+		if len(selected) > 0 && selected[0] != nil && !selected[0][video.ID] {
+			continue
+		}
 		if (wantedType == "movies" || wantedType == "tv") && video.LibraryType != wantedType {
 			continue
 		}
@@ -869,6 +878,9 @@ func scrapeTaterMissingVideoArtwork(ctx context.Context, cfg *config.Config, ind
 			return err
 		}
 		video := &index.Videos[i]
+		if len(selected) > 0 && selected[0] != nil && !selected[0][video.ID] {
+			continue
+		}
 		if (wantedType == "movies" || wantedType == "tv") && video.LibraryType != wantedType {
 			continue
 		}

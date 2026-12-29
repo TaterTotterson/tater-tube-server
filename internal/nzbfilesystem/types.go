@@ -19,6 +19,9 @@ type ActiveStream struct {
 	MediaID              string    `json:"media_id,omitempty"`
 	MediaTitle           string    `json:"media_title,omitempty"`
 	MediaType            string    `json:"media_type,omitempty"`
+	GameID               string    `json:"game_id,omitempty"`
+	GameSystem           string    `json:"game_system,omitempty"`
+	PlayedSeconds        int64     `json:"played_seconds,omitempty"`
 	SeriesTitle          string    `json:"series_title,omitempty"`
 	CategoryID           string    `json:"category_id,omitempty"`
 	SourceIndex          int       `json:"source_index,omitempty"`

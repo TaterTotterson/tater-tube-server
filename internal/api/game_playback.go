@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/gamelibrary"
+	"github.com/TaterTotterson/tater-tube-server/internal/nzbfilesystem"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -92,7 +93,7 @@ type gamePlaybackTracker struct {
 }
 
 // Keep recent stops so a delayed heartbeat cannot bring back an ended game.
-func (t *gamePlaybackTracker) update(player string, report gamePlaybackReport, now time.Time) {
+func (t *gamePlaybackTracker) update(player string, report gamePlaybackReport, now time.Time) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.sessions == nil {
@@ -107,7 +108,7 @@ func (t *gamePlaybackTracker) update(player string, report gamePlaybackReport, n
 	sameSession := exists && current.SessionID == report.SessionID
 	if exists && ((!sameSession && report.StartedAtMS <= current.StartedAtMS) ||
 		(sameSession && (report.StartedAtMS != current.StartedAtMS || current.State == "stopped"))) {
-		return
+		return false
 	}
 
 	started := now.Add(-time.Duration(report.ElapsedSeconds) * time.Second)
@@ -115,6 +116,36 @@ func (t *gamePlaybackTracker) update(player string, report gamePlaybackReport, n
 		started = current.playStarted
 	}
 	t.sessions[player] = gamePlaybackSession{report, now, started}
+	return true
+}
+
+// Keep game sessions in the same durable activity history as video playback.
+// A stable ID lets heartbeats update one row instead of creating duplicates.
+func (s *Server) recordGameActivity(playerID, playerName string, report gamePlaybackReport, started, now time.Time) {
+	if s.streamTracker == nil {
+		return
+	}
+	if started.IsZero() {
+		started = now.Add(-time.Duration(report.ElapsedSeconds) * time.Second)
+	}
+	status := "Playing"
+	if report.State == "stopped" {
+		status = "Completed"
+	}
+	s.streamTracker.RecordPlayback(nzbfilesystem.ActiveStream{
+		ID:            "game-" + playbackSessionKey(playerID, report),
+		FilePath:      report.Title,
+		MediaTitle:    report.Title,
+		Source:        "Game",
+		GameID:        report.GameID,
+		GameSystem:    report.System,
+		PlayerID:      playerID,
+		UserName:      playerName,
+		StartedAt:     started,
+		LastActivity:  now,
+		Status:        status,
+		PlayedSeconds: report.ElapsedSeconds,
+	})
 }
 
 func (t *gamePlaybackTracker) active(player string, now time.Time) (gamePlaybackSession, bool) {
@@ -167,7 +198,25 @@ func (s *Server) handleGamePlaybackReport(c *fiber.Ctx) error {
 	if err := s.games.RecordPlayback(report.GameID, playbackSessionKey(player.ID, report), report.ElapsedSeconds); err != nil {
 		return RespondInternalError(c, "Failed to save game play history", err.Error())
 	}
-	s.gamePlayback.update(player.ID, report, time.Now())
+	now := time.Now()
+	previous, wasPlaying := s.gamePlayback.active(player.ID, now)
+	if !s.gamePlayback.update(player.ID, report, now) {
+		return c.SendStatus(fiber.StatusNoContent)
+	}
+	if report.State == "playing" && s.streamTracker != nil {
+		s.streamTracker.SetPlayerPlaybackPresence(nzbfilesystem.ActiveStream{PlayerID: player.ID}, false)
+	}
+	playerName := taterPlayerDisplayName(player)
+	if wasPlaying && playbackSessionKey(player.ID, previous.gamePlaybackReport) != playbackSessionKey(player.ID, report) {
+		previous.State = "stopped"
+		previous.ElapsedSeconds = int64(min(now.Sub(previous.playStarted), maxGamePlaybackTime) / time.Second)
+		s.recordGameActivity(player.ID, playerName, previous.gamePlaybackReport, previous.playStarted, now)
+	}
+	started := now.Add(-time.Duration(report.ElapsedSeconds) * time.Second)
+	if session, active := s.gamePlayback.active(player.ID, now); active {
+		started = session.playStarted
+	}
+	s.recordGameActivity(player.ID, playerName, report, started, now)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

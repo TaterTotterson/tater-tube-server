@@ -18,10 +18,13 @@ func TestPairedPlayerAppPresenceExpires(t *testing.T) {
 	manager := &mockConfigManager{cfg: &config.Config{}}
 	manager.cfg.Players.Paired = []config.PlayerConfig{{ID: "console", Name: "Xbox 360",
 		TokenHash: hashTaterSecret("paired-token")}}
-	server := &Server{configManager: manager}
-	server.gamePlayback.update("console", gamePlaybackReport{SessionID: "game", StartedAtMS: 1,
+	server := &Server{configManager: manager, streamTracker: NewStreamTracker(nil)}
+	defer server.streamTracker.Stop()
+	report := gamePlaybackReport{SessionID: "game", StartedAtMS: 1,
 		State: "playing", GameID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Title: "Sample", System: "xbox360"}, time.Now())
+		Title: "Sample", System: "xbox360"}
+	server.gamePlayback.update("console", report, time.Now())
+	server.recordGameActivity("console", "Xbox 360", report, time.Now(), time.Now())
 	app := fiber.New()
 	app.Post("/presence", server.handlePlayerAppPresence)
 	app.Get("/players", server.handleTaterPlayers)
@@ -43,6 +46,9 @@ func TestPairedPlayerAppPresenceExpires(t *testing.T) {
 	require.Equal(t, "Tater Tube Retro", get().Players[0].App)
 	_, playing := server.gamePlayback.active("console", time.Now())
 	require.False(t, playing, "Retro reopening must clear the previous game")
+	activity := server.streamTracker.GetHistory()
+	require.Len(t, activity, 1)
+	require.Equal(t, "Completed", activity[0].Status)
 	server.appPresence.update("console", time.Now().Add(-playerAppPresenceTimeout))
 	require.Empty(t, get().Players[0].App)
 }

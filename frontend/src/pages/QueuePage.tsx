@@ -7,6 +7,7 @@ import {
 	Clock3,
 	Cpu,
 	Film,
+	Gamepad2,
 	HardDrive,
 	MonitorPlay,
 	Radio,
@@ -23,7 +24,7 @@ import { Pagination } from "../components/ui/Pagination";
 import { useStreamHistory } from "../hooks/useApi";
 import type { ActiveStream } from "../types/api";
 
-type SourceFilter = "all" | "tube-tv" | "local" | "nzb" | "other";
+type SourceFilter = "all" | "tube-tv" | "local" | "nzb" | "game" | "other";
 
 function mediaTitle(path?: string) {
 	const value = String(path || "").trim();
@@ -38,6 +39,7 @@ function playerLabel(stream: ActiveStream) {
 
 function sourceBucket(stream: ActiveStream): SourceFilter {
 	const source = String(stream.source || "").toLowerCase();
+	if (source === "game") return "game";
 	if (source === "tube tv") return "tube-tv";
 	if (source === "local") return "local";
 	if (
@@ -58,6 +60,8 @@ function sourceLabel(stream: ActiveStream) {
 			return "Local";
 		case "nzb":
 			return "NZB Stream";
+		case "game":
+			return stream.game_system ? `Game · ${stream.game_system.toUpperCase()}` : "Game";
 		default:
 			return stream.source || "Playback";
 	}
@@ -71,6 +75,8 @@ function sourceClass(stream: ActiveStream) {
 			return "border-success/40 bg-success/10 text-success";
 		case "nzb":
 			return "border-info/40 bg-info/10 text-info";
+		case "game":
+			return "border-secondary/40 bg-secondary/10 text-secondary";
 		default:
 			return "border-base-300 bg-base-200 text-base-content/70";
 	}
@@ -87,6 +93,7 @@ function activityDate(stream: ActiveStream) {
 }
 
 function watchedSeconds(stream: ActiveStream) {
+	if (sourceBucket(stream) === "game") return 0;
 	if (Number.isFinite(stream.watched_seconds) && stream.watched_seconds > 0) {
 		return stream.watched_seconds;
 	}
@@ -170,6 +177,7 @@ function isLive(stream: ActiveStream) {
 }
 
 function playbackProgress(stream: ActiveStream) {
+	if (sourceBucket(stream) === "game") return undefined;
 	const duration = Number(stream.media_duration_seconds || 0);
 	const position = Number(stream.playback_position_seconds || 0);
 	if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position)) return undefined;
@@ -307,6 +315,7 @@ function PlaybackActivity() {
 				stream.video_mode,
 				stream.audio_mode,
 				stream.audio_codec,
+				stream.game_system,
 				stream.hardware_acceleration,
 			]
 				.filter(Boolean)
@@ -378,7 +387,7 @@ function PlaybackActivity() {
 				<div className="flex items-center gap-3 border-base-300 border-b p-4 sm:border-r xl:border-b-0">
 					<Radio className="h-5 w-5 shrink-0 text-error" />
 					<div>
-						<div className="font-mono text-[11px] text-base-content/45 uppercase">On Air</div>
+						<div className="font-mono text-[11px] text-base-content/45 uppercase">Playing</div>
 						<div className="font-bold text-xl">{liveCount}</div>
 					</div>
 				</div>
@@ -413,6 +422,7 @@ function PlaybackActivity() {
 						{ id: "tube-tv", label: "Tube TV" },
 						{ id: "local", label: "Local" },
 						{ id: "nzb", label: "NZB Stream" },
+						{ id: "game", label: "Games" },
 						{ id: "other", label: "Other" },
 					]}
 					activeTab={source}
@@ -494,6 +504,7 @@ function PlaybackActivity() {
 									const live = isLive(stream);
 									const progress = playbackProgress(stream);
 									const detail = hardwareDetail(stream);
+									const game = sourceBucket(stream) === "game";
 									return (
 										<article
 											key={`${stream.id}-${stream.started_at}`}
@@ -502,7 +513,9 @@ function PlaybackActivity() {
 											<div className="grid min-w-0 gap-4 p-4 md:grid-cols-[minmax(0,1.8fr)_minmax(12rem,0.8fr)_minmax(13rem,0.9fr)] md:items-center">
 												<div className="flex min-w-0 items-start gap-3">
 													<div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-base-200">
-														{sourceBucket(stream) === "tube-tv" ? (
+														{game ? (
+															<Gamepad2 className="h-5 w-5 text-secondary" />
+														) : sourceBucket(stream) === "tube-tv" ? (
 															<Tv className="h-5 w-5 text-primary" />
 														) : sourceBucket(stream) === "nzb" ? (
 															<Server className="h-5 w-5 text-info" />
@@ -523,7 +536,7 @@ function PlaybackActivity() {
 															{live && (
 																<span className="inline-flex items-center gap-1 rounded border border-error/40 bg-error/10 px-1.5 py-0.5 font-mono text-[10px] text-error uppercase">
 																	<span className="h-1.5 w-1.5 rounded-full bg-error" />
-																	On Air
+																	{game ? "Playing" : "On Air"}
 																</span>
 															)}
 														</div>
@@ -533,9 +546,11 @@ function PlaybackActivity() {
 															>
 																{sourceLabel(stream)}
 															</span>
-															<span className="truncate text-base-content/50">
-																{stream.file_path}
-															</span>
+															{!game && (
+																<span className="truncate text-base-content/50">
+																	{stream.file_path}
+																</span>
+															)}
 														</div>
 														{progress !== undefined && (
 															<div className="mt-3 flex items-center gap-3">
@@ -562,7 +577,12 @@ function PlaybackActivity() {
 														{playerLabel(stream)}
 													</div>
 													<div className="mt-1 flex flex-wrap gap-x-3 text-base-content/45 text-xs">
-														<span>Watched {formatDuration(watchedSeconds(stream))}</span>
+														<span>
+															{game ? "Played" : "Watched"}{" "}
+															{formatDuration(
+																game ? stream.played_seconds : watchedSeconds(stream),
+															)}
+														</span>
 														{stream.bytes_sent > 0 && (
 															<span>{formatBytes(stream.bytes_sent)} sent</span>
 														)}
@@ -571,9 +591,11 @@ function PlaybackActivity() {
 
 												<div className="min-w-0 md:text-right">
 													<div className="flex flex-wrap gap-1.5 md:justify-end">
-														<PlaybackProcessingBadges stream={stream} compact includeBuffer />
+														{!game && (
+															<PlaybackProcessingBadges stream={stream} compact includeBuffer />
+														)}
 													</div>
-													{detail && (
+													{!game && detail && (
 														<div className="mt-1 truncate font-mono text-[11px] text-base-content/45">
 															{detail}
 														</div>

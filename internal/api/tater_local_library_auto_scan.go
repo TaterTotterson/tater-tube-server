@@ -127,7 +127,7 @@ func (s *Server) runLocalLibraryScanner(ctx context.Context) {
 		previous, previousErr := readTaterLocalLibraryIndex(cfg)
 		needsMaintenance, _ := taterLocalLibraryIndexNeedsMaintenance(cfg)
 		if !realtimeScan && !needsMaintenance && previousErr == nil &&
-			previous.ConfigFingerprint == taterLocalLibraryFingerprint(cfg) {
+			previous.ConfigFingerprint == taterLocalLibraryFingerprint(cfg) && autoArtworkStateCurrent(cfg) {
 			age := time.Since(previous.GeneratedAt)
 			if age >= 0 && age < interval {
 				if taterLocalLibraryAutoScanEnabled(cfg) {
@@ -152,7 +152,7 @@ func (s *Server) runLocalLibraryScanner(ctx context.Context) {
 			continue
 		}
 
-		request := taterLocalLibraryScanRequest{Incremental: true}
+		request := taterLocalLibraryScanRequest{Incremental: true, ScrapeMissingArtwork: true}
 		if realtimeScan {
 			request.CategoryIDs = s.takeTaterLocalLibraryRealtimeCategories()
 			request.RefreshMetadata = true

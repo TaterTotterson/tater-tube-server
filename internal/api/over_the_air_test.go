@@ -92,7 +92,7 @@ func TestOverTheAirConsoleStreamProducesAVI(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
 	require.Equal(t, http.StatusOK, response.Code)
-	require.Equal(t, xboxDVDWide, response.Header().Get("X-Tater-Output"))
+	require.Equal(t, xboxXvidWide, response.Header().Get("X-Tater-Output"))
 	require.True(t, bytes.HasPrefix(response.Body.Bytes(), []byte("RIFF")))
 	require.Contains(t, response.Body.String(), "movi")
 	require.Contains(t, response.Body.String(), "00dc")

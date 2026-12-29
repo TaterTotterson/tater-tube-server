@@ -20,7 +20,8 @@ then set up any channels, video options, or background jobs you need.
 | What's playing, with artwork and elapsed time for games | **Overview → At a glance** |
 | Stream details or the last time a player checked in | **Overview → Playback** or **Player status** |
 | Provider and system information | **Overview → Server health** |
-| Recent streams, background jobs, and NZB processing | **Queue** |
+| Recent videos and games, with watch or play time | **Queue → Playback activity** |
+| Background jobs and NZB processing | **Queue → Background work** |
 
 Use **Setup guide** in the top bar to reopen the setup steps. The sun or moon
 changes the theme for the current browser. The account menu shows the
@@ -56,9 +57,11 @@ changes and **Scheduled Safety Scan** to catch changes a network share may
 miss. **Statistics** shows the index totals. **Library IDs** shows identifiers
 for the configured libraries.
 
-Set up poster downloads, NFO metadata, and optional TMDB matching in
-**Artwork & metadata**. Saving artwork or metadata beside the media requires
-write access to that folder. Supply your TMDB API key there if you use TMDB.
+Set up poster downloads and NFO metadata in **Artwork & metadata**. Automatic
+scans now check new movies, shows, and albums for missing artwork, and work
+through older gaps in small batches. Unmatched items are retried daily. Movie
+and TV lookups need a saved TMDB API key. Saving artwork or metadata beside
+the media requires write access to that folder.
 
 ## Tube TV
 

@@ -1415,6 +1415,12 @@ func runLocalScan(ctx context.Context, cfg *config.Config, request taterLocalLib
 		Playback: playback, Incremental: request.Incremental, CategoryIDs: categoryIDs,
 		RefreshMetadata: request.RefreshMetadata,
 	})
+	var artworkState *autoArtworkState
+	var selectedVideos, selectedAlbums map[string]bool
+	if err == nil && request.ScrapeMissingArtwork && playback != nil {
+		state, videos, albums := autoArtworkSelections(cfg, previous, index, time.Now())
+		artworkState, selectedVideos, selectedAlbums = &state, videos, albums
+	}
 	if err == nil && request.ScrapeMissingArtwork {
 		artworkType := strings.ToLower(strings.TrimSpace(request.ArtworkLibraryType))
 		if artworkType == "" {
@@ -1422,53 +1428,61 @@ func runLocalScan(ctx context.Context, cfg *config.Config, request taterLocalLib
 		}
 		musicArtworkFound := 0
 		musicMetadataFound := 0
-		if artworkType == "all" || artworkType == "music" {
-			updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
-				status.Phase = "artwork"
-				status.Message = "Finding album artwork, genres, and NFO metadata"
-				setTaterLocalLibraryProgress(status, 0, 0)
-			})
-			err = scrapeTaterMissingAlbumArtwork(ctx, cfg, &index, func(progress taterMusicEnrichmentProgress) {
-				musicArtworkFound = progress.ArtworkFound
-				musicMetadataFound = progress.MetadataFound
+		if (artworkType == "all" || artworkType == "music") &&
+			(artworkState == nil || len(selectedAlbums) > 0) {
+			err = playback.Wait(ctx)
+			if err == nil {
 				updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
-					if status.Error == "" {
-						status.Error = progress.WriteError
-					}
-					status.AlbumsProcessed = progress.AlbumsProcessed
-					status.AlbumsTotal = progress.AlbumsTotal
-					status.ArtworkFound = progress.ArtworkFound
-					status.MetadataFound = progress.MetadataFound
-					status.GenreMatches = progress.GenreMatches
-					status.GenreUnmatched = progress.GenreUnmatched
-					if progress.Message != "" {
-						status.Message = progress.Message
-					}
-					setTaterLocalLibraryProgress(status, progress.AlbumsProcessed, progress.AlbumsTotal)
+					status.Phase = "artwork"
+					status.Message = "Finding album artwork, genres, and NFO metadata"
+					setTaterLocalLibraryProgress(status, 0, 0)
 				})
-			})
+				err = scrapeTaterMissingAlbumArtwork(ctx, cfg, &index, func(progress taterMusicEnrichmentProgress) {
+					musicArtworkFound = progress.ArtworkFound
+					musicMetadataFound = progress.MetadataFound
+					updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
+						if status.Error == "" {
+							status.Error = progress.WriteError
+						}
+						status.AlbumsProcessed = progress.AlbumsProcessed
+						status.AlbumsTotal = progress.AlbumsTotal
+						status.ArtworkFound = progress.ArtworkFound
+						status.MetadataFound = progress.MetadataFound
+						status.GenreMatches = progress.GenreMatches
+						status.GenreUnmatched = progress.GenreUnmatched
+						if progress.Message != "" {
+							status.Message = progress.Message
+						}
+						setTaterLocalLibraryProgress(status, progress.AlbumsProcessed, progress.AlbumsTotal)
+					})
+				}, selectedAlbums)
+			}
 		}
-		if err == nil && (artworkType == "all" || artworkType == "movies" || artworkType == "tv") {
-			updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
-				status.Phase = "artwork"
-				status.Message = "Finding movie and TV artwork and metadata"
-				setTaterLocalLibraryProgress(status, 0, 0)
-			})
-			err = scrapeTaterMissingVideoArtwork(ctx, cfg, &index, artworkType, func(progress taterVideoArtworkProgress) {
+		if err == nil && (artworkType == "all" || artworkType == "movies" || artworkType == "tv") &&
+			(artworkState == nil || len(selectedVideos) > 0) {
+			err = playback.Wait(ctx)
+			if err == nil {
 				updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
-					if status.Error == "" {
-						status.Error = progress.WriteError
-					}
-					status.VideosProcessed = progress.VideosProcessed
-					status.VideosTotal = progress.VideosTotal
-					status.ArtworkFound = musicArtworkFound + progress.ArtworkFound
-					status.MetadataFound = musicMetadataFound + progress.MetadataFound
-					if progress.Message != "" {
-						status.Message = progress.Message
-					}
-					setTaterLocalLibraryProgress(status, progress.VideosProcessed, progress.VideosTotal)
+					status.Phase = "artwork"
+					status.Message = "Finding movie and TV artwork and metadata"
+					setTaterLocalLibraryProgress(status, 0, 0)
 				})
-			})
+				err = scrapeTaterMissingVideoArtwork(ctx, cfg, &index, artworkType, func(progress taterVideoArtworkProgress) {
+					updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {
+						if status.Error == "" {
+							status.Error = progress.WriteError
+						}
+						status.VideosProcessed = progress.VideosProcessed
+						status.VideosTotal = progress.VideosTotal
+						status.ArtworkFound = musicArtworkFound + progress.ArtworkFound
+						status.MetadataFound = musicMetadataFound + progress.MetadataFound
+						if progress.Message != "" {
+							status.Message = progress.Message
+						}
+						setTaterLocalLibraryProgress(status, progress.VideosProcessed, progress.VideosTotal)
+					})
+				}, selectedVideos)
+			}
 		}
 	}
 	if err == nil {
@@ -1477,6 +1491,9 @@ func runLocalScan(ctx context.Context, cfg *config.Config, request taterLocalLib
 	if err == nil {
 		index.GeneratedAt = time.Now().UTC()
 		err = writeTaterJSON(taterLocalLibraryIndexPath(cfg), index)
+	}
+	if err == nil && artworkState != nil {
+		err = writeTaterJSON(autoArtworkStatePath(cfg), artworkState)
 	}
 	finishedAt := time.Now().UTC()
 	updateTaterLocalLibraryScanStatus(cfg, func(status *taterLocalLibraryScanStatus) {

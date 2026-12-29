@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
-	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -92,8 +91,8 @@ func TestXboxVideoProfileNegotiation(t *testing.T) {
 		quality, display, codec, want string
 	}{
 		{"", "wide", "mpeg4", xboxRetroFormat},
-		{"dvd", "", "", xboxDVDStandard},
-		{"dvd", "wide", "", xboxDVDWide},
+		{"dvd", "", "", xboxXvidStandard},
+		{"dvd", "wide", "", xboxXvidWide},
 		{"dvd", "", "mpeg4", xboxXvidStandard},
 		{"dvd", "wide", "mpeg4", xboxXvidWide},
 	} {
@@ -104,7 +103,7 @@ func TestXboxVideoProfileNegotiation(t *testing.T) {
 }
 
 func TestXboxHDRToSDRFilterPrecedesConsoleScaling(t *testing.T) {
-	for _, format := range []string{xboxRetroFormat, xboxDVDWide, xboxXvidWide} {
+	for _, format := range []string{xboxRetroFormat, xboxXvidWide} {
 		args := xboxArgsWithToneMap("hdr.mkv", 0, 0, format, "hdr10", "zscale")
 		filterIndex := -1
 		for i, arg := range args {
@@ -119,13 +118,9 @@ func TestXboxHDRToSDRFilterPrecedesConsoleScaling(t *testing.T) {
 		require.Less(t, strings.Index(filter, "tonemap=tonemap=mobius"), strings.Index(filter, "fps="))
 		require.Contains(t, filter, "zscale=p=bt709:t=bt709:m=bt709:r=tv")
 		require.Contains(t, strings.Join(args, " "), "-color_primaries bt709 -color_trc bt709 -colorspace bt709")
-		if format == xboxDVDWide {
-			require.Contains(t, strings.Join(args, " "), "-color_range pc")
-		} else {
-			require.Contains(t, strings.Join(args, " "), "-color_range tv")
-		}
+		require.Contains(t, strings.Join(args, " "), "-color_range tv")
 	}
-	require.NotContains(t, strings.Join(xboxArgs("sdr.mkv", 0, 0, xboxDVDWide), " "), "tonemap")
+	require.NotContains(t, strings.Join(xboxArgs("sdr.mkv", 0, 0, xboxXvidWide), " "), "tonemap")
 	require.NotContains(t, strings.Join(xboxArgsWithToneMap("music.flac", 0, 0, xboxAudioFormat, "hdr10", "zscale"), " "), "tonemap")
 }
 
@@ -193,7 +188,7 @@ func TestRetroXboxStreams(t *testing.T) {
 		require.True(t, bytes.HasPrefix(w.Body.Bytes(), []byte("RIFF")))
 		require.Contains(t, w.Body.String(), "01wb")
 	})
-	for _, profile := range []string{xboxRetroFormat, xboxAudioFormat, xboxDVDStandard, xboxDVDWide, xboxXvidStandard, xboxXvidWide} {
+	for _, profile := range []string{xboxRetroFormat, xboxAudioFormat, xboxXvidStandard, xboxXvidWide} {
 		w := httptest.NewRecorder()
 		xboxLocal(w, httptest.NewRequest("GET", "/", nil), ffmpeg, input, profile)
 		data := w.Body.Bytes()
@@ -248,22 +243,6 @@ func TestRetroXboxStreams(t *testing.T) {
 							t.Fatal("legacy AVI did not letterbox the anamorphic source to 16:9")
 						}
 					}
-				} else if codec == "mjpeg" && frames == 0 {
-					image, err := jpeg.Decode(bytes.NewReader(data[pos+8 : pos+8+size]))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if image.Bounds().Dx() != 720 || image.Bounds().Dy() != 480 {
-						t.Fatalf("DVD JPEG frame %v", image.Bounds())
-					}
-					red := func(y int) bool {
-						r, g, b, _ := image.At(360, y).RGBA()
-						return r > 50000 && g < 10000 && b < 10000
-					}
-					if !red(68) || !red(411) ||
-						red(52) != (profile == xboxDVDWide) || red(427) != (profile == xboxDVDWide) {
-						t.Fatalf("%s lost the source's 16:9 display aspect", profile)
-					}
 				}
 				frames++
 			case "01wb":
@@ -271,11 +250,7 @@ func TestRetroXboxStreams(t *testing.T) {
 			}
 			pos += 8 + size + size%2
 		}
-		wantFrames := 24
-		if codec == "mjpeg" {
-			wantFrames = 15
-		}
-		if frames != wantFrames || samples != 192000 {
+		if frames != 24 || samples != 192000 {
 			t.Fatalf("%d frames %d bytes", frames, samples)
 		}
 	}

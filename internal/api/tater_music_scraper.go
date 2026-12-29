@@ -1002,6 +1002,7 @@ func scrapeTaterMissingAlbumArtwork(
 	cfg *config.Config,
 	index *taterLocalLibraryIndex,
 	progress func(taterMusicEnrichmentProgress),
+	selected ...map[string]bool,
 ) error {
 	if index == nil {
 		return nil
@@ -1009,6 +1010,9 @@ func scrapeTaterMissingAlbumArtwork(
 	totalAlbums := 0
 	for i := range index.Albums {
 		album := &index.Albums[i]
+		if len(selected) > 0 && selected[0] != nil && !selected[0][album.ID] {
+			continue
+		}
 		applyTaterLocalMusicNFO(cfg, album)
 		needsArtwork := !album.HasArtwork && !album.ArtworkLocked
 		needsGenres := len(album.Genres) == 0
@@ -1029,6 +1033,9 @@ func scrapeTaterMissingAlbumArtwork(
 			return err
 		}
 		album := &index.Albums[i]
+		if len(selected) > 0 && selected[0] != nil && !selected[0][album.ID] {
+			continue
+		}
 		applyTaterLocalMusicNFO(cfg, album)
 		needsArtwork := !album.HasArtwork && !album.ArtworkLocked
 		needsGenres := len(album.Genres) == 0
@@ -1101,6 +1108,9 @@ func scrapeTaterMissingAlbumArtwork(
 			return err
 		}
 		album := &index.Albums[i]
+		if len(selected) > 0 && selected[0] != nil && !selected[0][album.ID] {
+			continue
+		}
 		applyTaterLocalMusicNFO(cfg, album)
 		needsMetadata := album.MetadataAvailable && (!album.HasMetadata ||
 			(album.ArtistMetadataAvailable && !album.HasArtistMetadata))

@@ -940,6 +940,15 @@ func taterPlayerLocalArtworkPathForKind(cfg *config.Config, categoryID string, s
 			strings.ToLower(base),
 		})
 	}
+	if strings.EqualFold(strings.TrimSpace(category.LibraryType), "movies") &&
+		!info.IsDir() && taterVideoMediaFilesInDirectory(directory) > 1 {
+		// A shared movies folder may contain poster.jpg for another title.
+		return taterPlayerArtworkNamedInDirectory(directory, []string{
+			strings.ToLower(base), strings.ToLower(base) + "-poster",
+			strings.ToLower(base) + "-cover", strings.ToLower(base) + "-default",
+			strings.ToLower(base) + "-movie",
+		})
+	}
 	if path, found := taterPlayerArtworkInDirectory(directory, base); found {
 		return path, true
 	}

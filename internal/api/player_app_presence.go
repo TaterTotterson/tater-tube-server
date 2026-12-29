@@ -45,6 +45,9 @@ func (s *Server) handlePlayerAppPresence(c *fiber.Ctx) error {
 		if err := s.games.RecordPlayback(session.GameID, playbackSessionKey(player.ID, session.gamePlaybackReport), elapsed); err != nil {
 			return RespondInternalError(c, "Failed to save game play history", err.Error())
 		}
+		session.State = "stopped"
+		session.ElapsedSeconds = elapsed
+		s.recordGameActivity(player.ID, taterPlayerDisplayName(player), session.gamePlaybackReport, session.playStarted, now)
 	}
 	s.appPresence.update(player.ID, now)
 	s.gamePlayback.stopPlayer(player.ID, now)

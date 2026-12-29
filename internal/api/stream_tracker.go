@@ -117,6 +117,10 @@ func (t *StreamTracker) restorePlaybackHistory() {
 		record.ID = entries[i].ID
 		record.StartedAt = entries[i].StartedAt
 		record.LastActivity = entries[i].LastActivity
+		if record.Source == "Game" && record.Status == "Playing" {
+			record.Status = "Completed"
+			t.persistPlaybackHistory(record)
+		}
 		updateWatchedDuration(&record)
 		t.history = append(t.history, record)
 	}
@@ -416,7 +420,7 @@ func (t *StreamTracker) hasPlayback() bool {
 	now := time.Now()
 	for i := len(t.history) - 1; i >= 0; i-- {
 		record := &t.history[i]
-		if playbackWithin(now.Sub(streamSortTime(*record)), recentPlaybackActivityWindow) && playbackStatusIsLive(record.Status) {
+		if record.Source != "Game" && playbackWithin(now.Sub(streamSortTime(*record)), recentPlaybackActivityWindow) && playbackStatusIsLive(record.Status) {
 			return true
 		}
 	}
@@ -683,7 +687,7 @@ func (t *StreamTracker) RecordPlayback(record nzbfilesystem.ActiveStream) {
 	if record.Status == "" {
 		record.Status = "Streaming"
 	}
-	if record.PlaybackPosition <= 0 && !(record.Source == "Tube TV" && record.MediaPath != "") {
+	if record.Source != "Game" && record.PlaybackPosition <= 0 && !(record.Source == "Tube TV" && record.MediaPath != "") {
 		updatePlaybackPosition(&record, record.LastActivity)
 	}
 	updateWatchedDuration(&record)
@@ -841,6 +845,15 @@ func mergePlaybackRecord(existing *nzbfilesystem.ActiveStream, next nzbfilesyste
 	if next.UserName != "" {
 		existing.UserName = next.UserName
 	}
+	if next.Source == "Game" {
+		existing.MediaTitle = next.MediaTitle
+		existing.FilePath = next.FilePath
+		existing.GameID = next.GameID
+		existing.GameSystem = next.GameSystem
+		if next.PlayedSeconds > existing.PlayedSeconds {
+			existing.PlayedSeconds = next.PlayedSeconds
+		}
+	}
 	if next.PlayerID != "" {
 		existing.PlayerID = next.PlayerID
 	}
@@ -944,9 +957,19 @@ func (t *StreamTracker) GetHistory() []nzbfilesystem.ActiveStream {
 			continue
 		}
 		liveStatus := playbackStatusIsLive(streams[i].Status)
-		streams[i].IsActive = playbackWithin(age, recentPlaybackActivityWindow) && liveStatus
+		window := recentPlaybackActivityWindow
+		if streams[i].Source == "Game" {
+			window = gamePlaybackTimeout
+		}
+		streams[i].IsActive = playbackWithin(age, window) && liveStatus
 		if liveStatus && !streams[i].IsActive {
 			streams[i].Status = "Completed"
+		}
+		if streams[i].Source == "Game" && streams[i].IsActive {
+			elapsed := int64(now.Sub(streams[i].StartedAt) / time.Second)
+			if elapsed > streams[i].PlayedSeconds {
+				streams[i].PlayedSeconds = min(elapsed, int64(maxGamePlaybackTime/time.Second))
+			}
 		}
 	}
 
@@ -958,6 +981,9 @@ func (t *StreamTracker) GetHistory() []nzbfilesystem.ActiveStream {
 	activePlayerIndexes := make(map[string]int)
 	latestByPlayer := make(map[string]nzbfilesystem.ActiveStream)
 	for index, stream := range streams {
+		if stream.Source == "Game" {
+			continue
+		}
 		playerKey := strings.ToLower(strings.TrimSpace(stream.PlayerID))
 		if playerKey == "" {
 			continue
@@ -1083,7 +1109,7 @@ func (t *StreamTracker) GetActive() []nzbfilesystem.ActiveStream {
 	history := t.GetHistory()
 	active := make([]nzbfilesystem.ActiveStream, 0, len(history))
 	for _, stream := range history {
-		if stream.IsActive {
+		if stream.IsActive && stream.Source != "Game" {
 			active = append(active, stream)
 		}
 	}
@@ -1295,7 +1321,7 @@ func updatePlaybackPosition(stream *nzbfilesystem.ActiveStream, lastReadAt time.
 }
 
 func updateWatchedDuration(stream *nzbfilesystem.ActiveStream) {
-	if stream == nil || stream.StartedAt.IsZero() {
+	if stream == nil || stream.StartedAt.IsZero() || stream.Source == "Game" {
 		return
 	}
 	end := stream.LastActivity

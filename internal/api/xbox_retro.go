@@ -73,31 +73,21 @@ func xboxMediaBrowseRows(cfg *config.Config, items []taterUsenetItem) []xboxMedi
 // H.264 preset remains available to XBMC. AVI is streamed without seeking.
 const xboxRetroFormat = "xbox-avi-v1"
 const xboxAudioFormat = "xbox-pcm-v1"
-const xboxDVDStandard = "xbox-dvd-4x3-v1"
-const xboxDVDWide = "xbox-dvd-16x9-v1"
 const xboxXvidStandard = "xbox-xvid-4x3-v1"
 const xboxXvidWide = "xbox-xvid-16x9-v1"
 
-func xboxVideoFormat(quality, display, codec string) string {
+func xboxVideoFormat(quality, display, _ string) string {
 	if quality != "dvd" {
 		return xboxRetroFormat
 	}
-	if codec == "mpeg4" {
-		if display == "wide" {
-			return xboxXvidWide
-		}
-		return xboxXvidStandard
-	}
 	if display == "wide" {
-		return xboxDVDWide
+		return xboxXvidWide
 	}
-	return xboxDVDStandard
+	return xboxXvidStandard
 }
 
 func xboxVideoCodec(format string) string {
 	switch format {
-	case xboxDVDStandard, xboxDVDWide:
-		return "mjpeg"
 	case xboxXvidStandard, xboxXvidWide:
 		return "mpeg4"
 	default:
@@ -129,15 +119,12 @@ func xboxArgsWithToneMap(input string, start, duration float64, format, sourceRa
 		width, height, sarNum, sarDen, fps := 320, 240, 1, 1, 24
 		codec, pixelFormat := xboxVideoCodec(format), "rgb555le"
 		switch format {
-		case xboxDVDStandard, xboxXvidStandard:
+		case xboxXvidStandard:
 			width, height, sarNum, sarDen = 720, 480, 8, 9
-		case xboxDVDWide, xboxXvidWide:
+		case xboxXvidWide:
 			width, height, sarNum, sarDen = 720, 480, 32, 27
 		}
-		if codec == "mjpeg" {
-			// Keep each DVD frame within the original Xbox's decode budget.
-			pixelFormat, fps = "yuvj420p", 15
-		} else if codec == "mpeg4" {
+		if codec == "mpeg4" {
 			pixelFormat = "yuv420p"
 		}
 		// Fit the input display aspect into the output pixel shape before padding.
@@ -149,15 +136,9 @@ func xboxArgsWithToneMap(input string, start, duration float64, format, sourceRa
 		args = append(args, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filters, "-c:v", codec, "-threads:v", "1")
 		if toneMapFilter != "" {
 			args = append(args, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
-			if codec == "mjpeg" {
-				args = append(args, "-color_range", "pc")
-			} else {
-				args = append(args, "-color_range", "tv")
-			}
+			args = append(args, "-color_range", "tv")
 		}
-		if codec == "mjpeg" {
-			args = append(args, "-q:v", "5")
-		} else if codec == "mpeg4" {
+		if codec == "mpeg4" {
 			// Single-direction prediction keeps frame delivery in playback order.
 			args = append(args, "-vtag", "XVID", "-bf", "0", "-g", "24",
 				"-b:v", "1600k", "-maxrate", "2000k", "-bufsize", "2000k")

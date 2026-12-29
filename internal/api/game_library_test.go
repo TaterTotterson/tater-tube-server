@@ -95,7 +95,8 @@ func TestGamePlayerLibrary(t *testing.T) {
 	for _, player := range []string{"one", "two"} {
 		cfg.Players.Paired = append(cfg.Players.Paired, config.PlayerConfig{ID: player, TokenHash: hashTaterSecret(player), LastSeenAt: time.Now().UTC().Format(time.RFC3339)})
 	}
-	server := &Server{configManager: &mockConfigManager{cfg: cfg}}
+	store := &memoryPlaybackHistoryStore{}
+	server := &Server{configManager: &mockConfigManager{cfg: cfg}, streamTracker: NewStreamTracker(nil, store)}
 	api := app.Group("/api")
 	api.Post("/v1/player/games/playback", server.handleGamePlaybackReport)
 	server.setupGamePlayers(api)
@@ -177,6 +178,16 @@ func TestGamePlayerLibrary(t *testing.T) {
 	dashboard(artworkPath, 404)
 	post("invalid", 401)
 	post("one", 204)
+	post("one", 204) // A repeated heartbeat updates the same activity row.
+	playback := server.streamTracker.GetHistory()
+	require.Len(t, playback, 1)
+	require.Equal(t, "Game", playback[0].Source)
+	require.Equal(t, report.GameID, playback[0].GameID)
+	require.Equal(t, "nes", playback[0].GameSystem)
+	require.Equal(t, int64(45), playback[0].PlayedSeconds)
+	require.True(t, playback[0].IsActive)
+	require.Empty(t, server.streamTracker.GetActive(), "game activity must not create a video stream")
+	require.False(t, server.streamTracker.hasPlayback(), "game activity must not count as video playback")
 	history, err := server.games.Activity(nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(45), history[report.GameID].Seconds)
@@ -195,6 +206,14 @@ func TestGamePlayerLibrary(t *testing.T) {
 	dashboard("/artwork/"+c.Data.Games[0].Files[0].ID, 404)
 	report.State = "stopped"
 	post("one", 204)
+	playback = server.streamTracker.GetHistory()
+	require.Len(t, playback, 1)
+	require.Equal(t, "Completed", playback[0].Status)
+	require.Equal(t, int64(45), playback[0].PlayedSeconds)
+	require.False(t, playback[0].IsActive)
+	report.State = "playing"
+	post("one", 204) // A delayed heartbeat cannot reopen a completed game.
+	require.Equal(t, "Completed", server.streamTracker.GetHistory()[0].Status)
 	history, err = server.games.Activity(nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(45), history[report.GameID].Seconds)
@@ -259,6 +278,11 @@ func TestGamePlayerLibrary(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
+	server.streamTracker.Stop()
+	restored := NewStreamTracker(nil, store)
+	require.NotEmpty(t, restored.GetHistory())
+	require.Equal(t, int64(45), restored.GetHistory()[0].PlayedSeconds)
+	restored.Stop()
 	cfg.Players.Paired[0].RevokedAt = time.Now().Format(time.RFC3339)
 	get(route, "one", 401)
 }

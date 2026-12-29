@@ -421,6 +421,9 @@ export interface ActiveStream {
 	started_at: string;
 	last_activity?: string;
 	source: string;
+	game_id?: string;
+	game_system?: string;
+	played_seconds?: number;
 	player_id?: string;
 	user_name?: string;
 	client_ip?: string;

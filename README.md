@@ -26,7 +26,8 @@ With the server you can:
 - Watch an HDHomeRun through **Over The Air** on supported Retro players.
 - Scan games for **Game Center**, find cover art, and use **TaterPak** to pack
   supported games.
-- See playback on supported players and prepare video for their screens.
+- See recent videos and games played on supported players, and prepare video
+  for their screens.
 - Connect Tater Core for personalized **Tater's Picks** and voice narration.
 
 ## Quick Start

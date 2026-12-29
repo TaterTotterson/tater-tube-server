@@ -611,10 +611,12 @@ export function Dashboard() {
 	];
 	const events = [
 		...streamHistory.map((row) => ({
-			when: row.started_at,
-			icon: Play,
+			when: row.source === "Game" ? row.last_activity || row.started_at : row.started_at,
+			icon: row.source === "Game" ? Gamepad2 : Play,
 			title: playingTitle(row),
-			subtitle: row.user_name || row.source || "Playback",
+			subtitle: row.source === "Game"
+				? `${row.user_name || "Player"} · Played ${formatDuration(row.played_seconds)}`
+				: row.user_name || row.source || "Playback",
 			to: "/queue",
 		})),
 		{
