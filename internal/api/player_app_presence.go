@@ -39,7 +39,14 @@ func (s *Server) handlePlayerAppPresence(c *fiber.Ctx) error {
 	if !ok {
 		return RespondUnauthorized(c, "Invalid player token", "")
 	}
-	s.appPresence.update(player.ID, time.Now())
-	s.gamePlayback.stopPlayer(player.ID, time.Now())
+	now := time.Now()
+	if session, active := s.gamePlayback.active(player.ID, now); active {
+		elapsed := int64(min(now.Sub(session.playStarted), maxGamePlaybackTime) / time.Second)
+		if err := s.games.RecordPlayback(session.GameID, playbackSessionKey(player.ID, session.gamePlaybackReport), elapsed); err != nil {
+			return RespondInternalError(c, "Failed to save game play history", err.Error())
+		}
+	}
+	s.appPresence.update(player.ID, now)
+	s.gamePlayback.stopPlayer(player.ID, now)
 	return RespondSuccess(c, fiber.Map{"app": "Tater Tube Retro"})
 }

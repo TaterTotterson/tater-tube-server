@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
+	"github.com/TaterTotterson/tater-tube-server/internal/database"
 	"github.com/TaterTotterson/tater-tube-server/internal/nzbfilesystem"
 	"github.com/gofiber/fiber/v2"
 )
@@ -39,9 +40,11 @@ type taterPlayState struct {
 	PositionMS  int64  `json:"positionMs,omitempty"`
 	DurationMS  int64  `json:"durationMs,omitempty"`
 	Completed   bool   `json:"completed,omitempty"`
-	// PlaybackActive is an ephemeral paired-player heartbeat. It is cleared
-	// before persistence and therefore never becomes part of watch history.
+	// These fields describe the current playback report. Clear them before
+	// persisting the resume state; viewing events have their own history.
 	PlaybackActive *bool     `json:"playbackActive,omitempty"`
+	ViewingEventID string    `json:"viewingEventId,omitempty"`
+	WatchedMS      int64     `json:"watchedMs,omitempty"`
 	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
@@ -137,6 +140,13 @@ func (s *Server) handleTaterPlayStateSave(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return RespondValidationError(c, "Invalid play state", err.Error())
 	}
+	viewingEventID := strings.TrimSpace(req.ViewingEventID)
+	if viewingEventID != "" && (!gamePlaybackSessionID.MatchString(viewingEventID) ||
+		req.WatchedMS < 0 || req.WatchedMS > int64(maxGamePlaybackTime/time.Millisecond)) {
+		return RespondValidationError(c, "Invalid viewing event", "")
+	}
+	viewedMS := req.WatchedMS
+	req.ViewingEventID, req.WatchedMS = "", 0
 
 	req.NzbURL = taterStripNewznabAuth(req.NzbURL)
 	req.MediaType = strings.TrimSpace(req.MediaType)
@@ -202,6 +212,31 @@ func (s *Server) handleTaterPlayStateSave(c *fiber.Ctx) error {
 	store.Items[req.ID] = req
 	if err := saveTaterPlayStateStore(cfg, store); err != nil {
 		return RespondServiceUnavailable(c, "Failed to save play state", err.Error())
+	}
+	if viewingEventID != "" && s.queueRepo != nil {
+		if player, found := findTaterPlayerByToken(cfg, playerToken); found {
+			metadata := "{}"
+			if viewedMS > 0 {
+				metadata = fmt.Sprintf(`{"watched_ms":%d}`, viewedMS)
+			}
+			source := "local"
+			if req.NzbURL != "" {
+				source = "stream"
+			}
+			state := "stopped"
+			if req.Completed {
+				state = "completed"
+			}
+			now := time.Now().UTC()
+			if err := s.queueRepo.UpsertTaterViewingEvent(c.Context(), database.TaterViewingEvent{
+				EventID: viewingEventID, ProfileID: taterDefaultProfileID, PlayerID: player.ID,
+				Source: source, MediaID: req.ID, MediaType: req.MediaType, Title: req.Title,
+				SeriesTitle: req.SeriesTitle, PositionMS: req.PositionMS, DurationMS: req.DurationMS,
+				State: state, OccurredAt: now, MetadataJSON: metadata, CreatedAt: now,
+			}); err != nil {
+				return RespondInternalError(c, "Failed to save viewing history", err.Error())
+			}
+		}
 	}
 
 	if playbackActive != nil {

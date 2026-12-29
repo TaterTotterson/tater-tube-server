@@ -177,6 +177,9 @@ func TestGamePlayerLibrary(t *testing.T) {
 	dashboard(artworkPath, 404)
 	post("invalid", 401)
 	post("one", 204)
+	history, err := server.games.Activity(nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(45), history[report.GameID].Seconds)
 	list, _ := dashboard("", 200)
 	var active testAPIResponse[[]activeGame]
 	require.NoError(t, json.Unmarshal(list, &active))
@@ -192,6 +195,9 @@ func TestGamePlayerLibrary(t *testing.T) {
 	dashboard("/artwork/"+c.Data.Games[0].Files[0].ID, 404)
 	report.State = "stopped"
 	post("one", 204)
+	history, err = server.games.Activity(nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(45), history[report.GameID].Seconds)
 	dashboard(artworkPath, 404)
 	list, _ = dashboard("", 200)
 	require.NoError(t, json.Unmarshal(list, &active))

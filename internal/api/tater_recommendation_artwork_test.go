@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -39,8 +40,19 @@ func TestTaterPlayerRecommendationsRefreshSavedArtworkForRequestingPlayer(t *tes
 	t.Cleanup(func() { _ = queueDB.Close() })
 	repo := database.NewRepository(queueDB.Connection(), database.DialectSQLite)
 	now := time.Now().UTC().Truncate(time.Millisecond)
+	ctx := context.Background()
+	require.NoError(t, repo.CreateTaterCorePairingCode(ctx, database.TaterCorePairingCode{
+		ID: "saved-code", Name: "Living Room Tater", CodeHash: "saved-pin",
+		CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute),
+	}))
+	paired, err := repo.PairTaterCore(ctx, "saved-pin", now, database.TaterCoreConnection{
+		ID: "saved-core", Name: "Living Room Tater", TokenHash: "saved-token",
+		CreatedAt: now, LastSeenAt: sql.NullTime{Time: now, Valid: true},
+	})
+	require.NoError(t, err)
+	require.True(t, paired)
 	batch := database.TaterRecommendationBatch{
-		ID: "saved-batch", ProfileID: taterDefaultProfileID,
+		ID: "saved-batch", ProfileID: taterDefaultProfileID, CoreID: "saved-core",
 		Summary:     "A movie and a new series for tonight.",
 		GeneratedAt: now, ExpiresAt: now.Add(time.Hour),
 	}

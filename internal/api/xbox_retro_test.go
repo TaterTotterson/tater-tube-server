@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,58 @@ func TestXboxVideoProfileNegotiation(t *testing.T) {
 			t.Errorf("%+v: got %s", tc, got)
 		}
 	}
+}
+
+func TestXboxHDRToSDRFilterPrecedesConsoleScaling(t *testing.T) {
+	for _, format := range []string{xboxRetroFormat, xboxDVDWide, xboxXvidWide} {
+		args := xboxArgsWithToneMap("hdr.mkv", 0, 0, format, "hdr10", "zscale")
+		filterIndex := -1
+		for i, arg := range args {
+			if arg == "-vf" {
+				filterIndex = i + 1
+				break
+			}
+		}
+		require.Greater(t, filterIndex, 0)
+		filter := args[filterIndex]
+		require.Contains(t, filter, "tonemap=tonemap=mobius")
+		require.Less(t, strings.Index(filter, "tonemap=tonemap=mobius"), strings.Index(filter, "fps="))
+		require.Contains(t, filter, "zscale=p=bt709:t=bt709:m=bt709:r=tv")
+		require.Contains(t, strings.Join(args, " "), "-color_primaries bt709 -color_trc bt709 -colorspace bt709")
+		if format == xboxDVDWide {
+			require.Contains(t, strings.Join(args, " "), "-color_range pc")
+		} else {
+			require.Contains(t, strings.Join(args, " "), "-color_range tv")
+		}
+	}
+	require.NotContains(t, strings.Join(xboxArgs("sdr.mkv", 0, 0, xboxDVDWide), " "), "tonemap")
+	require.NotContains(t, strings.Join(xboxArgsWithToneMap("music.flac", 0, 0, xboxAudioFormat, "hdr10", "zscale"), " "), "tonemap")
+}
+
+func TestXboxHDRSourceIsDetectedBeforeStreaming(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil || effectiveFFprobePath(ffmpeg) == "" {
+		t.Skip("ffmpeg and ffprobe required")
+	}
+	input := filepath.Join(t.TempDir(), "hdr.mkv")
+	out, err := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+		"-i", "color=c=0x405f80:size=64x64:rate=1", "-frames:v", "1", "-pix_fmt", "yuv420p10le",
+		"-c:v", "libx265", "-x265-params", "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
+		input).CombinedOutput()
+	if err != nil {
+		t.Skipf("HEVC HDR fixture unavailable: %v %s", err, out)
+	}
+	info, err := probeTaterPlaybackMediaCached(t.Context(), &config.Config{Transcoding: config.TranscodingConfig{FFmpegPath: ffmpeg}}, input)
+	require.NoError(t, err)
+	require.Equal(t, "hdr10", info.VideoRange)
+	sourceRange, filter, err := xboxToneMapPlan(t.Context(), ffmpeg, input)
+	if taterToneMapFilterForFFmpeg(t.Context(), ffmpeg, "hdr10") == "" {
+		require.ErrorContains(t, err, "HDR-to-SDR conversion is unavailable")
+		return
+	}
+	require.NoError(t, err)
+	require.Equal(t, "hdr10", sourceRange)
+	require.NotEmpty(t, filter)
 }
 
 func TestRetroXboxStreams(t *testing.T) {

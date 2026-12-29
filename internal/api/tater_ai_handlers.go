@@ -470,20 +470,30 @@ func (s *Server) handleTaterPlayerRecommendations(c *fiber.Ctx) error {
 		return RespondServiceUnavailable(c, "Database not available", "")
 	}
 	profileID := cleanTaterProfileID(c.Query("profile_id"))
-	response := fiber.Map{"profile_id": profileID, "items": []any{}}
+	linked, _ := s.taterPlayerLinkedHero(c.Context(), time.Now().UTC())
+	response := fiber.Map{"profile_id": profileID, "items": []any{}, "tater_link": linked}
 	if c.Query("retro") == "1" {
 		games, owner := s.activeGamePicks(c.Context(), profileID)
 		if systems := c.Query("xbox_systems"); systems != "" && len(systems) <= 256 {
-			response["game_picks"] = s.xboxGamePicks(profileID, systems, games, owner != "")
-		} else if owner != "" {
+			if linked && owner != "" {
+				response["game_picks"] = s.xboxGamePicks(systems, games)
+			} else {
+				response["game_picks"] = []any{}
+			}
+		} else if linked && owner != "" {
 			response["game_picks"] = games
 		}
-		batchID, err := s.queueRepo.GetActiveTaterBootBatchID(c.Context(), profileID, time.Now().UTC())
-		if err == nil {
-			response["boot_batch_id"] = batchID
-		} else if err != sql.ErrNoRows {
-			return RespondInternalError(c, "Failed to load startup greeting", err.Error())
+		if linked {
+			batchID, err := s.queueRepo.GetActiveTaterBootBatchID(c.Context(), profileID, time.Now().UTC())
+			if err == nil {
+				response["boot_batch_id"] = batchID
+			} else if err != sql.ErrNoRows {
+				return RespondInternalError(c, "Failed to load startup greeting", err.Error())
+			}
 		}
+	}
+	if !linked {
+		return RespondSuccess(c, response)
 	}
 	batch, items, err := s.queueRepo.GetActiveTaterRecommendations(c.Context(), profileID, time.Now().UTC())
 	if err == sql.ErrNoRows {

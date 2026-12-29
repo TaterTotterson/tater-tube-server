@@ -452,7 +452,14 @@ func runTaterTVChannelSegments(ctx context.Context, ffmpegPath string, cfg confi
 		args := buildTaterTVChannelTranscodeArgsWithCodec(cfg, profile, accel, preferredCodec, item.Path, item.StartSeconds, item.DurationSeconds, taterTVLogoForItem(item, logoFile), channel.LogoPosition)
 		videoCodec, _ := transcodeVideoSettingsForCodec(accel, cfg.HardwareDevice, profile, preferredCodec)
 		if writer.xboxFormat != "" {
-			args = xboxArgs(item.Path, item.StartSeconds, item.DurationSeconds, writer.xboxFormat)
+			sourceRange, toneMapFilter, err := xboxToneMapPlan(ctx, ffmpegPath, item.Path)
+			if err != nil {
+				failed++
+				slog.WarnContext(ctx, "Tube TV console video color conversion unavailable; skipping segment",
+					"channel", channel.Number, "title", item.Title, "error", err)
+				continue
+			}
+			args = xboxArgsWithToneMap(item.Path, item.StartSeconds, item.DurationSeconds, writer.xboxFormat, sourceRange, toneMapFilter)
 			videoCodec = xboxVideoCodec(writer.xboxFormat)
 		}
 		var stderr limitedBuffer

@@ -340,12 +340,60 @@ type Event struct {
 type History struct {
 	Activities map[string]Activity `json:"activities"`
 	Seen       []string            `json:"seen"`
+	Playback   map[string]int64    `json:"playback,omitempty"`
+	PlayOrder  []string            `json:"play_order,omitempty"`
 }
 
 var ErrInvalid = errors.New("invalid game data")
 var ErrConflict = errors.New("another player updated this save")
 var activityKey = regexp.MustCompile(`^[0-9a-f]{64}(:[a-z0-9][a-z0-9._-]{0,63})?$`)
 var validID = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+// RecordPlayback saves cumulative session reports without counting repeated
+// heartbeats twice. The session key is scoped to the authenticated player by
+// the API, and survives server restarts in history.json.
+func (l *Library) RecordPlayback(game, session string, seconds int64) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !validID.MatchString(game) || !validID.MatchString(session) ||
+		seconds < 0 || seconds > 31*86400 {
+		return ErrInvalid
+	}
+	if l.idx == nil || l.idx.games[game] == nil {
+		return nil
+	}
+	file := filepath.Join(l.dir, "history.json")
+	h := History{Activities: map[string]Activity{}}
+	if data, err := os.ReadFile(file); err == nil {
+		if json.Unmarshal(data, &h) != nil || h.Activities == nil {
+			return ErrInvalid
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if h.Playback == nil {
+		h.Playback = map[string]int64{}
+	}
+	previous, known := h.Playback[session]
+	if known && seconds <= previous {
+		return nil
+	}
+	if !known {
+		h.PlayOrder = append(h.PlayOrder, session)
+	}
+	h.Playback[session] = seconds
+	if len(h.PlayOrder) > 4096 {
+		for _, old := range h.PlayOrder[:len(h.PlayOrder)-4096] {
+			delete(h.Playback, old)
+		}
+		h.PlayOrder = h.PlayOrder[len(h.PlayOrder)-4096:]
+	}
+	a := h.Activities[game]
+	a.Seconds += seconds - previous
+	a.Recent = time.Now().UnixMilli()
+	h.Activities[game] = a
+	return store(file, h)
+}
 
 func (l *Library) Activity(events []Event) (map[string]Activity, error) {
 	l.mu.Lock()

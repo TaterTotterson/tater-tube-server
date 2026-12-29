@@ -9,7 +9,7 @@ then set up any channels, video options, or background jobs you need.
 | Share movies, TV, or music | [Local media](#local-media) |
 | Build channels or share playlists | [Tube TV](#tube-tv) · [YouTube](#youtube) |
 | Set up optional Usenet browsing | [Discovery](#discovery) |
-| Configure video conversion | [Hardware transcoding](#hardware-transcoding) · [Upscaling](#upscaling) · [HDR enhancement](#hdr-enhancement) |
+| Configure video conversion | [Hardware transcoding](#hardware-transcoding) · [Console HDR playback](#console-hdr-playback) · [Upscaling](#upscaling) · [HDR enhancement](#hdr-enhancement) |
 | Run background tasks | [Background processing](#background-processing) · [Standalone Processor](#standalone-processor) |
 | Connect Sonarr or Radarr | [Media managers](#media-managers) |
 
@@ -46,6 +46,10 @@ paired devices and revoke access for players you no longer use.
 | TV Shows | `/media/tv` | Shows, seasons, and episodes |
 | Music | `/media/music` | Artists, albums, and tracks |
 | Folders | `/media/home-videos` | Original folder structure |
+
+Updated Xbox and Xbox 360 Retro apps send a viewing event when a movie or
+episode stops or completes. The server saves it alongside the resume position.
+After Tater Core syncs activity, these events can inform Watch picks.
 
 In **Automatic scans**, turn on **Real-Time Monitoring** to pick up folder
 changes and **Scheduled Safety Scan** to catch changes a network share may
@@ -128,6 +132,18 @@ or look for a `/dev/dri/renderD*` device on AMD and Intel. Leave **Hardware
 Device** blank unless you need a specific render node. Test with a title
 that requires transcoding and check the logs for any encoder errors.
 
+## Console HDR playback
+
+Original Xbox and Xbox 360 video output is SDR. For a movie, episode, or Tube
+TV segment sent to these players, the server checks the source. When it
+detects HDR, FFmpeg converts the color to SDR so the picture does not look
+washed out. If the configured FFmpeg cannot perform that conversion, the
+server reports a playback error instead of sending incorrect colors.
+
+This is separate from **HDR enhancement**, which adds an HDR10 presentation
+to SDR video for compatible players. Keep FFmpeg available to the server
+handling console playback. [Video conversion setup](#hardware-transcoding)
+
 ## Upscaling
 
 Use **Settings → Upscaling** to choose **Standard (Spline36)**, **Auto
@@ -157,9 +173,10 @@ MoltenVK for Apple Silicon.
 
 **Settings → HDR enhancement** offers Conservative, Balanced, and Vivid
 strengths. It gives SDR video an HDR10 presentation during transcoding on a
-compatible player and can run alongside upscaling. Native HDR, direct play,
-and Tube TV keep their existing playback behavior. Use **Auto Detect** to
-check support before enabling it.
+compatible player and can run alongside upscaling. Native HDR and direct play
+keep their existing playback behavior. Console HDR-to-SDR playback has its own
+conversion path. Use **Auto Detect** to check HDR enhancement support before
+enabling it.
 
 ## Background processing
 

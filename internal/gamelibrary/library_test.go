@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -111,6 +112,16 @@ func TestGameSync(t *testing.T) {
 		if err != nil || a[id].Seconds != 45 || !a[id].Favorite {
 			t.Fatal(err, a)
 		}
+	}
+	playSession := strings.Repeat("a", 64)
+	for _, seconds := range []int64{0, 30, 30, 75, 45} {
+		if err := l.RecordPlayback(id, playSession, seconds); err != nil {
+			t.Fatal(err)
+		}
+	}
+	played, err := l.Activity(nil)
+	if err != nil || played[id].Seconds != 120 || played[id].Recent == 0 {
+		t.Fatal(err, played)
 	}
 	_, rev, err := l.Blob("one", id, "sram", "new", []byte("save"), true)
 	if err != nil {

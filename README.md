@@ -16,37 +16,31 @@
   </a>
 </p>
 
-Tater Tube Server streams your movies, TV shows, music, and games to paired
-players. Run it on a Mac, in Docker, or on Unraid. Add your folders from the
-browser dashboard and see what each device is playing.
+Tater Tube Server brings your own movies, shows, music, and games to paired
+Tater Tube players. Install it on macOS, Docker, or Unraid, then manage your
+libraries and devices from a browser.
 
-## What you can do
+With the server you can:
 
-- Browse your library, build **Tube TV** channels, and share YouTube playlists.
-- Share an HDHomeRun with paired Retro players through **Over The Air**.
-  Viewers watching the same channel share one tuner.
-  [Set up Over The Air](docs/SERVER-GUIDE.md#over-the-air)
-- Play games in **Game Center**, save covers with your ROMs, and compress games
-  with **TaterPak**. Install original Xbox and Xbox 360 games over your home
-  network with Tater Tube Retro.
-- See what's playing on each device. Prepare media with video conversion,
-  breaks and credits detection, seek thumbnails, and library optimization.
-- Connect Usenet providers and indexers to browse **Discovery**.
+- Watch your library, make **Tube TV** channels, and share YouTube playlists.
+- Watch an HDHomeRun through **Over The Air** on supported Retro players.
+- Scan games for **Game Center**, find cover art, and use **TaterPak** to pack
+  supported games.
+- See playback on supported players and prepare video for their screens.
+- Connect Tater Core for personalized **Tater's Picks** and voice narration.
 
 ## Quick Start
 
 ### macOS
 
-On Apple Silicon with macOS 14 or later, download the latest DMG. Drag
-**Tater Tube Server** into Applications and open it. The dashboard opens on
-first launch. Use the menu bar icon to reopen it or check for updates.
-[Download the DMG](https://github.com/TaterTotterson/tater-tube-server/releases/latest) ·
+On an Apple Silicon Mac with macOS 14 or later, [download the latest DMG](https://github.com/TaterTotterson/tater-tube-server/releases/latest).
+Drag **Tater Tube Server** into Applications and open it. The dashboard opens
+on first launch; use the menu bar icon to reopen it or check for updates.
 [macOS app guide](macos/TaterTubeServer/README.md)
 
 ### Docker Compose
 
-Save as `compose.yml` and replace the example paths with your folders.
-Keep the `/config` mount to preserve your settings and paired devices.
+Save this as `compose.yml` and replace the example media paths with your own:
 
 ```yaml
 services:
@@ -63,86 +57,46 @@ services:
     restart: unless-stopped
 ```
 
-Run `docker compose up -d`. Open `http://SERVER-IP:8080` from another
-device or `http://localhost:8080` on the Docker machine. The example mounts
-allow streaming and downloads with read-only access.
+Run `docker compose up -d`, then open `http://SERVER-IP:8080` from a device
+on your network. Keep the `/config` mount when updating; it holds settings
+and paired devices. Read-only media mounts work for streaming. Use `:rw` on
+folders where you want the server to save artwork or change game files.
+[Docker and Unraid guide](docker/README.md)
 
 ### Unraid
 
-Use the same image from the **Docker** tab. Start with **Bridge** for web
-playback and paired players. [Unraid setup guide](docker/README.md#unraid)
-
-### SMB game shares in Docker
-
-**ROM Share** and **MiSTer** use SMB2 or newer. For shares that use the scanned
-Game Library, give the container FUSE access so TaterMount can serve the files.
-
-- **Unraid or `docker run`** — Add `--device=/dev/fuse --cap-add=SYS_ADMIN`.
-  In Unraid, put it in **Docker → Edit container → Advanced View → Extra Parameters**.
-- **Docker Compose** — Add both settings under the `tater-tube-server` service
-  and run `docker compose up -d` to recreate the container.
-
-  ```yaml
-  devices:
-    - /dev/fuse:/dev/fuse
-  cap_add:
-    - SYS_ADMIN
-  ```
-
-These permissions enable TaterMount automatically. Make TCP **445** reachable
-on your LAN and turn on **ROM Share** or **MiSTer** under **Game library**.
-[SMB setup and port 445](docker/README.md#smb-networking-and-port-445)
-
-### Sonarr or Radarr says “no route to host”
-
-If Tater Tube is on Unraid **Custom: br0** and Sonarr or Radarr uses the
-Unraid host's IP, check **Settings → Docker → Host access to custom
-networks**. Turn it on for a wired Unraid host and retry the connections.
-[Troubleshoot Sonarr and Radarr on Unraid](docker/README.md#sonarr-or-radarr-cant-reach-the-host)
+Add the same image from Unraid's **Docker** tab. **Bridge** networking is a
+good starting point for the dashboard and paired players.
+[Unraid setup guide](docker/README.md#unraid)
 
 ### Add a library and pair a player
 
 1. **Add media.** Open **Media libraries**, turn on **Share media with players**,
-   add a folder, and scan it. For Docker, use the path inside the container, such
-   as `/media/movies`.
-2. **Add games.** Open **Game library → ROM & BIOS folders**, choose your ROM
-   folder, and select **Save and scan**. [Game Library guide](docs/GAME-LIBRARY.md)
-3. **Pair a player.** Create a code in **Players → Pair player**. Enter the
-   server’s LAN URL and the code on your device.
+   add a folder, and scan it. In Docker, choose the path *inside* the container,
+   such as `/media/movies`.
+2. **Add games if you have them.** Open **Game library → ROM & BIOS folders**,
+   choose your ROM folder, then select **Save and scan**.
+   [Game Library guide](docs/GAME-LIBRARY.md)
+3. **Pair a player.** In **Players → Pair player**, create a code. Enter the
+   server's LAN address (for Docker, `http://SERVER-IP:8080`) and that code in
    [Tater Tube Player](https://github.com/TaterTotterson/Tater-Tube-Player) ·
    [Tater Tube Retro](https://github.com/TaterTotterson/Tater-Tube-Retro)
 
-If your player needs video conversion, run **Auto Detect** under
-**Settings → Video conversion**. Use **Settings → Dashboard access** to
-[require a login](docs/SERVER-GUIDE.md#dashboard-access).
-
-### Install Xbox games
-
-Add and scan your game folders, then pair the updated Tater Tube Retro app
-on your console. Both consoles download games from the server over HTTP.
-
-- **Original Xbox** uses **Game Center → Xbox Games** to install compatible
-  ISO, XISO, CSO and CCI disc images, including split CCIs and images stored in
-  TPAKs. Retro shows install progress, resumes interrupted downloads, and
-  launches from the hard drive. [Xbox Download & Play](docs/GAME-LIBRARY.md#xbox-download--play)
-- **Xbox 360** uses **Game Center** to install complete Games on Demand and
-  Xbox Live Arcade packages to the internal drive or a USB drive. Installed
-  Indie games appear separately. [Xbox 360 Downloads](docs/GAME-LIBRARY.md#xbox-360-downloads)
-
-Use **Game library → Switch** to set up Switch downloads through Tater Foil.
-[Switch setup](docs/GAME-LIBRARY.md#switch)
-
-<a name="super-famicom-msu-1"></a>
+For Tater's Picks, connect Tater Core on the server's **Tater** page. Retro
+shows Picks while Tater Core is linked. If a player needs video conversion,
+run **Auto Detect** under **Settings → Video conversion**. To require a
+dashboard login, open **Settings → Dashboard access**.
 
 ## Guides
 
 | Guide | What it covers |
 | --- | --- |
-| [Server guide](docs/SERVER-GUIDE.md) | Media, Tube TV, YouTube, Discovery, video conversion and background jobs |
-| [Game Library and console setup](docs/GAME-LIBRARY.md) | ROM and BIOS folders, cover art, saves and console-specific setup |
-| [TaterPak and ROM Share](TATERPAK.md) | Compression, backups, restoring games and copying playable files over SMB |
-| [Docker and Unraid](docker/README.md) | Container setup, TaterMount, GPU access, and network troubleshooting |
-| [Standalone Processor](docs/SERVER-GUIDE.md#standalone-processor) | Run media processing jobs on another machine with the same Docker image |
+| [Server guide](docs/SERVER-GUIDE.md) | Media, Tube TV, Over The Air, video conversion, and background jobs |
+| [Game Library and console setup](docs/GAME-LIBRARY.md) | ROMs, cover art, saves, game play history, and console installs |
+| [Tater's Picks on Retro](docs/GAME-LIBRARY.md#taters-picks-on-retro) | Link Tater Core and understand Watch and Play recommendations |
+| [TaterPak and ROM Share](TATERPAK.md) | Packing, backups, restoring games, and SMB sharing |
+| [Docker and Unraid](docker/README.md) | Container setup, GPU and SMB access, and network troubleshooting |
+| [Standalone Processor](docs/SERVER-GUIDE.md#standalone-processor) | Run media jobs on another machine |
 | [Development](docs/SERVER-GUIDE.md#development) | Build and run the server from source |
 
 ## Updating
@@ -154,19 +108,12 @@ Use **Game library → Switch** to set up Switch downloads through Tater Foil.
 Keep your `/config` volume and the same paths inside the container when you
 update. Processor containers also keep `TATER_TUBE_MODE=processor`.
 
-Server 3.1.0 retires the dedicated Xbox NetISO and Xbox 360 ConnectX shares.
-If you used Docker mounts at `/xbox` or `/xbox360/games`, make the backing
-folders available in your Game Library before removing those mount mappings.
-Save and scan, then pair the updated Retro app with the server.
-
-## Credits and License
+## Credits and license
 
 Tater Tube Server is based on [javi11/altmount](https://github.com/javi11/altmount).
 Tube TV logo browsing uses [tv-logo/tv-logos](https://github.com/tv-logo/tv-logos).
 
-The Server is licensed under the [GNU AGPL v3](LICENSE). Portions derived from
+The server is licensed under the [GNU AGPL v3](LICENSE). Portions derived from
 AltMount retain the upstream MIT notice in [NOTICE](NOTICE).
-
-## Trademarks
 
 Use of the Tater name and logo is covered by the [Tater Trademark Policy](TRADEMARKS.md).

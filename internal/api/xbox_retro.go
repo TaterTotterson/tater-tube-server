@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os/exec"
 	"strconv"
@@ -105,6 +106,10 @@ func xboxVideoCodec(format string) string {
 }
 
 func xboxArgs(input string, start, duration float64, format string) []string {
+	return xboxArgsWithToneMap(input, start, duration, format, "", "")
+}
+
+func xboxArgsWithToneMap(input string, start, duration float64, format, sourceRange, toneMapFilter string) []string {
 	music := format == xboxAudioFormat
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin"}
 	if start > 0 && start < 86400 {
@@ -140,7 +145,16 @@ func xboxArgs(input string, start, duration float64, format string) []string {
 		filters := fmt.Sprintf(
 			"fps=%d,scale=w='max(2,trunc(min(%d,%d*dar*%d/%d)/2)*2)':h='max(2,trunc(min(%d,%d*%d/%d/dar)/2)*2)',pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=%d/%d,format=%s",
 			fps, width, height, sarDen, sarNum, height, width, sarNum, sarDen, width, height, sarNum, sarDen, pixelFormat)
+		filters = appendTaterToneMapFilter(filters, sourceRange, "sdr", toneMapFilter)
 		args = append(args, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filters, "-c:v", codec, "-threads:v", "1")
+		if toneMapFilter != "" {
+			args = append(args, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
+			if codec == "mjpeg" {
+				args = append(args, "-color_range", "pc")
+			} else {
+				args = append(args, "-color_range", "tv")
+			}
+		}
 		if codec == "mjpeg" {
 			args = append(args, "-q:v", "5")
 		} else if codec == "mpeg4" {
@@ -158,11 +172,38 @@ func xboxArgs(input string, start, duration float64, format string) []string {
 	return append(args, "pipe:1")
 }
 
+func xboxToneMapPlan(ctx context.Context, ffmpeg, path string) (string, string, error) {
+	cfg := &config.Config{Transcoding: config.TranscodingConfig{FFmpegPath: ffmpeg}}
+	info, err := probeTaterPlaybackMediaCached(ctx, cfg, path)
+	if err != nil {
+		return "", "", fmt.Errorf("inspect source video range: %w", err)
+	}
+	sourceRange := cleanTaterVideoRange(info.VideoRange)
+	if sourceRange == "" || sourceRange == "sdr" {
+		return "", "", nil
+	}
+	filter := taterToneMapFilterForFFmpeg(ctx, ffmpeg, sourceRange)
+	if filter == "" || sourceRange == "dolby_vision" && filter != "tonemapx" && info.DolbyVisionCompatibilityID != 1 {
+		return "", "", fmt.Errorf("HDR-to-SDR conversion is unavailable for %s with the configured FFmpeg", sourceRange)
+	}
+	return sourceRange, filter, nil
+}
+
 func xboxLocal(w http.ResponseWriter, r *http.Request, ffmpeg, path, format string) {
 	start, _ := strconv.ParseUint(r.URL.Query().Get("retro_start"), 10, 32)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ffmpeg, xboxArgs(path, float64(start), 0, format)...)
+	sourceRange, toneMapFilter := "", ""
+	if format != xboxAudioFormat {
+		var err error
+		sourceRange, toneMapFilter, err = xboxToneMapPlan(ctx, ffmpeg, path)
+		if err != nil {
+			slog.WarnContext(ctx, "Xbox video color conversion unavailable", "error", err)
+			http.Error(w, "Unable to prepare video color conversion", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	cmd := exec.CommandContext(ctx, ffmpeg, xboxArgsWithToneMap(path, float64(start), 0, format, sourceRange, toneMapFilter)...)
 	out, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		http.Error(w, "FFmpeg is unavailable", http.StatusServiceUnavailable)

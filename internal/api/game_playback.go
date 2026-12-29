@@ -35,6 +35,12 @@ type gamePlaybackReport struct {
 	XboxTitleID    string `json:"xbox_title_id,omitempty"`
 }
 
+func playbackSessionKey(player string, report gamePlaybackReport) string {
+	session := sha256.Sum256([]byte(player + "\x00" + report.SessionID + "\x00" +
+		strconv.FormatInt(report.StartedAtMS, 10) + "\x00" + report.GameID))
+	return hex.EncodeToString(session[:])
+}
+
 func (s *Server) resolveXbox360Playback(report *gamePlaybackReport) bool {
 	if report.XboxTitleID == "" {
 		return true
@@ -157,6 +163,9 @@ func (s *Server) handleGamePlaybackReport(c *fiber.Ctx) error {
 	report.GameID = strings.ToLower(report.GameID)
 	if !s.resolveXbox360Playback(&report) || !report.valid() {
 		return RespondBadRequest(c, "Invalid game playback report", "")
+	}
+	if err := s.games.RecordPlayback(report.GameID, playbackSessionKey(player.ID, report), report.ElapsedSeconds); err != nil {
+		return RespondInternalError(c, "Failed to save game play history", err.Error())
 	}
 	s.gamePlayback.update(player.ID, report, time.Now())
 	return c.SendStatus(fiber.StatusNoContent)

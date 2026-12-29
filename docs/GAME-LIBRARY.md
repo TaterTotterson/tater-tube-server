@@ -39,14 +39,18 @@ the systems inside it. **Ignore** skips the whole folder tree. To restore an
 ignored folder, turn off **Needs review only**, set it to **Auto**, and save
 and scan again.
 
-**Overview → Now playing** shows game activity from supported paired players,
-including the player name, elapsed time, and cover art when available. The
-Xbox app appears in the paired players list. Xbox 360 players can report an
-eight-digit Title ID; the server resolves it to a scanned game for its name
-and cover, or displays the Title ID when no library entry matches.
-While Retro is open on Xbox 360, it sends an idle heartbeat every thirty
-seconds. **Overview → Player status** shows **Tater Tube Retro is running**;
-this status expires after ninety seconds if the app closes.
+**Overview → Now playing** shows game activity reported by supported paired
+players, including the player name, elapsed time, and cover art when available.
+Xbox 360 players can report an eight-digit Title ID. The server matches it to
+a scanned game for its name and cover, or displays the Title ID if it cannot
+find a match. For matched games, the server saves the last play and time spent
+playing. Repeated reports for the same session do not add the time twice.
+This history helps Tater Core choose Play picks.
+
+When a supported Retro app is open, **Overview → Player status** can show
+**Tater Tube Retro is running**. Returning to Retro also clears a game that
+still appears as playing. Xbox 360 sends this app heartbeat every thirty
+seconds; the running status expires after ninety seconds without one.
 
 ## Game library scans
 
@@ -251,6 +255,15 @@ multi-disc title can have several entries. A ZIP download keeps the package
 and its data files together. Managed packing skips these native packages.
 Add-ons, saves and title updates are excluded from package detection.
 
+### Moving from older Xbox shares
+
+Server 3.1.0 replaced the dedicated Xbox NetISO and Xbox 360 ConnectX shares
+with Game Library downloads. If an older Docker setup mounted game folders at
+`/xbox` or `/xbox360/games`, add those backing folders under **Game library →
+ROM & BIOS folders** before removing the old mount mappings. Choose the right
+system under **Systems** if a folder needs review, then select **Save and scan**.
+Pair an updated Retro app with the server to browse and install the games.
+
 ### Xbox Download & Play
 
 1. Scan your ROM library and match original Xbox disc folders to **Xbox**.
@@ -326,11 +339,14 @@ Save and scan** on the server, then **Refresh games** in Game Center.
 
 ## Tater's Picks on Retro
 
-Tater Tube Core chooses **Watch** and **Play** in the same refresh. The
-movie and TV list keeps all its slots. For games, Core uses the household’s
-shared Game Center history, including favorites, recent games and time spent
-playing. Playing a port counts toward the same ROM. Each Retro player shows
-up to three games it can run from Core's ranked list of six.
+Tater's Picks appears in Retro while Tater Core is linked to the server.
+Without that link, the server does not send Picks. Core chooses **Watch** and
+**Play** in the same refresh. The movie and TV list keeps all its slots. For
+games, Core uses the household's shared Game Center history, including
+favorites, recent games and time spent playing. Playing a port counts toward
+the same ROM. Each Retro player shows games it can run from Core's ranked
+list. Xbox 360 picks include install details only for complete GoD or Arcade
+packages. ROM picks use the emulator configured for that system in Retro.
 
 Update the server, Retro and Tater Tube Core together. Choose **Make Fresh
 Picks** in Core to refresh both lists now. Enable **Picks welcome** on Retro

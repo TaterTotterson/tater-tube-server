@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"hash/maphash"
 	"slices"
 	"strings"
@@ -144,12 +145,20 @@ type gamePick struct {
 
 type xboxGamePick struct {
 	gamePick
-	Game gamelibrary.Game `json:"game"`
+	Game    gamelibrary.Game    `json:"game"`
+	Kind    string              `json:"kind,omitempty"`
+	Install *xbox360PickInstall `json:"install,omitempty"`
+}
+
+type xbox360PickInstall struct {
+	TitleID string  `json:"titleId"`
+	Header  string  `json:"header"`
+	Sizes   []int64 `json:"sizes"`
 }
 
 // Xbox uses the same rank and library IDs as other Retro players. Include
 // launch metadata for its selected systems so each pick can open directly.
-func (s *Server) xboxGamePicks(profile, supported string, picks []gamePick, hasCore bool) []xboxGamePick {
+func (s *Server) xboxGamePicks(supported string, picks []gamePick) []xboxGamePick {
 	rows := []xboxGamePick{}
 	idx, dir := s.games.Snapshot()
 	if idx == nil || dir != s.gameDir() {
@@ -161,12 +170,6 @@ func (s *Server) xboxGamePicks(profile, supported string, picks []gamePick, hasC
 			systems[system] = true
 		}
 	}
-	if !hasCore {
-		_, candidates := s.gamePickCandidatesFor(profile, systems)
-		for _, candidate := range candidates {
-			picks = append(picks, gamePick{ID: candidate.ID, Reason: "From your game library"})
-		}
-	}
 	wanted := map[string]gamelibrary.Game{}
 	for _, pick := range picks {
 		wanted[pick.ID] = gamelibrary.Game{}
@@ -174,12 +177,33 @@ func (s *Server) xboxGamePicks(profile, supported string, picks []gamePick, hasC
 	for _, game := range idx.Catalog.Games {
 		if _, ok := wanted[game.ID]; ok && systems[game.System] {
 			wanted[game.ID] = gamelibrary.Game{ID: game.ID, System: game.System, Title: game.Title,
-				Genre: game.Genre, Art: game.Art, Files: idx.XboxBrowseFiles(game)}
+				XboxTitleID: game.XboxTitleID,
+				Genre:       game.Genre, Art: game.Art, Files: idx.XboxBrowseFiles(game)}
 		}
 	}
 	for _, pick := range picks {
 		if game := wanted[pick.ID]; game.ID != "" {
-			rows = append(rows, xboxGamePick{gamePick: pick, Game: game})
+			row := xboxGamePick{gamePick: pick, Game: game}
+			if game.System == "xbox360" {
+				files := idx.Xbox360GoD(game.ID)
+				row.Kind = "retail"
+				if files == nil {
+					files = idx.Xbox360Arcade(game.ID)
+					row.Kind = "arcade"
+				}
+				if files == nil || game.XboxTitleID == 0 {
+					continue
+				}
+				sizes := make([]int64, len(files))
+				for i, file := range files {
+					sizes[i] = file.Size
+				}
+				row.Install = &xbox360PickInstall{
+					TitleID: fmt.Sprintf("%08X", game.XboxTitleID),
+					Header:  files[0].Name, Sizes: sizes,
+				}
+			}
+			rows = append(rows, row)
 		}
 		if len(rows) == 6 {
 			break
