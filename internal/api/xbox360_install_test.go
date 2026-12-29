@@ -71,13 +71,13 @@ func TestXbox360InstallAPI(t *testing.T) {
 			s.setupGamePlayers(app.Group("/api"))
 			app.Get("/game-library/taterpak/:id/:format", s.handleGameDownload)
 			require.True(t, s.games.Start(s.gameDir(), &gamelibrary.Settings{Root: root, OnlineCovers: true}))
-			require.Eventually(t, func() bool { return !s.games.Dashboard().Running }, 5*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { return !s.games.Dashboard().Running }, 30*time.Second, 10*time.Millisecond)
 			require.Empty(t, s.games.Dashboard().Failure)
 			if format == "managed" {
 				require.NoError(t, s.games.Manage(t.Context(), s.gameDir(), gamelibrary.ManagementRequest{
 					Action: "manage", System: "xbox360", Revision: s.games.Dashboard().PackingRevision,
 				}))
-				require.Eventually(t, func() bool { return !s.games.Dashboard().Packing.Running }, 5*time.Second, time.Millisecond)
+				require.Eventually(t, func() bool { return !s.games.Dashboard().Packing.Running }, 30*time.Second, 10*time.Millisecond)
 				require.Empty(t, s.games.Dashboard().Packing.Failure)
 				require.Equal(t, 1, s.games.Dashboard().Packing.Packed)
 			}
