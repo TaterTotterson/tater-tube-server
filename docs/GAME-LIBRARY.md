@@ -165,8 +165,7 @@ they use. See the [TaterPak guide](../TATERPAK.md) for packing, restore and cach
 The Tater Tube Retro Switch preview pairs through **Players** and browses the
 regular Game Library, like the Xbox apps. Its NSP reader uses the authenticated
 `/api/v1/player/games/switch/files/:id` endpoint for byte-range requests, so
-large packages do not need to be staged whole on the Switch SD card. This is
-separate from Tater Foil below.
+large packages do not need to be staged whole on the Switch SD card.
 
 For Retro's Game Center, map your Switch folder as **Switch** in **Game library
 → ROM & BIOS folders**, then put NSP files in `base`, `updates`, and `dlc`
@@ -199,47 +198,15 @@ server supplies its newest matching update and all matching DLC. Installed
 games show **Play** with missing update and DLC counts;
 press **X** to install missing content. The console verifies each package's
 internal title and parent application ID before installing it. NSPs packed as
-TaterPaks use the same matching and byte-range path. This feature is in hardware testing.
+TaterPaks use the same matching and byte-range path.
 
-**Game library → Switch** opens Tater Foil, a read-only Tinfoil catalog
-based on PhooeyFoil. It works on macOS and in the Server Docker image.
-It uses the dashboard's HTTP port and the same ROM folders as Game Library.
-Sharing starts off. No SMB configuration, TaterMount or console keys are needed.
-
-1. Choose your ROM root in **Game library → ROM & BIOS folders**. Run
-   **Save and scan**. The scanner recognizes `nintendo/switch`, `Nintendo Switch`
-   and folders containing only Switch package formats. Nested folders such as
-   `nsp/base`, `nsp/updates` and `nsp/dlc` are included. Packages keep their
-   original filenames, including title IDs and versions.
-2. Check the counts under **Switch**. If a Switch folder is set to Ignore,
-   **Set to Auto and scan** changes that folder only. This also adds its games
-   to the regular library available to paired players.
-3. Turn on **Share games with Switch**, choose a dedicated username and
-   password, and decide whether to include compatible RetroArch ROMs. Edit
-   **Welcome message** to change the greeting in Tinfoil. Clear it to use the default.
-   Select **Save settings**. Keep the service on a trusted LAN. HTTP Basic
-   authentication sends credentials in clear text over plain HTTP.
-4. In Tinfoil, select **File Browser → New**. Copy the protocol, host, port
-   and username from **Connect Tinfoil**. Use the server's LAN address, the
-   path `/api/tater-foil/sh.tfl`, the saved password and the title **Tater Foil**.
-   Save and reopen the shop. For retro games, set up RetroArch on the Switch.
-
-Every catalog request reads the latest completed library scan. Reopen the shop
-after a scan or a packing job. The same login also works with the JSON catalog
-at `/api/tater-foil/sh.json`. Treat catalog links as private. Each link grants
-access to one file version, including byte-range requests for large downloads.
-Stopping sharing, changing the login or changing the RetroArch setting invalidates
-previous links for new requests.
-
-Tater Foil serves NSP, XCI, NSZ and XCZ files. Packed games are streamed in
-their playable format. If you kept a backup when packing, **Restore originals**
-puts the exact original package back. See [Switch TaterPak setup](../TATERPAK.md#nintendo-switch).
-
-RetroArch mappings follow PhooeyFoil's formats
-for N64 (Z64), Dreamcast (CHD), PSP (CSO), Game Boy (GB, GBC, GBA), NES (NES),
-SNES (SFC), 32X (32X), Game Gear (GG), Master System (SMS) and Genesis (MD).
-For eligible single-file TaterPak games, the server delivers the original ROM.
-Saves, themes, BIOS files, backups, ZIPs and multi-file games are excluded.
+Choose your ROM root in **Game library → ROM & BIOS folders**, then select
+**Save and scan**. The scanner recognizes `nintendo/switch`, `Nintendo Switch`,
+and folders containing Switch packages. Nested `nsp/base`, `nsp/updates`, and
+`nsp/dlc` folders are included. If a Switch folder is set to Ignore, change
+its mapping to Switch and scan again. Pair Tater Tube Retro through **Players**;
+the Switch app will then show the scanned games and compatible ROMs in Game Center.
+For packing and restoring Switch packages, see [Switch TaterPak setup](../TATERPAK.md#nintendo-switch).
 
 ### SMB shares and folder matching
 

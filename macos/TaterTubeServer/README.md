@@ -36,8 +36,8 @@ replace or update the app. The default folder is
   Apple Silicon. [Video conversion](../../docs/SERVER-GUIDE.md#hardware-transcoding)
 - The bundled TaterPak worker packs games and serves the playable files
   to paired devices. [TaterPak guide](../../TATERPAK.md)
-- Tater Foil serves Switch packages and compatible retro ROMs on the web
-  port. [Switch setup](../../docs/GAME-LIBRARY.md#switch)
+- Paired Switch Retro players can browse games and download packages from
+  Game Library. [Switch setup](../../docs/GAME-LIBRARY.md#switch)
 
 Use the Docker edition for ROM Share and other SMB game shares.
 [SMB game shares in Docker](../../README.md#smb-game-shares-in-docker)

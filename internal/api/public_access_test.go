@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -19,6 +20,45 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPublicSwitchTranscodeProducesAV(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	ffprobe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("ffprobe is not installed")
+	}
+	input := filepath.Join(t.TempDir(), "fixture.mp4")
+	cmd := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+		"-f", "lavfi", "-i", "color=c=blue:s=320x180:r=24",
+		"-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+		"-t", "2", "-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart", input)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	fixture, err := os.ReadFile(input)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	source := &publicReader{ReadCloser: io.NopCloser(bytes.NewReader(fixture)), cancel: func() {}}
+	args := buildFFmpegTranscodeArgsWithOptions(config.TranscodingConfig{},
+		transcodeProfiles["hdmi_720p"], "none", transcodeCodecH264, transcodeOutputOptions{})
+	stream, err := publicFFmpeg(ctx, ffmpeg, source, args)
+	require.NoError(t, err)
+	video, readErr := io.ReadAll(io.LimitReader(stream, 4<<20))
+	closeErr := stream.Close()
+	require.NoError(t, readErr)
+	require.NoError(t, closeErr)
+	require.Greater(t, len(video), 188)
+	require.Equal(t, byte(0x47), video[0])
+	probe := exec.Command(ffprobe, "-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", "-")
+	probe.Stdin = bytes.NewReader(video)
+	codecs, err := probe.CombinedOutput()
+	require.NoError(t, err, string(codecs))
+	require.Contains(t, string(codecs), "h264")
+	require.Contains(t, string(codecs), "aac")
+}
 
 type publicRoundTrip func(*http.Request) (*http.Response, error)
 
@@ -85,6 +125,11 @@ esac
 		require.Equal(t, "test.googlevideo.com", r.URL.Host)
 		require.Empty(t, r.Header.Get("Authorization"))
 		require.Equal(t, "fixture", r.UserAgent())
+		if r.Header.Get("Range") == "" {
+			return &http.Response{StatusCode: 200, ContentLength: 10,
+				Header: http.Header{"Content-Length": {"10"}, "Content-Type": {"video/mp4"}},
+				Body:   io.NopCloser(strings.NewReader("0123456789"))}, nil
+		}
 		require.Equal(t, "bytes=2-6", r.Header.Get("Range"))
 		return &http.Response{StatusCode: 206, ContentLength: 5, Header: http.Header{"Content-Range": {"bytes 2-6/10"}, "Content-Length": {"5"}, "Content-Type": {"video/mp4"}}, Body: io.NopCloser(strings.NewReader("23456"))}, nil
 	})
@@ -96,6 +141,21 @@ esac
 	resolve := call(video+"/resolve?quality=480", "", "one", 200)
 	require.NotContains(t, string(resolve), "googlevideo.com")
 	require.Equal(t, "23456", string(call(video+"/stream?quality=480", "", "one", 206)))
+	ffmpeg := filepath.Join(dir, "ffmpeg")
+	require.NoError(t, os.WriteFile(ffmpeg, []byte("#!/bin/sh\ncase \" $* \" in *\" -f mpegts \"*) printf 'TS-FIXTURE';; *) exit 2;; esac\n"), 0755))
+	cfg.Transcoding.FFmpegPath = ffmpeg
+	req := httptest.NewRequest(http.MethodGet, video+"/stream?quality=480&retro_output=switch-mpegts-v1", nil)
+	req.Header.Set("Authorization", "Bearer one")
+	resp, err := app.Test(req, 5000)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, 200, resp.StatusCode, string(body))
+	require.Equal(t, "video/mp2t", resp.Header.Get("Content-Type"))
+	require.Equal(t, "hdmi_720p", resp.Header.Get("X-Tater-Transcode-Profile"))
+	require.Equal(t, "TS-FIXTURE", string(body))
+	call(video+"/stream?quality=480&retro_output=switch-mpegts-v1", "", "one", 400)
 	log, err := os.ReadFile(dir + "/calls")
 	require.NoError(t, err)
 	require.Equal(t, 2, strings.Count(string(log), "\n"))

@@ -1479,22 +1479,6 @@ export const CONFIG_SECTIONS: Record<ConfigSection | "system", ConfigSectionInfo
 	},
 };
 
-export interface FoilSettings {
-	enabled: boolean;
-	user: string;
-	retro: boolean;
-	welcomeMessage?: string;
-}
-
-export interface FoilStatus extends FoilSettings {
-	welcomeMessage: string;
-	host?: string;
-	configured: boolean;
-	ready: boolean;
-	counts: Record<string, number>;
-	path: string;
-}
-
 export interface GameShareSettings {
 	enabled: boolean;
 	share: string;

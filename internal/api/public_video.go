@@ -341,6 +341,34 @@ func (s *Server) publicStream(c *fiber.Ctx) error {
 			c.Set("X-Tater-Output", format)
 			return c.SendStream(out)
 		}
+		if c.Query("retro_output") == "switch-mpegts-v1" {
+			if requested != "" || s.configManager == nil {
+				_ = stream.Close()
+				return c.SendStatus(400)
+			}
+			cfg := s.configManager.GetConfig()
+			if cfg == nil {
+				_ = stream.Close()
+				return c.SendStatus(503)
+			}
+			profile := transcodeProfiles["hdmi_720p"]
+			args := buildFFmpegTranscodeArgsWithOptions(cfg.Transcoding, profile,
+				"none", transcodeCodecH264, transcodeOutputOptions{})
+			out, err := publicFFmpeg(ctx, effectiveFFmpegPath(cfg.Transcoding.FFmpegPath), stream, args)
+			if err != nil {
+				return c.SendStatus(503)
+			}
+			c.Response().Header.Del("Content-Length")
+			c.Response().Header.Del("Accept-Ranges")
+			c.Set("Content-Type", "video/mp2t")
+			c.Set("X-Tater-Transcode-Profile", "hdmi_720p")
+			c.Set("X-Tater-Output", "switch-mpegts-v1")
+			if stream.tracker != nil {
+				stream.tracker.SetTranscodingInfo(stream.id, "hdmi_720p", "Switch Public Access",
+					"none", "", "h264", false)
+			}
+			return c.SendStream(out)
+		}
 		return c.SendStream(stream, int(resp.ContentLength))
 	}
 	return c.SendStatus(502)

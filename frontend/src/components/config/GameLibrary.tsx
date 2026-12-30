@@ -11,18 +11,15 @@ import { GameSharing } from "./GameSharing";
 import { folderSystemIcon, SystemIcon } from "./TaterPakSystemIcon";
 import "./TaterPakManager.css";
 import "./GameLibrary.css";
-import { TaterFoil } from "./TaterFoil";
 
 export function GameLibrary() {
 	const [params] = useSearchParams();
 	const [tab, setTab] = useState<
-		"systems" | "folders" | "options" | "mister" | "rom-share" | "switch" | undefined
+		"systems" | "folders" | "options" | "mister" | "rom-share" | undefined
 	>(
-		params.get("section") === "switch"
-			? "switch"
-			: params.get("section") === "scanning"
-				? "options"
-				: undefined,
+		params.get("section") === "scanning"
+			? "options"
+			: undefined,
 	);
 	const [draft, setDraft] = useState<GameSettings>();
 	const [picker, setPicker] = useState<"root" | "bios">();
@@ -35,8 +32,7 @@ export function GameLibrary() {
 			setTab((previous) =>
 				previous === "options" ||
 				previous === "mister" ||
-				previous === "rom-share" ||
-				previous === "switch"
+				previous === "rom-share"
 					? previous
 					: undefined,
 			);
@@ -143,7 +139,6 @@ export function GameLibrary() {
 					{ id: "options", label: "Scanning & covers" },
 					{ id: "rom-share", label: "ROM Share", icon: <Folder size={16} /> },
 					{ id: "mister", label: "MiSTer", icon: <SystemIcon id="mister" compact /> },
-					{ id: "switch", label: "Switch", icon: <SystemIcon id="switch" compact /> },
 				]}
 				activeTab={view}
 				onChange={setTab}
@@ -156,22 +151,7 @@ export function GameLibrary() {
 					onSystems={() => setTab("systems")}
 				/>
 			)}
-			{view === "switch" && (
-				<TaterFoil
-					library={data}
-					scanStatus={scanStatus}
-					failure={failure}
-					dirty={!!draft}
-					busy={saving || !!data.packing?.running}
-					onFolders={() => setTab(data.settings.root ? "systems" : "folders")}
-					onAuto={(path) => {
-						const mappings = { ...data.settings.mappings };
-						delete mappings[path];
-						void submit({ ...data.settings, mappings });
-					}}
-				/>
-			)}
-			<fieldset className="space-y-4" hidden={sharing || view === "switch"}>
+			<fieldset className="space-y-4" hidden={sharing}>
 				{scanStatus && <output className="tube-muted text-sm">{scanStatus}</output>}
 				{view === "folders" && (
 					<section className="workspace-panel space-y-4">

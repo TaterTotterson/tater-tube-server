@@ -129,9 +129,9 @@ and enable the individual SMB shares in **Game library**.
 
 ## Switch
 
-Use **Game library → Switch** to set up [Tater Foil](../docs/GAME-LIBRARY.md#switch).
-The catalog uses the Server web port and the scanned ROM library. A single
-read-only ROM mount is sufficient. Keep the service on a trusted LAN.
+Map your Switch packages in **Game library → ROM & BIOS folders**, scan the
+library, then pair Tater Tube Retro through **Players**.
+[Switch setup](../docs/GAME-LIBRARY.md#switch)
 
 The image includes NSZ for Switch packing. Upload your own `prod.keys` file in
 **Settings → Background jobs → TaterPak → Systems → Switch**. The file lives at

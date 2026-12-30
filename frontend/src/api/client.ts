@@ -31,8 +31,6 @@ import type {
 	ConfigResponse,
 	ConfigSection,
 	ConfigUpdateRequest,
-	FoilSettings,
-	FoilStatus,
 	GameDashboard,
 	GameSettings,
 	GameShareSettings,
@@ -1061,13 +1059,6 @@ class APIClient {
 	async publicAccess(settings?: Pick<PublicLibrary, "revision" | "playlists">) {
 		return this.request<PublicLibrary>(
 			"/public-access",
-			settings ? { method: "POST", body: JSON.stringify(settings) } : {},
-		);
-	}
-
-	async taterFoil(settings?: FoilSettings & { password?: string }) {
-		return this.request<FoilStatus>(
-			"/game-library/tater-foil",
 			settings ? { method: "POST", body: JSON.stringify(settings) } : {},
 		);
 	}

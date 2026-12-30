@@ -210,20 +210,20 @@ func xboxLocal(w http.ResponseWriter, r *http.Request, ffmpeg, path, format stri
 	cancel()
 }
 
-type xboxPublicStream struct {
+type publicTranscodeStream struct {
 	io.ReadCloser
 	source *publicReader
 	cmd    *exec.Cmd
 }
 
-func (s *xboxPublicStream) Close() error {
+func (s *publicTranscodeStream) Close() error {
 	_ = s.source.Close()
 	err := s.ReadCloser.Close()
 	_ = s.cmd.Wait()
 	return err
 }
-func xboxPublic(ctx context.Context, ffmpeg string, source *publicReader, format string) (*xboxPublicStream, error) {
-	cmd := exec.CommandContext(ctx, ffmpeg, xboxArgs("pipe:0", 0, 0, format)...)
+func publicFFmpeg(ctx context.Context, ffmpeg string, source *publicReader, args []string) (*publicTranscodeStream, error) {
+	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	cmd.Stdin = source
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.StdoutPipe()
@@ -234,5 +234,9 @@ func xboxPublic(ctx context.Context, ffmpeg string, source *publicReader, format
 		_ = source.Close()
 		return nil, err
 	}
-	return &xboxPublicStream{out, source, cmd}, nil
+	return &publicTranscodeStream{out, source, cmd}, nil
+}
+
+func xboxPublic(ctx context.Context, ffmpeg string, source *publicReader, format string) (*publicTranscodeStream, error) {
+	return publicFFmpeg(ctx, ffmpeg, source, xboxArgs("pipe:0", 0, 0, format))
 }

@@ -11,7 +11,7 @@ import (
 
 // SwitchPlayerPackagePath serves random-access NSP bytes to a paired Retro
 // player. The regular game catalog supplies the file ID and version; this
-// endpoint never uses Tater Foil credentials or its shop catalog.
+// endpoint uses the regular paired-player credentials and game catalog.
 const SwitchPlayerPackagePath = "/api/v1/player/games/switch/files/"
 const SwitchPlayerBundlePath = "/api/v1/player/games/switch/bundles/"
 

@@ -23,7 +23,6 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/nzbfilesystem/segcache"
 	"github.com/TaterTotterson/tater-tube-server/internal/pool"
 	"github.com/TaterTotterson/tater-tube-server/internal/progress"
-	"github.com/TaterTotterson/tater-tube-server/internal/taterfoil"
 	"github.com/TaterTotterson/tater-tube-server/internal/updater"
 	"github.com/TaterTotterson/tater-tube-server/internal/version"
 	"github.com/gofiber/fiber/v2"
@@ -53,7 +52,6 @@ type Server struct {
 	games               gamelibrary.Library
 	gamePlayback        gamePlaybackTracker
 	appPresence         playerAppPresence
-	foil                taterfoil.Store
 	gameStorageErr      error
 	publicAccessMu      sync.Mutex
 	publicVideo         publicVideoCache
@@ -399,8 +397,6 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	romShare := gameShareService{socket: gameshare.Socket, route: gameshare.ROMSharePath}
 	api.Get("/game-library/rom-share", romShare.settings)
 	api.Post("/game-library/rom-share", romShare.settings)
-	api.Get("/game-library/tater-foil", s.foilSettings)
-	api.Post("/game-library/tater-foil", s.foilSettings)
 	api.Get("/game-library", s.handleGameDashboard)
 	api.Post("/game-library", s.handleGameDashboard)
 	api.Get("/game-library/now-playing", s.handleActiveGames)

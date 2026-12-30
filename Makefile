@@ -11,7 +11,7 @@ build-taterpak:
 test-taterpak: build-taterpak
 	TATERPAK_WORKER="$(CURDIR)/build/taterpak/taterpak-worker" $(GO) test -count=1 \
 		./internal/taterpak ./internal/tatermount ./internal/gamelibrary ./internal/api \
-		-run 'Test(ArchiveRevision|Playback|RandomAndDisk|Corrupt|Reservations|ShareProjection|Packing|GamePacking|Managed|Switch|TaterFoil)'
+		-run 'Test(ArchiveRevision|Playback|RandomAndDisk|Corrupt|Reservations|ShareProjection|Packing|GamePacking|Managed|Switch)'
 
 .PHONY: proto
 proto:
