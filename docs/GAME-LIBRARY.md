@@ -162,6 +162,45 @@ they use. See the [TaterPak guide](../TATERPAK.md) for packing, restore and cach
 
 ### Switch
 
+The Tater Tube Retro Switch preview pairs through **Players** and browses the
+regular Game Library, like the Xbox apps. Its NSP reader uses the authenticated
+`/api/v1/player/games/switch/files/:id` endpoint for byte-range requests, so
+large packages do not need to be staged whole on the Switch SD card. This is
+separate from Tater Foil below.
+
+For Retro's Game Center, map your Switch folder as **Switch** in **Game library
+→ ROM & BIOS folders**, then put NSP files in `base`, `updates`, and `dlc`
+folders. Both of these layouts work:
+
+```text
+Switch/
+  base/
+  updates/
+  dlc/
+```
+
+Or:
+
+```text
+Switch/
+  nsp/
+    base/
+    updates/
+    dlc/
+```
+
+Subfolders beneath each of the three package folders are fine. Keep the
+`[16-digit title ID][vVersion].nsp` suffix on each filename, then select
+**Save and scan**. The folder identifies the package type. The title ID links
+an update or DLC to its base game, and the version lets the server choose the
+newest matching update. A flat `nsp` folder with mixed package types will not
+group them correctly. Retro shows base games and, when you choose one, the
+server supplies its newest matching update and all matching DLC. Installed
+games show **Play** with missing update and DLC counts;
+press **X** to install missing content. The console verifies each package's
+internal title and parent application ID before installing it. NSPs packed as
+TaterPaks use the same matching and byte-range path. This feature is in hardware testing.
+
 **Game library → Switch** opens Tater Foil, a read-only Tinfoil catalog
 based on PhooeyFoil. It works on macOS and in the Server Docker image.
 It uses the dashboard's HTTP port and the same ROM folders as Game Library.

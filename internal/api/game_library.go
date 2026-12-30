@@ -184,9 +184,21 @@ func (s *Server) setupGamePlayers(api fiber.Router) {
 				if system != "" && game.System != system {
 					continue
 				}
+				if system == "switch" && !gamelibrary.SwitchBaseGame(game) {
+					continue
+				}
 				row := gamelibrary.Game{ID: game.ID, System: game.System, Files: idx.XboxBrowseFiles(game)}
 				if system != "" {
 					row.Title, row.Genre, row.Art = game.Title, game.Genre, game.Art
+				}
+				if system == "switch" {
+					row.Folder = game.Folder
+					for _, file := range game.Files {
+						if bundle, ok := idx.SwitchInstallBundle(file.ID); ok {
+							row.SwitchInstall = &bundle
+							break
+						}
+					}
 				}
 				games = append(games, row)
 			}

@@ -363,6 +363,7 @@ func createHTTPServer(apiServer *api.Server, app *fiber.App, streamHandler *api.
 	taterTVStreamHTTPHandler := api.NewTaterTVStreamHandler(configGetter, streamTracker).GetHTTPHandler()
 	taterBumperStreamHTTPHandler := api.NewTaterBumperStreamHandler(configGetter, streamTracker).GetHTTPHandler()
 	foil := apiServer.TaterFoilHandler()
+	switchPackages := apiServer.SwitchPlayerPackageHandler()
 
 	// Create a handler that routes between Stream and Fiber
 	mainHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -385,6 +386,10 @@ func createHTTPServer(apiServer *api.Server, app *fiber.App, streamHandler *api.
 		// Serve multi-gigabyte Switch packages without buffering in the Fiber adapter.
 		if strings.HasPrefix(path, api.FoilPath) {
 			foil.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(path, api.SwitchPlayerPackagePath) || strings.HasPrefix(path, api.SwitchPlayerBundlePath) {
+			switchPackages.ServeHTTP(w, r)
 			return
 		}
 		if isGameDownloadStreamPath(path) {

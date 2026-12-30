@@ -283,6 +283,21 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 		return RespondValidationError(c, "Category is required", "category_id is empty")
 	}
 	baseURL := resolveBaseURL(c, "")
+	if categoryID == "tube-tv" {
+		if !taterTubeTVEnabled(cfg) {
+			return RespondServiceUnavailable(c, "Tube TV is not enabled", "")
+		}
+		guide, err := taterTVEnsureGuide(cfg, baseURL, time.Now())
+		if err != nil {
+			return RespondServiceUnavailable(c, "Failed to build TV lineup", err.Error())
+		}
+		channels := taterTVPersonalizeChannelSummaries(guide.Channels, baseURL, playerToken)
+		items := taterTVUsenetItems(channels)
+		if lightweight {
+			return RespondSuccess(c, fiber.Map{"title": "Tube TV", "items": xboxMediaBrowseRows(cfg, items)})
+		}
+		return RespondSuccess(c, fiber.Map{"title": "Tube TV", "items": items})
+	}
 	if lightweight {
 		// Retro resolves relative links against its paired server and authenticates
 		// downloads and streams with its Authorization header.
@@ -376,6 +391,26 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 	}
 	taterAnnotateNzbMediaTypes(items, categoryID, "")
 	return RespondSuccess(c, fiber.Map{"title": title, "items": items})
+}
+
+func taterTVUsenetItems(channels []taterTVChannel) []taterUsenetItem {
+	items := make([]taterUsenetItem, 0, len(channels))
+	for _, channel := range channels {
+		title := strings.TrimSpace(channel.Title)
+		if number := strings.TrimSpace(channel.Number); number != "" {
+			title = number + "  " + title
+		}
+		items = append(items, taterUsenetItem{
+			Title:       title,
+			Type:        "channel",
+			MediaType:   "channel",
+			CategoryID:  "tube-tv",
+			Description: "Live channel",
+			StreamURL:   channel.StreamURL,
+			Poster:      channel.LogoURL,
+		})
+	}
+	return items
 }
 
 func (s *Server) handleTaterUsenetSearch(c *fiber.Ctx) error {

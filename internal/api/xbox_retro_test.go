@@ -86,6 +86,51 @@ func TestXboxMediaBrowseKeepsPlaybackAndArtworkLinks(t *testing.T) {
 	}
 }
 
+func TestTubeTVBrowseDoesNotRequireNewznab(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := config.DefaultConfig(tmp)
+	cfg.Metadata.RootPath = filepath.Join(tmp, "metadata")
+	cfg.LocalMedia.Enabled = boolPtr(true)
+	cfg.LocalMedia.Categories = []config.LocalMediaCategory{{
+		ID: "movies", Name: "Movies", LibraryType: "movies", Paths: []string{tmp},
+	}}
+	cfg.TubeTV.Enabled = boolPtr(true)
+	cfg.TubeTV.AutoChannels = boolPtr(false)
+	cfg.Newznab.Enabled = boolPtr(false)
+	const token = "tv-player-test"
+	cfg.Players.Paired = []config.PlayerConfig{{
+		ID: "tv-player", TokenHash: hashTaterSecret(token),
+	}}
+	s := &Server{configManager: &mockConfigManager{cfg: cfg}}
+	app := fiber.New()
+	app.Get("/api/tater/usenet/items", s.handleTaterUsenetItems)
+	for _, endpoint := range []string{
+		"/api/tater/usenet/items?category_id=tube-tv",
+		"/api/tater/usenet/items?category_id=tube-tv&xbox_browse=1",
+	} {
+		req := httptest.NewRequest("GET", endpoint, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := app.Test(req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var payload testAPIResponse[struct {
+			Title string               `json:"title"`
+			Items []xboxMediaBrowseRow `json:"items"`
+		}]
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&payload))
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, "Tube TV", payload.Data.Title)
+		require.Empty(t, payload.Data.Items)
+	}
+
+	items := taterTVUsenetItems([]taterTVChannel{{
+		Number: "03", Title: "Movies", StreamURL: "http://server/playlist.m3u8",
+	}})
+	require.Len(t, items, 1)
+	require.Equal(t, "03  Movies", items[0].Title)
+	require.Equal(t, "http://server/playlist.m3u8", items[0].StreamURL)
+}
+
 func TestXboxVideoProfileNegotiation(t *testing.T) {
 	for _, tc := range []struct {
 		quality, display, codec, want string

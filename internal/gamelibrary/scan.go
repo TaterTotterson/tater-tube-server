@@ -52,20 +52,21 @@ type File struct {
 	Version string `json:"version"`
 }
 type Game struct {
-	ID          string `json:"id"`
-	ContentID   string `json:"contentID,omitempty"`
-	XboxTitleID uint32 `json:"xboxTitleId,omitempty"`
-	Region      string `json:"region,omitempty"`
-	Developer   string `json:"developer,omitempty"`
-	Publisher   string `json:"publisher,omitempty"`
-	System      string `json:"system"`
-	Folder      string `json:"folder,omitempty"`
-	Title       string `json:"title"`
-	Genre       string `json:"genre,omitempty"`
-	Year        string `json:"year,omitempty"`
-	Description string `json:"description,omitempty"`
-	Art         string `json:"art,omitempty"`
-	Files       []File `json:"files"`
+	ID            string        `json:"id"`
+	ContentID     string        `json:"contentID,omitempty"`
+	XboxTitleID   uint32        `json:"xboxTitleId,omitempty"`
+	Region        string        `json:"region,omitempty"`
+	Developer     string        `json:"developer,omitempty"`
+	Publisher     string        `json:"publisher,omitempty"`
+	System        string        `json:"system"`
+	Folder        string        `json:"folder,omitempty"`
+	Title         string        `json:"title"`
+	Genre         string        `json:"genre,omitempty"`
+	Year          string        `json:"year,omitempty"`
+	Description   string        `json:"description,omitempty"`
+	Art           string        `json:"art,omitempty"`
+	Files         []File        `json:"files"`
+	SwitchInstall *SwitchBundle `json:"switchInstall,omitempty"`
 }
 type Catalog struct {
 	Games []Game            `json:"games"`
