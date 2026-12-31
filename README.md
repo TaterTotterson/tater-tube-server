@@ -28,6 +28,8 @@ With the server you can:
   supported games.
 - See recent videos and games played on supported players, and prepare video
   for their screens.
+- Prepare movies and episodes for Retro's **Sync Offline** feature. The player
+  downloads the converted files and can play them when the server is unavailable.
 - Connect Tater Core for personalized **Tater's Picks** and voice narration.
 
 ## Quick Start
@@ -87,6 +89,11 @@ For Tater's Picks, connect Tater Core on the server's **Tater** page. Retro
 shows Picks while Tater Core is linked. If a player needs video conversion,
 run **Auto Detect** under **Settings → Video conversion**. To require a
 dashboard login, open **Settings → Dashboard access**.
+
+Retro's **Settings → Sync Offline** also works with local movie and TV
+libraries shared with players. Prepared videos are cached in the server's data
+folder while the player downloads them. Keep free space in your `/config`
+volume for this cache and on the player for its offline copies.
 
 ## Guides
 

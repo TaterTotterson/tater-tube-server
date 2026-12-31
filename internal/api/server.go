@@ -48,6 +48,8 @@ func DefaultConfig() *Config {
 
 // Server represents the API server
 type Server struct {
+	offlineMediaMu      sync.Mutex
+	offlineMediaJobs    map[string]*offlineMediaJob
 	retroArt            retroArtState
 	games               gamelibrary.Library
 	gamePlayback        gamePlaybackTracker
@@ -340,6 +342,9 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	s.setupPublicAccessPlayers(api)
 	api.Get("/v1/player/home", s.handleTaterPlayerHome)
 	api.Get("/v1/player/library", s.handleTaterPlayerLibrary)
+	api.Post("/v1/player/offline/media", s.handleOfflineMediaPrepare)
+	api.Get("/v1/player/offline/media/:id", s.handleOfflineMediaStatus)
+	api.Get("/v1/player/offline/media/:id/file", s.handleOfflineMediaFile)
 	api.Post("/v1/player/capabilities", s.handleTaterPlayerCapabilities)
 	api.Post("/v1/player/playback/sessions", s.handleTaterPlayerPlaybackSession)
 	api.Get("/v1/player/seek-preview", s.handleTaterPlayerSeekPreview)

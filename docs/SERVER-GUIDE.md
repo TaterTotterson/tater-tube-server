@@ -63,6 +63,20 @@ through older gaps in small batches. Unmatched items are retried daily. Movie
 and TV lookups need a saved TMDB API key. Saving artwork or metadata beside
 the media requires write access to that folder.
 
+### Sync Offline on Retro
+
+On a compatible Tater Tube Retro player, open **Settings → Sync Offline** to
+choose local movies or individual TV episodes. The server converts each
+selection into a complete file for that device, then the player downloads it.
+Retro shows conversion and download progress separately. The server makes MP4
+files for Switch and Linux-based players and Xvid AVI files for Xbox and Xbox
+360. Games continue to use the Game Center download and install paths.
+
+The prepared video copies are cached in the server's data folder under
+`offline-media`. Keep enough free space there and on each player for the
+selected titles. Clearing offline data on a player removes its downloaded
+videos and selections; it does not remove the server's prepared copies.
+
 ## Tube TV
 
 Open **Tube TV → Schedule** to make channels from your own library. Enable
