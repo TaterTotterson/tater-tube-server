@@ -45,7 +45,31 @@ func TestGameFolders(t *testing.T) {
 	if counts["nes"] != 2 || counts["snes"] != 1 || counts["n64"] != 1 || counts["gba"] != 1 {
 		t.Fatal(counts)
 	}
+	dashboard := (&Library{idx: idx}).Dashboard()
+	if dashboard.LibraryFiles != 7 || dashboard.LibraryBytes != 40 {
+		t.Fatalf("expected five game files and two BIOS files (40 bytes), got %d files and %d bytes",
+			dashboard.LibraryFiles, dashboard.LibraryBytes)
+	}
 }
+
+func TestLibraryStorageTotalsCountSharedArchiveOnce(t *testing.T) {
+	idx := &Index{
+		Settings: Settings{Root: "/games"},
+		files: map[string]entry{
+			"first":  {root: "/games", rel: "First.nes", file: File{Size: 100}},
+			"second": {root: "/games", rel: "Second.nes", file: File{Size: 200}},
+		},
+		cachedPaks: map[string]cachedPak{
+			"First.nes":  {Rel: "collection.tpak", Stored: 80},
+			"Second.nes": {Rel: "collection.tpak", Stored: 80},
+		},
+	}
+	files, bytes := idx.libraryStorageTotals()
+	if files != 1 || bytes != 80 {
+		t.Fatalf("expected one stored archive of 80 bytes, got %d files and %d bytes", files, bytes)
+	}
+}
+
 func TestGameBundleAndBoundaries(t *testing.T) {
 	root := t.TempDir()
 	fixture(t, root, "PSX/D.m3u", "disc/D.cue\n")

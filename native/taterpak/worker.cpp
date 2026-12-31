@@ -71,7 +71,9 @@ void info(const Index &ix) {
          << ",\"title\":" << quoted(m.title) << ",\"region\":" << quoted(m.region)
          << ",\"genre\":" << quoted(m.genre) << ",\"year\":" << quoted(m.year)
          << ",\"developer\":" << quoted(m.developer) << ",\"publisher\":" << quoted(m.publisher)
-         << ",\"description\":" << quoted(m.description) << ",\"writer\":" << quoted(a.writer)
+         << ",\"description\":" << quoted(m.description)
+         << ",\"nativeIDType\":" << quoted(m.native_id_type) << ",\"nativeID\":" << quoted(m.native_id)
+         << ",\"writer\":" << quoted(a.writer)
          << ",\"contentID\":" << quoted(a.content_id) << ",\"sourceBytes\":" << a.source_bytes
          << ",\"packedAt\":" << a.packed_at << "},\"members\":[";
     for (size_t i = 0; i < ix.rows.size(); i++) {
@@ -209,12 +211,12 @@ void run(int argc, char **argv) {
     string op = argv[1];
     if (op == "--version" && argc == 2) {
         init_codec();
-        cout << "TaterPak " << version << " worker (TPKX revisions 5 and " << revision << ")\n";
+        cout << "TaterPak " << version << " worker (TPKX revisions 5, 6 and " << revision << ")\n";
         return;
     }
-    if (op == "pack" && (argc == 5 || argc == 6 || argc == 14 || argc == 15)) {
+    if (op == "pack" && (argc == 5 || argc == 6 || argc == 14 || argc == 15 || argc == 16 || argc == 17)) {
         Options opts;
-        if (argc == 6 || argc == 15) {
+        if (argc == 6 || argc == 15 || argc == 17) {
             const auto value = argv[argc - 1];
             const auto end = value + strlen(value);
             auto parsed = from_chars(value, end, opts.block_size);
@@ -244,6 +246,10 @@ void run(int argc, char **argv) {
             m.developer = argv[11];
             m.publisher = argv[12];
             m.description = argv[13];
+            if (argc >= 16) {
+                m.native_id_type = argv[14];
+                m.native_id = argv[15];
+            }
             if (m.system == "switch") {
                 // Preserve all package bytes and use the padding hint for
                 // recognized NSPs.

@@ -26,14 +26,15 @@ const (
 var gamePlaybackSessionID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
 type gamePlaybackReport struct {
-	SessionID      string `json:"session_id"`
-	StartedAtMS    int64  `json:"started_at_ms"`
-	State          string `json:"state"`
-	GameID         string `json:"game_id"`
-	Title          string `json:"title"`
-	System         string `json:"system"`
-	ElapsedSeconds int64  `json:"elapsed_seconds"`
-	XboxTitleID    string `json:"xbox_title_id,omitempty"`
+	SessionID           string `json:"session_id"`
+	StartedAtMS         int64  `json:"started_at_ms"`
+	State               string `json:"state"`
+	GameID              string `json:"game_id"`
+	Title               string `json:"title"`
+	System              string `json:"system"`
+	ElapsedSeconds      int64  `json:"elapsed_seconds"`
+	XboxTitleID         string `json:"xbox_title_id,omitempty"`
+	SwitchApplicationID string `json:"switch_application_id,omitempty"`
 }
 
 func playbackSessionKey(player string, report gamePlaybackReport) string {
@@ -67,6 +68,35 @@ func (s *Server) resolveXbox360Playback(report *gamePlaybackReport) bool {
 	report.GameID = hex.EncodeToString(sum[:])
 	if report.Title == "" {
 		report.Title = "Xbox 360 " + upper
+	}
+	return true
+}
+
+func (s *Server) resolveSwitchPlayback(report *gamePlaybackReport) bool {
+	if report.SwitchApplicationID == "" {
+		return true
+	}
+	if report.System != "switch" || len(report.SwitchApplicationID) != 16 {
+		return false
+	}
+	applicationID, err := strconv.ParseUint(report.SwitchApplicationID, 16, 64)
+	if err != nil || applicationID == 0 {
+		return false
+	}
+	idx, dir := s.games.Snapshot()
+	if idx != nil && dir == s.gameDir() {
+		for _, game := range idx.Catalog.Games {
+			if id, ok := gamelibrary.SwitchBaseApplicationID(game); ok && id == applicationID {
+				report.GameID, report.Title = game.ID, game.Title
+				return true
+			}
+		}
+	}
+	upper := strings.ToUpper(report.SwitchApplicationID)
+	sum := sha256.Sum256([]byte("switch:" + upper))
+	report.GameID = hex.EncodeToString(sum[:])
+	if report.Title == "" {
+		report.Title = "Switch " + upper
 	}
 	return true
 }
@@ -192,7 +222,7 @@ func (s *Server) handleGamePlaybackReport(c *fiber.Ctx) error {
 	report.Title = strings.TrimSpace(report.Title)
 	report.System = strings.TrimSpace(report.System)
 	report.GameID = strings.ToLower(report.GameID)
-	if !s.resolveXbox360Playback(&report) || !report.valid() {
+	if !s.resolveXbox360Playback(&report) || !s.resolveSwitchPlayback(&report) || !report.valid() {
 		return RespondBadRequest(c, "Invalid game playback report", "")
 	}
 	if err := s.games.RecordPlayback(report.GameID, playbackSessionKey(player.ID, report), report.ElapsedSeconds); err != nil {

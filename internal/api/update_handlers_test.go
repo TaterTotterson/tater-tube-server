@@ -26,6 +26,24 @@ func TestIsDockerAvailable(t *testing.T) {
 	assert.NotPanics(t, func() { isDockerAvailable() })
 }
 
+func TestStableReleaseNewer(t *testing.T) {
+	for _, test := range []struct {
+		current string
+		latest  string
+		want    bool
+	}{
+		{"3.2.2", "v3.2.3", true},
+		{"3.2.2", "v3.2.2", false},
+		{"3.2.3", "v3.2.2", false},
+		{"3.2.3-rc.1", "v3.2.3", true},
+		{"unknown", "v3.2.3", false},
+	} {
+		if got := stableReleaseNewer(test.current, test.latest); got != test.want {
+			t.Errorf("stableReleaseNewer(%q, %q) = %t, want %t", test.current, test.latest, got, test.want)
+		}
+	}
+}
+
 // fakeUpdater is a test double implementing updater.Updater.
 type fakeUpdater struct {
 	canSelfUpdate bool

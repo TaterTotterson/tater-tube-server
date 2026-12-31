@@ -3,7 +3,9 @@ package gamelibrary
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"net/http"
@@ -68,6 +70,114 @@ func testPNG(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestSwitchCoverUsesBaseTitleID(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	base := "Switch/nsp/base/Example [01007EF00011E000][v0].nsp"
+	update := "Switch/nsp/updates/Example [01007EF00011E800][v65536].nsp"
+	fixture(t, root, base, "base")
+	fixture(t, root, update, "update")
+	cfg := Settings{Root: root, OnlineCovers: true, SaveCovers: true}
+	idx, err := Scan(cfg)
+	require.NoError(t, err)
+	require.Len(t, idx.covers, 1)
+	var game Game
+	for _, candidate := range idx.Catalog.Games {
+		if SwitchBaseGame(candidate) {
+			game = candidate
+		}
+	}
+	require.NotEmpty(t, game.Art)
+	require.True(t, strings.HasSuffix(game.Art, "-"+switchCoverVersion))
+	id := strings.SplitN(game.Art, "-", 2)[0]
+	require.Equal(t, "https://api.nlib.cc/nx/01007EF00011E000/icon/256", idx.covers[id].endpoint)
+
+	var jpegData bytes.Buffer
+	require.NoError(t, jpeg.Encode(&jpegData, image.NewRGBA(image.Rect(0, 0, 2, 2)), nil))
+	original := thumbnailClient
+	t.Cleanup(func() { thumbnailClient = original })
+	thumbnailClient = &http.Client{Transport: fixtureTransport(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "api.nlib.cc", r.URL.Host)
+		return coverResponse(jpegData.Bytes()), nil
+	})}
+	cover, _, err := idx.Cover(t.Context(), dir, id)
+	require.NoError(t, err)
+	defer cover.Close()
+	data, err := io.ReadAll(cover)
+	require.NoError(t, err)
+	_, err = png.Decode(bytes.NewReader(data))
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(root, "Switch", "Tater Tube", "covers", "nsp", "base", "Example [01007EF00011E000][v0].png"))
+	require.NoError(t, idx.readRecords(t.Context(), dir, nil, nil))
+	idx.saveCatalog(dir, idx.prepareCatalog())
+	restored := loadCatalog(dir, cfg)
+	require.NotNil(t, restored)
+	require.Equal(t, idx.covers[id].endpoint, restored.covers[id].endpoint)
+}
+
+func TestOriginalXboxCoverUsesTitleIDAndFilenameFallback(t *testing.T) {
+	idx := &Index{covers: map[string]coverSource{}}
+	game := Game{System: "xbox", Title: "Crimson Skies: High Road to Revenge", XboxTitleID: 0x4D530021}
+	rel := "Xbox/Crimson Skies - H.R.T.R (USA).cso"
+	idx.onlineCover(&game, "Xbox", rel)
+	id := strings.SplitN(game.Art, "-", 2)[0]
+	source := idx.covers[id]
+	require.Equal(t, xboxCoverVersion, source.version)
+	require.Equal(t, "https://raw.githubusercontent.com/xemu-project/xdb/main/titles/MS/033/cover_front.jpg", source.endpoint)
+	require.Contains(t, source.fallback, "Crimson%20Skies%20-%20H.R.T.R%20%28USA%29.png")
+	require.Equal(t, libretroCoverVersion, source.fallbackVersion)
+	require.Empty(t, xboxCoverURL(0xFFFF0002))
+
+	original := thumbnailClient
+	t.Cleanup(func() { thumbnailClient = original })
+	thumbnailClient = &http.Client{Transport: fixtureTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "raw.githubusercontent.com" && strings.Contains(r.URL.Path, "xemu-project") {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		}
+		return coverResponse(testPNG(t)), nil
+	})}
+	cover, _, err := idx.Cover(t.Context(), t.TempDir(), id)
+	require.NoError(t, err)
+	require.NoError(t, cover.Close())
+}
+
+func TestOriginalXboxScanMatchesAbbreviatedDiscByCertificate(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	const rel = "Xbox/Crimson Skies - H.R.T.R (USA).iso"
+	const sector = 2048
+	image := make([]byte, 36*sector)
+	header := image[32*sector:]
+	copy(header, "MICROSOFT*XBOX*MEDIA")
+	copy(header[2028:], "MICROSOFT*XBOX*MEDIA")
+	binary.LittleEndian.PutUint32(header[20:], 33)
+	binary.LittleEndian.PutUint32(header[24:], 32)
+	entry := image[33*sector:]
+	binary.LittleEndian.PutUint32(entry[4:], 34)
+	binary.LittleEndian.PutUint32(entry[8:], 0x200)
+	entry[13] = byte(len("default.xbe"))
+	copy(entry[14:], "default.xbe")
+	xbe := image[34*sector:]
+	copy(xbe, "XBEH")
+	binary.LittleEndian.PutUint32(xbe[0x104:], 0x10000)
+	binary.LittleEndian.PutUint32(xbe[0x118:], 0x10180)
+	binary.LittleEndian.PutUint32(xbe[0x188:], 0x4D530021)
+	fixture(t, root, rel, string(image))
+	cfg := Settings{Root: root, OnlineCovers: true}
+	idx, err := Scan(cfg)
+	require.NoError(t, err)
+	require.Len(t, idx.Catalog.Games, 1)
+	game := idx.Catalog.Games[0]
+	require.Equal(t, uint32(0x4D530021), game.XboxTitleID)
+	require.True(t, strings.HasSuffix(game.Art, "-"+xboxCoverVersion))
+	id := strings.SplitN(game.Art, "-", 2)[0]
+	require.Contains(t, idx.covers[id].endpoint, "/titles/MS/033/cover_front.jpg")
+	require.NoError(t, idx.readRecords(t.Context(), dir, nil, nil))
+	idx.saveCatalog(dir, idx.prepareCatalog())
+	require.NoError(t, os.Rename(filepath.Join(root, rel), filepath.Join(root, rel)+".offline"))
+	restored := loadCatalog(dir, cfg)
+	require.NotNil(t, restored)
+	require.Equal(t, idx.covers, restored.covers)
 }
 
 func coverResponse(data []byte) *http.Response {

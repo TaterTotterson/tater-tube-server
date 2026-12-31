@@ -14,6 +14,7 @@ import (
 	"github.com/TaterTotterson/tater-tube-server/internal/auth"
 	"github.com/TaterTotterson/tater-tube-server/internal/version"
 	"github.com/gofiber/fiber/v2"
+	"golang.org/x/mod/semver"
 )
 
 // insideContainer reports whether the current process is running inside a
@@ -55,6 +56,12 @@ type githubReleaseResponse struct {
 
 type githubCommitResponse struct {
 	SHA string `json:"sha"`
+}
+
+func stableReleaseNewer(current, latest string) bool {
+	current = "v" + strings.TrimPrefix(strings.TrimSpace(current), "v")
+	latest = "v" + strings.TrimPrefix(strings.TrimSpace(latest), "v")
+	return semver.IsValid(current) && semver.IsValid(latest) && semver.Compare(latest, current) > 0
 }
 
 // fetchLatestGitHubRelease retrieves the latest release tag and URL from GitHub.
@@ -112,7 +119,7 @@ func fetchLatestGitHubCommit(ctx context.Context) (string, error) {
 // handleGetUpdateStatus handles GET /api/system/update/status
 //
 //	@Summary		Get update status
-//	@Description	Checks Docker Hub for the latest available version and returns whether an update is available.
+//	@Description	Checks GitHub for the latest available version and returns whether an update is available.
 //	@Tags			System
 //	@Produce		json
 //	@Param			channel	query		string	false	"Release channel"	Enums(latest,dev)
@@ -146,9 +153,7 @@ func (s *Server) handleGetUpdateStatus(c *fiber.Ctx) error {
 		}
 		resp.LatestVersion = tag
 		resp.ReleaseURL = releaseURL
-		current := strings.TrimPrefix(version.Version, "v")
-		latest := strings.TrimPrefix(tag, "v")
-		resp.UpdateAvailable = current != latest
+		resp.UpdateAvailable = stableReleaseNewer(version.Version, tag)
 
 	case UpdateChannelDev:
 		sha, err := fetchLatestGitHubCommit(ctx)

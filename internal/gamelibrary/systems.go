@@ -18,6 +18,7 @@ var Systems = []System{
 	{"dreamcast", "Dreamcast", []string{"Dreamcast", "DC", "Sega Dreamcast", "Sega - Dreamcast", "SegaDreamcast"}, []string{"chd", "cdi", "gdi", "cue", "m3u"}},
 	{"neogeocd", "Neo Geo CD", []string{"Neo Geo CD", "neogeocd", "NeoGeo CD", "Neo-CD", "NeoCD", "NGCD", "SNK Neo Geo CD", "SNK - Neo Geo CD"}, []string{"cue", "chd"}},
 	{"nds", "Nintendo DS", []string{"Nintendo DS", "nds", "NintendoDS", "Nintendo - Nintendo DS", "DS"}, []string{"nds"}},
+	{"3ds", "Nintendo 3DS", []string{"Nintendo 3DS", "Nintendo - Nintendo 3DS", "3DS", "Citra", "Azahar"}, []string{"3ds", "cia", "cxi"}},
 	{"switch", "Nintendo Switch", []string{"Nintendo - Switch"}, []string{"nsp", "xci", "nsz", "xcz"}},
 	{"switch2", "Nintendo Switch 2", []string{"Nintendo - Switch 2"}, []string{"nup"}},
 	{"pcecd", "PC Engine CD", []string{"PC Engine CD", "pcecd", "PCE-CD", "PCEngineCD", "PC Engine CD-ROM2", "TurboGrafx-CD", "TurboGrafx CD", "TurboGrafxCD", "TGCD", "TG16CD", "NEC - PC Engine CD - TurboGrafx-CD"}, []string{"chd", "cue", "m3u"}},
@@ -61,6 +62,7 @@ var Systems = []System{
 	{"doom", "Doom", []string{"Doom", "DOOM", "PrBoom"}, []string{"wad", "iwad", "zip", "7z"}},
 	{"quake", "Quake", []string{"Quake", "TyrQuake"}, []string{"pak", "zip", "7z"}},
 	{"gamecube", "GameCube (ports)", []string{"GameCube", "Nintendo GameCube", "GC"}, []string{"iso", "gcm", "ciso", "gcz", "nfs", "rvz", "wbfs", "wia", "tgc"}},
+	{"wii", "Wii", []string{"Nintendo Wii", "Nintendo - Wii"}, []string{"iso", "wbfs", "rvz", "wia", "gcz", "ciso"}},
 	{"xbox", "Xbox", []string{"Xbox Original", "Original Xbox", "Microsoft Xbox", "Xbox (ports)", "Stellar NetISO"}, []string{"iso", "xiso", "cso", "cci"}},
 	{"xbox360", "Xbox 360", []string{"Microsoft Xbox 360", "X360"}, []string{"iso"}},
 }

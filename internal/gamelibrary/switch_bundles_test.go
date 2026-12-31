@@ -23,6 +23,11 @@ func TestSwitchInstallBundleMatchesFoldersAndLatestVersions(t *testing.T) {
 	}}}
 	require.True(t, SwitchBaseGame(idx.Catalog.Games[0]))
 	require.False(t, SwitchBaseGame(idx.Catalog.Games[1]))
+	baseID, found := SwitchBaseApplicationID(idx.Catalog.Games[0])
+	require.True(t, found)
+	require.Equal(t, uint64(0x0100D870045B6000), baseID)
+	_, found = SwitchBaseApplicationID(idx.Catalog.Games[1])
+	require.False(t, found)
 	bundle, ok := idx.SwitchInstallBundle("base")
 	require.True(t, ok)
 	require.Equal(t, uint64(0x0100D870045B6000), bundle.ApplicationID)

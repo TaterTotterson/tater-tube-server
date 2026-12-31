@@ -158,7 +158,7 @@ func loadCatalog(dir string, cfg Settings) *Index {
 			}
 		}
 		idx.games[g.ID] = g
-		if strings.HasSuffix(g.Art, "-"+libretroCoverVersion) || strings.HasSuffix(g.Art, "-"+xbox360CoverVersion) {
+		if strings.HasSuffix(g.Art, "-"+libretroCoverVersion) || strings.HasSuffix(g.Art, "-"+xbox360CoverVersion) || strings.HasSuffix(g.Art, "-"+switchCoverVersion) || strings.HasSuffix(g.Art, "-"+xboxCoverVersion) || strings.HasSuffix(g.Art, "-"+threeDSCoverVersion) || strings.HasSuffix(g.Art, "-"+gameTDBCoverVersion) {
 			rel := idx.files[g.Files[0].ID].rel
 			systemDir := path.Dir(rel)
 			if g.Folder != "" {
@@ -177,5 +177,6 @@ func loadCatalog(dir string, cfg Settings) *Index {
 	if idx.readRecords(context.Background(), dir, nil, s.Imports) != nil || idx.managed.revision != s.PackingRevision {
 		return nil
 	}
+	idx.libraryFiles, idx.libraryBytes = idx.libraryStorageTotals()
 	return idx
 }

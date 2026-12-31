@@ -79,6 +79,7 @@ type Member struct {
 type Metadata struct {
 	System, SystemName, Title, Region              string
 	Year, Genre, Developer, Publisher, Description string
+	NativeIDType, NativeID                         string
 	ContentID, Writer                              string
 	SourceBytes, PackedAt                          int64
 }

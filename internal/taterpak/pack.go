@@ -150,7 +150,8 @@ func pack(ctx context.Context, root string, files []string, out *os.Root, option
 	}
 	mode, blockBytes := options.PackingProfile(system)
 	args := []string{"pack", mode, src, dst, meta.System, meta.SystemName, meta.Title, meta.Region,
-		meta.Year, meta.Genre, meta.Developer, meta.Publisher, meta.Description}
+		meta.Year, meta.Genre, meta.Developer, meta.Publisher, meta.Description,
+		meta.NativeIDType, meta.NativeID}
 	if blockBytes != blockSize {
 		args = append(args, strconv.FormatInt(blockBytes, 10))
 	}

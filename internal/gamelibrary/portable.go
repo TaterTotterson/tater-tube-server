@@ -1,6 +1,8 @@
 package gamelibrary
 
 import (
+	"fmt"
+	"path"
 	"strings"
 	"unicode"
 
@@ -18,6 +20,19 @@ func packMetadata(g Game) taterpak.Metadata {
 		switch g.System {
 		case "nes", "snes", "xbox":
 			m.SystemName = "" // let the writer expand the UI label
+		}
+	}
+	if g.NativeIDType != "" && g.NativeID != "" {
+		m.NativeIDType, m.NativeID = g.NativeIDType, g.NativeID
+	}
+	if (g.System == "xbox" || g.System == "xbox360") && g.XboxTitleID != 0 {
+		m.NativeIDType, m.NativeID = "title_id", fmt.Sprintf("%08X", g.XboxTitleID)
+	} else if g.System == "switch" {
+		for _, file := range g.Files {
+			if id, _, ok := switchFilename(path.Base(file.Name)); ok {
+				m.NativeIDType, m.NativeID = "title_id", fmt.Sprintf("%016X", id)
+				break
+			}
 		}
 	}
 	return m

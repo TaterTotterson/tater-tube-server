@@ -180,6 +180,7 @@ func (idx *Index) packXbox360ISO(ctx context.Context, dir string, game Game, pri
 	if err != nil {
 		return fmt.Errorf("invalid GoD output: %w", err)
 	}
+	game.XboxTitleID = pkg.titleID
 	stem := strings.TrimSuffix(path.Base(sourceRel), path.Ext(sourceRel))
 	base := path.Join(path.Dir(sourceRel), stem+" ["+fmt.Sprintf("%08X", pkg.titleID)+"]")
 	toLibrary := func(rel string) string {

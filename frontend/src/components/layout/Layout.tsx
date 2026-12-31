@@ -124,6 +124,7 @@ export function Layout({ workspace }: { workspace: Workspace }) {
 			<Sidebar
 				processor={processor}
 				manage={manage}
+				version={version}
 				collapsed={collapsed}
 				onToggleCollapsed={() => {
 					localStorage.setItem("tater-sidebar-collapsed", String(!collapsed));

@@ -39,6 +39,45 @@ type Layout struct {
 	cso     *csoIndex
 }
 
+// TitleID reads the game certificate from the disc's root executable.
+// Certificate addresses are virtual addresses relative to the XBE base.
+func (l *Layout) TitleID(source io.ReaderAt) (uint32, error) {
+	if l.cso != nil {
+		source = csoReader{source, l.cso}
+	}
+	for _, file := range l.entries {
+		if !strings.EqualFold(file.Path, "default.xbe") || file.Directory {
+			continue
+		}
+		const headerSize = 0x11c
+		var header [headerSize]byte
+		if file.Size < headerSize {
+			return 0, ErrUnsupported
+		}
+		if _, err := source.ReadAt(header[:], file.imageOffset); err != nil {
+			return 0, err
+		}
+		if string(header[:4]) != "XBEH" {
+			return 0, ErrUnsupported
+		}
+		base := binary.LittleEndian.Uint32(header[0x104:])
+		certificate := binary.LittleEndian.Uint32(header[0x118:])
+		if certificate < base {
+			return 0, ErrUnsupported
+		}
+		offset := uint64(certificate-base) + 8
+		if offset+4 > uint64(file.Size) || offset > 1<<20 {
+			return 0, ErrUnsupported
+		}
+		var title [4]byte
+		if _, err := source.ReadAt(title[:], file.imageOffset+int64(offset)); err != nil {
+			return 0, err
+		}
+		return binary.LittleEndian.Uint32(title[:]), nil
+	}
+	return 0, ErrUnsupported
+}
+
 func Parse(source io.ReaderAt, size int64) (*Layout, error) {
 	if size < 24 || size > maxImageSize {
 		return nil, ErrUnsupported

@@ -67,6 +67,8 @@ type Dashboard struct {
 	Folders         []Folder        `json:"folders"`
 	Systems         []System        `json:"systems"`
 	Games           int             `json:"games"`
+	LibraryFiles    int             `json:"libraryFiles"`
+	LibraryBytes    int64           `json:"libraryBytes"`
 	BIOS            int             `json:"biosCount"`
 	Skipped         int             `json:"skipped"`
 	Scanned         time.Time       `json:"scanned"`
@@ -100,6 +102,7 @@ func (l *Library) Dashboard() Dashboard {
 		d.Covers.Downloading = batch != nil
 		d.Folders = idx.Folders
 		d.Games = len(idx.Catalog.Games)
+		d.LibraryFiles, d.LibraryBytes = idx.libraryFiles, idx.libraryBytes
 		d.Skipped = idx.Skipped
 		d.Scanned = idx.Scanned
 		for _, files := range idx.Catalog.BIOS {
@@ -107,6 +110,31 @@ func (l *Library) Dashboard() Dashboard {
 		}
 	}
 	return d
+}
+
+// Count stored source files once. A TaterPak can expose several playable
+// members in the catalog but occupies one archive on disk.
+func (idx *Index) libraryStorageTotals() (int, int64) {
+	seen := make(map[string]bool, len(idx.files))
+	files, bytes := 0, int64(0)
+	for _, entry := range idx.files {
+		rel, size := entry.rel, entry.file.Size
+		if entry.root == idx.Settings.Root {
+			if archive := idx.packed[entry.rel]; archive != nil {
+				rel, size = archive.Rel, archive.Source.Size()
+			} else if cached := idx.cachedPaks[entry.rel]; cached.Rel != "" {
+				rel, size = cached.Rel, cached.Stored
+			}
+		}
+		key := entry.root + "\x00" + rel
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		files++
+		bytes += size
+	}
+	return files, bytes
 }
 func (l *Library) Snapshot() (*Index, string) {
 	l.mu.Lock()

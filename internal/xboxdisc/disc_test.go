@@ -94,6 +94,29 @@ func TestDiscManifestAndResume(t *testing.T) {
 	}
 }
 
+func TestDiscTitleIDFromCertificate(t *testing.T) {
+	img := testDisc()
+	// The certificate address is virtual; its title ID sits eight bytes in.
+	testEntry(img[33*sectorSize:], 8, 14, 34, 0x200, false, "default.xbe")
+	xbe := img[34*sectorSize:]
+	binary.LittleEndian.PutUint32(xbe[0x104:], 0x10000)
+	binary.LittleEndian.PutUint32(xbe[0x118:], 0x10180)
+	binary.LittleEndian.PutUint32(xbe[0x188:], 0x4D530021)
+	for _, data := range [][]byte{img, testCSO(t, img)} {
+		source := bytes.NewReader(data)
+		layout, err := Parse(source, source.Size())
+		require.NoError(t, err)
+		id, err := layout.TitleID(source)
+		require.NoError(t, err)
+		require.Equal(t, uint32(0x4D530021), id)
+	}
+	binary.LittleEndian.PutUint32(xbe[0x118:], 0xFFFFFFFF)
+	layout, err := Parse(bytes.NewReader(img), int64(len(img)))
+	require.NoError(t, err)
+	_, err = layout.TitleID(bytes.NewReader(img))
+	require.ErrorIs(t, err, ErrUnsupported)
+}
+
 func TestDiscRejectsInvalidDirectory(t *testing.T) {
 	img := testDisc()
 	testEntry(img[35*sectorSize:], 0, 0, 36, 4, false, "..")

@@ -1593,6 +1593,8 @@ export interface GameDashboard {
 	failure: string;
 	scanned: string;
 	games: number;
+	libraryFiles: number;
+	libraryBytes: number;
 	biosCount: number;
 	skipped: number;
 	folders: { path: string; match: string; count: number }[] | null;

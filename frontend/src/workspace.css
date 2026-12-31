@@ -293,15 +293,34 @@
 .tube-storage {
 	display: grid;
 	gap: 4px;
-	border-top: 1px solid var(--tube-line);
-	padding: 15px 11px 10px;
+	padding: 14px 11px 10px;
 	font-size: 12px;
 	color: var(--tube-dim);
 }
 .tube-storage strong {
 	color: var(--color-base-content);
 }
-.rail-compact .workspace-rail :is(h2, span, .tube-storage),
+.tube-rail-status {
+	border-top: 1px solid var(--tube-line);
+}
+.tube-server-version {
+	padding: 6px 11px 4px;
+	font-size: 11px;
+	color: var(--tube-dim);
+}
+.tube-update-notice {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 11px 12px;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--color-warning);
+}
+.tube-update-notice svg {
+	flex: none;
+}
+.rail-compact .workspace-rail :is(h2, span, .tube-rail-status),
 .tube-mobile {
 	display: none;
 }

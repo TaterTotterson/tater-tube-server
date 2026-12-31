@@ -84,8 +84,28 @@ the ROM's base name beside the game or in `images`, `covers`, `boxart` or
 the filename. Online lookup uses the Xbox 360 package's Title ID to find
 a cover in [x360db](https://github.com/xenia-manager/x360db/blob/main/docs/USAGE.md#artwork-urls).
 It tries x360db's GitHub Pages endpoint first and raw GitHub if that fails.
+[Original Xbox covers](https://github.com/xemu-project/xdb) use the title ID
+inside each disc's `default.xbe` to match full game names, even when a disc
+filename is abbreviated. If the disc has no usable title ID or database
+cover, the server tries the filename-based lookup. Older TPAKs do not
+store the original Xbox title ID, so add a local cover for an abbreviated
+older TPAK that cannot match by filename. Newly packed TPAKs store a native
+platform ID when one is available, including Xbox and Xbox 360 title IDs,
+3DS title IDs, DS and GBA game codes, and GameCube and Wii disc IDs.
+[GameCube and Wii covers](https://www.gametdb.com/Wii/Downloads) use the
+verified disc ID from a plain ISO or GCM, or from a new TPAK. If GameTDB has
+no matching cover, the server tries the filename-based Libretro lookup.
+[3DS icons](https://api.nlib.cc/ctr) use the title ID in a plain `.3ds`,
+`.cxi` or `.cia` file, or in a new TPAK. Libretro box art is the fallback.
+Compressed disc formats without a readable native ID still use filename
+matching. DS and GBA keep filename-based cover matching, while their verified
+game codes remain available in game metadata and new TPAKs.
+[Switch game icons](https://github.com/ghost-land/Nlib-API#nintendo-switch-endpoints-nx)
+are matched by the base NSP's title ID, so updates and DLC do not appear as
+separate games or receive separate covers.
 [Libretro box art lookup](https://docs.libretro.com/guides/roms-playlists-thumbnails/)
-uses the system and filename stem for other supported platforms.
+uses the system and filename stem for other supported platforms. Local artwork
+always takes priority over these online sources.
 
 In **Game library → Scanning & covers**, turn on **Look up missing box art online** and
 **Download missing covers and save them with your ROMs**, then select

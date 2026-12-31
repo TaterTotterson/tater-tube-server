@@ -95,17 +95,19 @@ bool paired(const string &first, const string &second) {
 Index parse(istream &src, const Path &path) {
     auto head = read(src, header_size);
     require(view(head).substr(0, 4) == "TPKX", "Expected an experimental TPKX archive");
-    if (head[4] != fixed_block_revision && head[4] != revision)
+    if (head[4] != fixed_block_revision && head[4] != 6 && head[4] != revision)
         throw runtime_error("Unsupported TPKX revision " + to_string(head[4]) +
-                            " (expected 5 or " + to_string(revision) + ")");
+                            " (expected 5, 6 or " + to_string(revision) + ")");
     auto count = le(&head[6], 2), length = le(&head[8]);
     require((head[5] == 32 || head[5] == 64) && (count == 1 || count == 2) && length <= index_limit,
             "Bad TPKX header");
     Index ix;
-    if (head[4] == revision) {
+    if (head[4] >= 6) {
         auto geometry = read(src, block_size_field);
         auto size = le(geometry.data());
-        require(head[5] == 32 && size > block && valid_block_size(size), "Invalid TPKX block size or width");
+        require((head[4] == 6 ? (head[5] == 32 && size > block) :
+                (size == block || head[5] == 32)) && valid_block_size(size),
+                "Invalid TPKX block size or width");
         ix.info.block_size = uint32_t(size);
         head.insert(head.end(), geometry.begin(), geometry.end());
     }
@@ -718,14 +720,15 @@ Candidate encode(const Path &path, const Path &dest, const Layout &layout, const
     return candidate;
 }
 
-void write_archive(const Path &path, const Bytes &index, const Paths &payloads, const Options &opts) {
+void write_archive(const Path &path, const Bytes &index, const Paths &payloads, const Options &opts,
+                   bool extended_metadata) {
     Bytes header;
     append(header, "TPKX");
-    header.push_back(opts.block_size == block ? fixed_block_revision : revision);
+    header.push_back(!extended_metadata ? (opts.block_size == block ? fixed_block_revision : 6) : revision);
     header.push_back(opts.wide ? 64 : 32);
     append(header, payloads.size(), 2);
     append(header, index.size());
-    if (opts.block_size != block)
+    if (opts.block_size != block || extended_metadata)
         append(header, opts.block_size, block_size_field);
     header.insert(header.end(), index.begin(), index.end());
     auto d = digest(header);
@@ -766,6 +769,7 @@ Archive pack_one(const Paths &inputs, const Path &target, const Options &opts, P
     Paths payloads;
     uint64_t base = 0, source_bytes = 0;
     Bytes extra;
+    bool extended_metadata = false;
     Path cue;
     auto notify = [&](string_view phase, uint64_t done = 0, uint64_t total = 0) {
         if (progress)
@@ -819,6 +823,9 @@ Archive pack_one(const Paths &inputs, const Path &target, const Options &opts, P
         if (extra.empty()) {
             auto metadata = opts.metadata;
             identify_metadata(metadata, cci ? fs::u8path(filename) : file, layout.profile);
+            if (metadata.native_id.empty() && original != file)
+                identify_native_id(metadata, original);
+            extended_metadata = !metadata.native_id.empty();
             extra = portable_index(metadata, members, source_bytes, uint64_t(time(nullptr)));
         }
         auto size = layout.size;
@@ -842,7 +849,7 @@ Archive pack_one(const Paths &inputs, const Path &target, const Options &opts, P
         auto prefix = [&](const Layout &l) -> size_t {
             if (!single)
                 return 0;
-            auto header_bytes = header_size + (opts.block_size == block ? 0 : block_size_field);
+            auto header_bytes = header_size + (opts.block_size == block && !extended_metadata ? 0 : block_size_field);
             return header_bytes + entry_size + filename.size() + l.profile.size() + 32 + extra.size() +
                    8 * ((l.size + opts.block_size - 1) / opts.block_size) + switch_sections.size();
         };
@@ -884,7 +891,7 @@ Archive pack_one(const Paths &inputs, const Path &target, const Options &opts, P
     notify("verifying");
     auto pending = single ? payloads.front() : stage.path / "archive";
     index.insert(index.end(), extra.begin(), extra.end());
-    write_archive(pending, index, payloads, opts);
+    write_archive(pending, index, payloads, opts, extended_metadata);
     scratch.reset(); // Release transformation files before independent verification.
     auto info = restore(pending, parallelism(opts.threads));
     info.path = target;

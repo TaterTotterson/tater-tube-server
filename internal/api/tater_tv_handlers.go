@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TaterTotterson/tater-tube-server/internal/config"
@@ -141,6 +142,9 @@ const (
 var (
 	taterTVGuideMu    sync.Mutex
 	taterTVGuideCache *taterTVGuideCacheEntry
+	// An immutable copy lets browse requests use the current guide while the
+	// planner holds taterTVGuideMu to extend future programming.
+	taterTVGuideSnapshot atomic.Pointer[taterTVGuideCacheEntry]
 )
 
 func (s *Server) handleTaterTVLineup(c *fiber.Ctx) error {
@@ -153,15 +157,18 @@ func (s *Server) handleTaterTVLineup(c *fiber.Ctx) error {
 	}
 	baseURL := resolveBaseURL(c, "")
 	now := time.Now()
-	guide, err := taterTVEnsureGuide(cfg, baseURL, now)
+	guide, err := taterTVBrowseGuide(cfg, baseURL, now)
 	if err != nil {
 		return RespondServiceUnavailable(c, "Failed to build TV lineup", err.Error())
 	}
-	channels := taterTVPersonalizeChannels(guide.Channels, baseURL, playerToken)
+	var channels []taterTVChannel
 	if taterTVLineupSummaryRequested(c) {
 		channels = taterTVPersonalizeChannelSummaries(guide.Channels, baseURL, playerToken)
-	} else if strings.EqualFold(strings.TrimSpace(c.Query("window")), "player") {
-		channels = taterTVPlayerGuideWindow(channels, guide.StartedAt, now)
+	} else {
+		channels = taterTVPersonalizeChannels(guide.Channels, baseURL, playerToken)
+		if strings.EqualFold(strings.TrimSpace(c.Query("window")), "player") {
+			channels = taterTVPlayerGuideWindow(channels, guide.StartedAt, now)
+		}
 	}
 	for index := range channels {
 		enabled := channels[index].LogoURL != "" && taterTVChannelLogoEnabled(cfg, channels[index])
@@ -248,7 +255,7 @@ func (s *Server) handleTubeTVGuide(c *fiber.Ctx) error {
 			RefillThresholdHours: int(taterTVGuideRefillThreshold / time.Hour),
 		})
 	}
-	guide, err := taterTVEnsureGuide(cfg, resolveBaseURL(c, ""), time.Now())
+	guide, err := taterTVBrowseGuide(cfg, resolveBaseURL(c, ""), time.Now())
 	if err != nil {
 		return RespondServiceUnavailable(c, "Failed to build TV guide", err.Error())
 	}
@@ -1875,10 +1882,12 @@ func taterTVEnsureGuide(cfg *config.Config, baseURL string, now time.Time) (tate
 	fingerprint := taterTVGuideFingerprint(cfg)
 	if taterTVGuideCache != nil && taterTVGuideCache.Fingerprint != "" && taterTVGuideCache.Fingerprint != fingerprint {
 		taterTVGuideCache = nil
+		taterTVGuideSnapshot.Store(nil)
 	}
 	if taterTVGuideCache == nil {
 		if cached, ok := taterTVLoadGuideCache(cfg, fingerprint); ok {
 			taterTVGuideCache = cached
+			taterTVPublishGuide(*cached)
 			slog.Info("Loaded Tube TV guide cache",
 				"channels", len(cached.Channels),
 				"started_at", cached.StartedAt,
@@ -1890,6 +1899,7 @@ func taterTVEnsureGuide(cfg *config.Config, baseURL string, now time.Time) (tate
 			"started_at", taterTVGuideCache.StartedAt,
 			"server_now", now)
 		taterTVGuideCache = nil
+		taterTVGuideSnapshot.Store(nil)
 		taterTVDeleteGuideCache(cfg)
 	}
 	if taterTVGuideNeedsRefresh(taterTVGuideCache, now) {
@@ -1942,12 +1952,44 @@ func taterTVEnsureGuide(cfg *config.Config, baseURL string, now time.Time) (tate
 		}
 		entry = taterTVSanitizeGuide(entry)
 		taterTVGuideCache = &entry
+		taterTVPublishGuide(entry)
 		taterTVSaveGuideCache(cfg, entry)
 		if len(entry.Channels) == 0 {
 			slog.Warn("Tube TV guide refresh produced no channels; the planner will retry", "retry_in", taterTVGuideRetryInterval)
 		}
 	}
 	return taterTVCloneGuide(*taterTVGuideCache), nil
+}
+
+func taterTVPublishGuide(entry taterTVGuideCacheEntry) {
+	snapshot := taterTVCloneGuide(entry)
+	taterTVGuideSnapshot.Store(&snapshot)
+}
+
+// Browse requests need channel information, not a freshly extended planning
+// horizon. The planner refreshes in the background, so keep serving its last
+// usable guide without waiting on the guide-generation lock.
+func taterTVBrowseGuide(cfg *config.Config, baseURL string, now time.Time) (taterTVGuideCacheEntry, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	fingerprint := taterTVGuideFingerprint(cfg)
+	if snapshot := taterTVGuideSnapshot.Load(); snapshot != nil &&
+		snapshot.Fingerprint == fingerprint &&
+		!taterTVGuideStartsInFuture(snapshot, now) &&
+		now.Before(snapshot.PlannedUntil) && len(snapshot.Channels) > 0 {
+		// Browse handlers only read the guide, then personalize into new rows.
+		// Copying the full twelve-hour schedule for a summary list is unnecessary.
+		return *snapshot, nil
+	}
+	// On startup, the planner may still be scanning the library. The persisted
+	// guide is usable without taking its generation lock or rebuilding it.
+	if cached, ok := taterTVLoadGuideCache(cfg, fingerprint); ok &&
+		!taterTVGuideStartsInFuture(cached, now) &&
+		now.Before(cached.PlannedUntil) && len(cached.Channels) > 0 {
+		return taterTVCloneGuide(*cached), nil
+	}
+	return taterTVEnsureGuide(cfg, baseURL, now)
 }
 
 func taterTVGuideNeedsRefresh(entry *taterTVGuideCacheEntry, now time.Time) bool {
@@ -1974,6 +2016,11 @@ func taterTVGuideStartsInFuture(entry *taterTVGuideCacheEntry, now time.Time) bo
 // taterTVCachedGuide returns the last guide immediately. Player home uses this
 // path so a library scan or guide refresh can never hold up the whole home page.
 func taterTVCachedGuide(cfg *config.Config) (taterTVGuideCacheEntry, bool) {
+	if snapshot := taterTVGuideSnapshot.Load(); snapshot != nil &&
+		snapshot.Fingerprint == taterTVGuideFingerprint(cfg) &&
+		!taterTVGuideStartsInFuture(snapshot, time.Now()) && len(snapshot.Channels) > 0 {
+		return taterTVCloneGuide(*snapshot), true
+	}
 	if !taterTVGuideMu.TryLock() {
 		return taterTVGuideCacheEntry{}, false
 	}
@@ -2000,6 +2047,7 @@ func taterTVCachedGuide(cfg *config.Config) (taterTVGuideCacheEntry, bool) {
 	if len(taterTVGuideCache.Channels) == 0 {
 		return taterTVGuideCacheEntry{}, false
 	}
+	taterTVPublishGuide(*taterTVGuideCache)
 	return taterTVCloneGuide(*taterTVGuideCache), true
 }
 
@@ -2007,6 +2055,7 @@ func taterTVResetGuide() {
 	taterTVGuideMu.Lock()
 	defer taterTVGuideMu.Unlock()
 	taterTVGuideCache = nil
+	taterTVGuideSnapshot.Store(nil)
 }
 
 func taterTVResetGuideForConfig(cfg *config.Config) {

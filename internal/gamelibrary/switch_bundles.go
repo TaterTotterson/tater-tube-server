@@ -92,6 +92,20 @@ func SwitchBaseGame(game Game) bool {
 	return false
 }
 
+// SwitchBaseApplicationID returns the application ID in a base NSP filename.
+// The console still validates the package's CNMT when installing it.
+func SwitchBaseApplicationID(game Game) (uint64, bool) {
+	if !SwitchBaseGame(game) {
+		return 0, false
+	}
+	for _, file := range game.Files {
+		if id, _, ok := switchFilename(file.Name); ok && id&0xfff == 0 {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
 // SwitchInstallBundle selects the newest update and every matching DLC from
 // the same indexed library. It never accepts a client-supplied filesystem path.
 func (idx *Index) SwitchInstallBundle(baseFileID string) (SwitchBundle, bool) {

@@ -33,6 +33,7 @@ var coverSystems = map[string]string{
 	"dreamcast":  "Sega_-_Dreamcast",
 	"neogeocd":   "SNK_-_Neo_Geo_CD",
 	"nds":        "Nintendo_-_Nintendo_DS",
+	"3ds":        "Nintendo_-_Nintendo_3DS",
 	"pcecd":      "NEC_-_PC_Engine_CD_-_TurboGrafx-CD",
 	"pcfx":       "NEC_-_PC-FX",
 	"saturn":     "Sega_-_Saturn",
@@ -41,7 +42,7 @@ var coverSystems = map[string]string{
 	"3do":        "The_3DO_Company_-_3DO",
 	"nes":        "Nintendo_-_Nintendo_Entertainment_System", "snes": "Nintendo_-_Super_Nintendo_Entertainment_System",
 	"n64": "Nintendo_-_Nintendo_64", "gb": "Nintendo_-_Game_Boy", "gba": "Nintendo_-_Game_Boy_Advance",
-	"gbc": "Nintendo_-_Game_Boy_Color", "gamecube": "Nintendo_-_GameCube", "virtualboy": "Nintendo_-_Virtual_Boy",
+	"gbc": "Nintendo_-_Game_Boy_Color", "gamecube": "Nintendo_-_GameCube", "wii": "Nintendo_-_Wii", "virtualboy": "Nintendo_-_Virtual_Boy",
 	"pokemonmini": "Nintendo_-_Pokemon_Mini", "psx": "Sony_-_PlayStation", "genesis": "Sega_-_Mega_Drive_-_Genesis",
 	"gamegear": "Sega_-_Game_Gear", "sms": "Sega_-_Master_System_-_Mark_III", "sega32x": "Sega_-_32X",
 	"segacd": "Sega_-_Mega-CD_-_Sega_CD", "sg1000": "Sega_-_SG-1000", "lynx": "Atari_-_Lynx",
@@ -57,10 +58,14 @@ const (
 	maxCoverDimension    = 4096
 	libretroCoverVersion = "libretro1"
 	xbox360CoverVersion  = "x360db1"
+	switchCoverVersion   = "nlib1"
+	xboxCoverVersion     = "xdb1"
+	threeDSCoverVersion  = "nlib3ds1"
+	gameTDBCoverVersion  = "gametdb1"
 )
 
 type coverSource struct {
-	endpoint, fallback, version, title string
+	endpoint, fallback, version, fallbackVersion, title string
 	// A single cover can serve several games in different folders.
 	targets []coverTarget
 }
@@ -76,8 +81,59 @@ func coverPath(systemDir, rom string) string {
 	return path.Join(systemDir, "Tater Tube", "covers", strings.TrimSuffix(name, path.Ext(name))+".png")
 }
 
+func libretroCoverURL(system, rel string) string {
+	repo := coverSystems[system]
+	base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+	if repo == "" || base == "" {
+		return ""
+	}
+	title := strings.NewReplacer("&", "_", "*", "_", ":", "_", "<", "_", ">", "_", "?", "_", "|", "_").Replace(base)
+	return "https://raw.githubusercontent.com/libretro-thumbnails/" + repo + "/master/Named_Boxarts/" + url.PathEscape(title+".png")
+}
+
+func gameTDBCoverURL(game Game) string {
+	if (game.System != "gamecube" && game.System != "wii") || game.NativeIDType != "disc_id" || len(game.NativeID) != 6 {
+		return ""
+	}
+	for _, ch := range game.NativeID {
+		if !((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) {
+			return ""
+		}
+	}
+	region := "EN"
+	switch game.NativeID[3] {
+	case 'E':
+		region = "US"
+	case 'J':
+		region = "JA"
+	case 'K':
+		region = "KO"
+	case 'D':
+		region = "DE"
+	case 'F':
+		region = "FR"
+	case 'I':
+		region = "IT"
+	case 'S':
+		region = "ES"
+	}
+	return "https://art.gametdb.com/wii/cover/" + region + "/" + game.NativeID + ".png"
+}
+
+func threeDSCoverURL(game Game) string {
+	if game.System != "3ds" || game.NativeIDType != "title_id" || len(game.NativeID) != 16 {
+		return ""
+	}
+	for _, ch := range game.NativeID {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'F')) {
+			return ""
+		}
+	}
+	return "https://api.nlib.cc/ctr/" + game.NativeID + "/icon"
+}
+
 func (idx *Index) onlineCover(game *Game, systemDir, rel string) {
-	var endpoint, fallback, version string
+	var endpoint, fallback, version, fallbackVersion string
 	if game.System == "xbox360" {
 		if game.XboxTitleID == 0 {
 			return
@@ -86,15 +142,49 @@ func (idx *Index) onlineCover(game *Game, systemDir, rel string) {
 		endpoint = "https://xenia-manager.github.io/x360db/" + art
 		fallback = "https://raw.githubusercontent.com/xenia-manager/x360db/main/" + art
 		version = xbox360CoverVersion
-	} else {
-		repo := coverSystems[game.System]
-		base := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
-		if repo == "" || base == "" {
+	} else if game.System == "switch" {
+		applicationID, ok := SwitchBaseApplicationID(*game)
+		if !ok {
 			return
 		}
-		title := strings.NewReplacer("&", "_", "*", "_", ":", "_", "<", "_", ">", "_", "?", "_", "|", "_").Replace(base)
-		endpoint = "https://raw.githubusercontent.com/libretro-thumbnails/" + repo + "/master/Named_Boxarts/" + url.PathEscape(title+".png")
+		endpoint = fmt.Sprintf("https://api.nlib.cc/nx/%016X/icon/256", applicationID)
+		version = switchCoverVersion
+	} else if game.System == "xbox" {
+		endpoint = xboxCoverURL(game.XboxTitleID)
+		if endpoint != "" {
+			fallback = libretroCoverURL(game.System, rel)
+			fallbackVersion = libretroCoverVersion
+			version = xboxCoverVersion
+		} else {
+			endpoint = libretroCoverURL(game.System, rel)
+			version = libretroCoverVersion
+		}
+	} else if game.System == "gamecube" || game.System == "wii" {
+		endpoint = gameTDBCoverURL(*game)
+		if endpoint != "" {
+			fallback = libretroCoverURL(game.System, rel)
+			fallbackVersion = libretroCoverVersion
+			version = gameTDBCoverVersion
+		} else {
+			endpoint = libretroCoverURL(game.System, rel)
+			version = libretroCoverVersion
+		}
+	} else if game.System == "3ds" {
+		endpoint = threeDSCoverURL(*game)
+		if endpoint != "" {
+			fallback = libretroCoverURL(game.System, rel)
+			fallbackVersion = libretroCoverVersion
+			version = threeDSCoverVersion
+		} else {
+			endpoint = libretroCoverURL(game.System, rel)
+			version = libretroCoverVersion
+		}
+	} else {
+		endpoint = libretroCoverURL(game.System, rel)
 		version = libretroCoverVersion
+	}
+	if endpoint == "" {
+		return
 	}
 	source := rel
 	if archive := idx.packed[rel]; archive != nil {
@@ -104,7 +194,7 @@ func (idx *Index) onlineCover(game *Game, systemDir, rel string) {
 	}
 	id := hash(endpoint)
 	src := idx.covers[id]
-	src.endpoint, src.fallback, src.version, src.title = endpoint, fallback, version, game.Title
+	src.endpoint, src.fallback, src.version, src.fallbackVersion, src.title = endpoint, fallback, version, fallbackVersion, game.Title
 	src.targets = append(src.targets, coverTarget{source, coverPath(systemDir, rel)})
 	idx.artwork.stats.Eligible++
 	idx.covers[id] = src
@@ -204,7 +294,11 @@ func (idx *Index) coverData(ctx context.Context, dir, id string, src coverSource
 	defer func() { <-thumbnailSlots }()
 	data, err := downloadCover(ctx, src.endpoint, src.version)
 	if err != nil && src.fallback != "" && ctx.Err() == nil {
-		fallbackData, fallbackErr := downloadCover(ctx, src.fallback, src.version)
+		fallbackVersion := src.fallbackVersion
+		if fallbackVersion == "" {
+			fallbackVersion = src.version
+		}
+		fallbackData, fallbackErr := downloadCover(ctx, src.fallback, fallbackVersion)
 		switch {
 		case fallbackErr == nil:
 			return fallbackData, nil
@@ -234,7 +328,7 @@ func downloadCover(ctx context.Context, endpoint, version string) ([]byte, error
 		}
 		return nil, errors.New("cover provider unavailable")
 	}
-	if version == xbox360CoverVersion {
+	if version == xbox360CoverVersion || version == switchCoverVersion || version == xboxCoverVersion || version == threeDSCoverVersion {
 		return readXbox360Cover(resp.Body)
 	}
 	return readCover(resp.Body)

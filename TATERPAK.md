@@ -45,9 +45,9 @@ emulator and BIOS as they would for a regular game. [Build the worker from sourc
 
 ## Move games to a fresh installation
 
-Copy the `.tpak` files to the new ROM root, enable TaterPak and scan the library. For revision 6 archives, use a server or standalone build that supports larger blocks. If you have an archive from development with revision 3 or 4, restore it with the build that created it and pack the result with the current server. No separate metadata folder, settings file, original ROM or previous server database is needed to play, download or restore a supported game. A manual system mapping has priority. The scanner then uses the embedded system when it supports the restored file type, followed by normal folder and extension matching.
+Copy the `.tpak` files to the new ROM root, enable TaterPak and scan the library. For revision 6 archives, use a server or standalone build that supports larger blocks. Revision 7 archives store native platform IDs and require an updated reader. If you have an archive from development with revision 3 or 4, restore it with the build that created it and pack the result with the current server. No separate metadata folder, settings file, original ROM or previous server database is needed to play, download or restore a supported game. A manual system mapping has priority. The scanner then uses the embedded system when it supports the restored file type, followed by normal folder and extension matching.
 
-The archive carries the title, system ID and name when known, region when detected, member names, extensions, timestamps, sizes, hashes, writer version and packing date. Available game list fields include year, genre, developer, publisher and description. The content ID stays the same when you move or rename an archive. Save and activity records remain local to the installation. Existing game list text takes priority. Anyone with the archive can read its metadata.
+The archive carries the title, system ID and name when known, region when detected, member names, extensions, timestamps, sizes, hashes, writer version and packing date. New archives also carry a native platform ID when the source has one: Xbox and Xbox 360 title IDs, 3DS title IDs from `.3ds` or `.cia`, DS and GBA game codes, and GameCube and Wii disc IDs. Switch packages with a conventional title ID in the filename carry that ID; the Switch checks the package metadata before installation. Available game list fields include year, genre, developer, publisher and description. The content ID stays the same when you move or rename an archive. Save and activity records remain local to the installation. Existing game list text takes priority. Anyone with the archive can read its metadata.
 
 Game Library manages cover art separately. Packing and restoring leave your images in place. Copy the images alongside your games when moving a library if you want to keep your existing artwork.
 
@@ -157,9 +157,10 @@ On startup, the server reclaims tracked scratch and work directories left by int
 
 ## Compression modes
 
-Tater Tube Server reads TPKX revisions 5 and 6. New 3DO, Switch, and Switch
-2 packs use Fast load with 32 MiB blocks in revision 6. Other systems
-use the configured mode with 512 KiB blocks in revision 5.
+Tater Tube Server reads TPKX revisions 5, 6, and 7. New 3DO, Switch, and Switch
+2 packs use Fast load with 32 MiB blocks. Packs with a native platform ID
+use revision 7; otherwise, large blocks use revision 6 and default 512 KiB
+blocks use revision 5.
 
 Standard uses 32 predictor inputs. Maximum also tries 64 inputs. Fast load skips neural and CPU-specific block trials and is a good starting point for disc images. Format detection is automatic. Raw files take priority over conflicting archive members. A conflict on either file skips the whole pair. Keep BIOS files, saves, original game lists and any artwork you want to retain separately. TaterPak embeds selected catalog fields.
 
@@ -221,7 +222,7 @@ make test-taterpak
 
 Place `build/taterpak/taterpak-worker` beside the server executable, install it on PATH, or set `TATERPAK_WORKER` to its absolute path. For Switch packing, install NSZ 5.0.0 on PATH and upload your keys in the dashboard. The macOS app launcher includes the usual Homebrew directories in the server PATH. Use the matching frontend build. To build the Docker image from this source, use `docker build -f docker/Dockerfile -t tater-tube-server:dev .` and select that local image in Compose.
 
-The native worker bundles TaterPak source with revision 6 support in `native/taterpak/vendor`. Use the worker built with this server. The worker uses the same range planner and block reader as the standalone SDK for directly stored members. Tater Tube opens the archive in the configured library, passes that descriptor to the worker, and caches decoded windows for its clients. [TaterPak](https://github.com/TaterTotterson/TaterPak)
+The native worker bundles TaterPak source with revision 7 support in `native/taterpak/vendor`. Use the worker built with this server. The worker uses the same range planner and block reader as the standalone SDK for directly stored members. Tater Tube opens the archive in the configured library, passes that descriptor to the worker, and caches decoded windows for its clients. [TaterPak](https://github.com/TaterTotterson/TaterPak)
 
 The upstream TaterPak code is covered by the [MIT notice](native/taterpak/licenses/TaterPak.txt). The macOS app and Docker image include it with the worker’s dependency notices.
 

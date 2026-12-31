@@ -7,7 +7,8 @@ export function useUpdateStatus(channel: UpdateChannel, enabled: boolean) {
 		queryKey: ["system", "update", "status", channel],
 		queryFn: () => apiClient.checkUpdateStatus(channel),
 		enabled,
-		staleTime: 60 * 1000, // Cache for 1 minute
+		staleTime: 5 * 60 * 1000,
+		refetchInterval: enabled ? 60 * 60 * 1000 : false,
 	});
 }
 

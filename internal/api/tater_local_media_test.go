@@ -946,6 +946,58 @@ func TestTaterLocalMusicItemsBrowseAlbumsAndTracks(t *testing.T) {
 	}
 }
 
+func TestTaterLocalMusicAlbumsUseBackgroundIndex(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{
+		Metadata: config.MetadataConfig{RootPath: t.TempDir()},
+		LocalMedia: config.LocalMediaConfig{
+			Enabled: boolPtr(true),
+			Categories: []config.LocalMediaCategory{{
+				ID: "music", Name: "Music", LibraryType: "music",
+				Paths: []string{root}, Enabled: boolPtr(true),
+			}},
+		},
+	}
+	albumID := taterMusicAlbumID("music", 0, "Artist/Album")
+	index := taterLocalLibraryIndex{
+		Schema:            taterLocalLibraryIndexSchema,
+		ConfigFingerprint: taterLocalLibraryFingerprint(cfg),
+		GeneratedAt:       time.Now(),
+		Categories:        []taterLocalLibraryCategoryIndex{{ID: "music", LibraryType: "music"}},
+		Albums: []taterLocalMusicAlbumIndex{{
+			ID: albumID, CategoryID: "music", SourceIndex: 0,
+			Path: "Artist/Album", Title: "Album", Artist: "Artist",
+			TrackCount: 4, Genres: []string{"Jazz"}, HasArtwork: true,
+		}},
+		Files: []taterLocalLibraryFileIndex{{
+			CategoryID: "music", LibraryType: "music", SourceIndex: 0,
+			Path: "Artist/Album/01. First.flac", Title: "First", Artist: "Artist",
+			Album: "Album", Track: 1, SizeBytes: 1234, DurationSeconds: 90,
+		}},
+	}
+	if err := writeTaterJSON(taterLocalLibraryIndexPath(cfg), index); err != nil {
+		t.Fatal(err)
+	}
+	// The indexed album has no files in the root. A request-time directory walk
+	// would return an empty list instead of the already scanned library.
+	albums, err := taterLocalMusicAlbums(cfg, "http://server", "token", "music")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(albums) != 1 || albums[0].RatingKey != albumID || albums[0].LeafCount != 4 ||
+		albums[0].Poster == "" || albums[0].Genre != "Jazz" {
+		t.Fatalf("expected indexed album, got %#v", albums)
+	}
+	tracks, err := taterLocalMusicTracks(cfg, "http://server", "token", albumID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tracks) != 1 || tracks[0].Title != "First" || tracks[0].Index != 1 ||
+		tracks[0].StreamURL == "" {
+		t.Fatalf("expected indexed track, got %#v", tracks)
+	}
+}
+
 func TestTaterLocalMusicAlbumsMergeIndexedGenresWithAndWithoutArtwork(t *testing.T) {
 	root := t.TempDir()
 	metadataRoot := t.TempDir()
@@ -2129,6 +2181,76 @@ func TestTaterTVGuideBuildsAndExtendsSharedSchedule(t *testing.T) {
 	}
 	if extended.Channels[0].TotalDuration <= firstDuration {
 		t.Fatalf("expected guide extension beyond %f, got %f", firstDuration, extended.Channels[0].TotalDuration)
+	}
+}
+
+func TestTaterTVBrowseGuideDoesNotWaitForRefresh(t *testing.T) {
+	defer taterTVResetGuide()
+	cfg := config.DefaultConfig(t.TempDir())
+	now := time.Now()
+	taterTVPublishGuide(taterTVGuideCacheEntry{
+		Fingerprint:  taterTVGuideFingerprint(cfg),
+		StartedAt:    now.Add(-time.Minute),
+		PlannedUntil: now.Add(time.Hour),
+		Channels:     []taterTVChannel{{Number: "01", Title: "Cached Channel"}},
+	})
+
+	taterTVGuideMu.Lock()
+	type guideResult struct {
+		entry taterTVGuideCacheEntry
+		err   error
+	}
+	done := make(chan guideResult, 1)
+	go func() {
+		entry, err := taterTVBrowseGuide(cfg, "http://server", now)
+		done <- guideResult{entry, err}
+	}()
+	var result guideResult
+	select {
+	case result = <-done:
+		taterTVGuideMu.Unlock()
+	case <-time.After(time.Second):
+		taterTVGuideMu.Unlock()
+		t.Fatal("browse request waited for the guide refresh lock")
+	}
+	if result.err != nil || len(result.entry.Channels) != 1 ||
+		result.entry.Channels[0].Title != "Cached Channel" {
+		t.Fatalf("expected cached channel during refresh, got %#v, %v", result.entry, result.err)
+	}
+	summary := taterTVPersonalizeChannelSummaries(result.entry.Channels, "http://server", "token")
+	summary[0].Title = "Changed"
+	again, err := taterTVBrowseGuide(cfg, "http://server", now)
+	if err != nil || again.Channels[0].Title != "Cached Channel" {
+		t.Fatalf("browse request changed cached guide: %#v, %v", again, err)
+	}
+}
+
+func TestTaterTVBrowseGuideUsesDiskCacheDuringStartup(t *testing.T) {
+	defer taterTVResetGuide()
+	cfg := config.DefaultConfig(t.TempDir())
+	now := time.Now()
+	taterTVSaveGuideCache(cfg, taterTVGuideCacheEntry{
+		Fingerprint:  taterTVGuideFingerprint(cfg),
+		StartedAt:    now.Add(-time.Minute),
+		PlannedUntil: now.Add(time.Hour),
+		Channels:     []taterTVChannel{{Number: "02", Title: "Saved Channel"}},
+	})
+	taterTVGuideSnapshot.Store(nil)
+	taterTVGuideMu.Lock()
+	done := make(chan taterTVGuideCacheEntry, 1)
+	go func() {
+		guide, _ := taterTVBrowseGuide(cfg, "http://server", now)
+		done <- guide
+	}()
+	select {
+	case guide := <-done:
+		taterTVGuideMu.Unlock()
+		if len(guide.Channels) != 1 || guide.Channels[0].Title != "Saved Channel" {
+			t.Fatalf("expected saved guide, got %#v", guide)
+		}
+	case <-time.After(time.Second):
+		taterTVGuideMu.Unlock()
+		t.Fatal("browse request waited for planner despite a saved guide")
 	}
 }
 

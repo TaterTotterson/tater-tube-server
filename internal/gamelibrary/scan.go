@@ -54,6 +54,8 @@ type File struct {
 type Game struct {
 	ID            string        `json:"id"`
 	ContentID     string        `json:"contentID,omitempty"`
+	NativeIDType  string        `json:"nativeIdType,omitempty"`
+	NativeID      string        `json:"nativeId,omitempty"`
 	XboxTitleID   uint32        `json:"xboxTitleId,omitempty"`
 	Region        string        `json:"region,omitempty"`
 	Developer     string        `json:"developer,omitempty"`
@@ -77,24 +79,26 @@ type entry struct {
 	file      File
 }
 type Index struct {
-	dirs        inventory
-	recheck     map[string]bool
-	descriptors map[string][]string
-	managed     *management
-	packed      map[string]*taterpak.Archive
-	sourcePaks  map[string]*taterpak.Archive
-	cachedPaks  map[string]cachedPak
-	Archives    int
-	covers      map[string]coverSource
-	artwork     coverTracker
-	Revision    string
-	Settings    Settings
-	Folders     []Folder
-	Catalog     Catalog
-	Scanned     time.Time
-	Skipped     int
-	files       map[string]entry
-	games       map[string]*Game
+	dirs         inventory
+	recheck      map[string]bool
+	descriptors  map[string][]string
+	managed      *management
+	packed       map[string]*taterpak.Archive
+	sourcePaks   map[string]*taterpak.Archive
+	cachedPaks   map[string]cachedPak
+	Archives     int
+	covers       map[string]coverSource
+	artwork      coverTracker
+	Revision     string
+	Settings     Settings
+	Folders      []Folder
+	Catalog      Catalog
+	Scanned      time.Time
+	Skipped      int
+	files        map[string]entry
+	games        map[string]*Game
+	libraryFiles int
+	libraryBytes int64
 }
 
 // GameInfo returns metadata for a known game without exposing the file list.
@@ -236,6 +240,12 @@ func (idx *Index) describe(game *Game, systemDir, rel string, m metadata, images
 	if a != nil {
 		p := a.Metadata
 		game.ContentID = p.ContentID
+		game.NativeIDType, game.NativeID = p.NativeIDType, p.NativeID
+		if (game.System == "xbox" || game.System == "xbox360") && p.NativeIDType == "title_id" && len(p.NativeID) == 8 {
+			if value, err := strconv.ParseUint(p.NativeID, 16, 32); err == nil {
+				game.XboxTitleID = uint32(value)
+			}
+		}
 		if strings.TrimSpace(m.Name) == "" {
 			m.Name = p.Title
 		}
@@ -1073,6 +1083,42 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 	idx.Catalog.Games = slices.DeleteFunc(idx.Catalog.Games, func(g Game) bool { return tracks[idx.files[g.Files[0].ID].rel] })
 	for i := range idx.Catalog.Games {
 		g := &idx.Catalog.Games[i]
+		if g.System == "xbox" && previous != nil {
+			if old := previous.games[g.ID]; old != nil && old.XboxTitleID != 0 && len(old.Files) == len(g.Files) {
+				sameFiles := true
+				for j, file := range g.Files {
+					if file.ID != old.Files[j].ID || file.Version != old.Files[j].Version {
+						sameFiles = false
+						break
+					}
+				}
+				if sameFiles {
+					g.XboxTitleID = old.XboxTitleID
+				}
+			}
+		}
+		if g.System == "xbox" && g.XboxTitleID == 0 {
+			if err := checkpoint(); err != nil {
+				return nil, err
+			}
+			g.XboxTitleID = idx.xboxDiscTitleID(*g)
+		}
+		if g.NativeID == "" && (g.System == "xbox" || g.System == "xbox360") && g.XboxTitleID != 0 {
+			g.NativeIDType, g.NativeID = "title_id", fmt.Sprintf("%08X", g.XboxTitleID)
+		}
+		if g.NativeID == "" && g.System == "switch" {
+			if id, ok := SwitchBaseApplicationID(*g); ok {
+				g.NativeIDType, g.NativeID = "title_id", fmt.Sprintf("%016X", id)
+			}
+		}
+		if g.NativeID == "" {
+			if previous != nil {
+				g.NativeIDType, g.NativeID = matchingNativeID(previous.games[g.ID], g)
+			}
+			if g.NativeID == "" {
+				g.NativeIDType, g.NativeID = idx.looseNativeID(root, *g)
+			}
+		}
 		idx.games[g.ID] = g
 		if g.Art != "" {
 			idx.artwork.stats.Local++
@@ -1149,5 +1195,6 @@ func scanTree(ctx context.Context, cfg Settings, checkpoint func() error, previo
 		return nil, err
 	}
 	idx.Revision = hex.EncodeToString(h.Sum(nil))
+	idx.libraryFiles, idx.libraryBytes = idx.libraryStorageTotals()
 	return idx, nil
 }

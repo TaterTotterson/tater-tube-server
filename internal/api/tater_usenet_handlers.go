@@ -287,7 +287,7 @@ func (s *Server) handleTaterUsenetItems(c *fiber.Ctx) error {
 		if !taterTubeTVEnabled(cfg) {
 			return RespondServiceUnavailable(c, "Tube TV is not enabled", "")
 		}
-		guide, err := taterTVEnsureGuide(cfg, baseURL, time.Now())
+		guide, err := taterTVBrowseGuide(cfg, baseURL, time.Now())
 		if err != nil {
 			return RespondServiceUnavailable(c, "Failed to build TV lineup", err.Error())
 		}
@@ -2227,6 +2227,139 @@ type taterMusicAlbumScan struct {
 	ArtworkPath  string
 }
 
+// Album browsing uses the index maintained by the background scanner. Walking
+// every music root and probing each file here makes opening Tape Deck depend on
+// the size and responsiveness of the storage device.
+func taterCurrentMusicIndex(cfg *config.Config, cat config.LocalMediaCategory) (taterLocalLibraryIndex, bool) {
+	index, err := readTaterLocalLibraryIndex(cfg)
+	if err != nil || index.GeneratedAt.IsZero() ||
+		index.ConfigFingerprint != taterLocalLibraryFingerprint(cfg) {
+		return taterLocalLibraryIndex{}, false
+	}
+	foundCategory := false
+	for _, indexedCategory := range index.Categories {
+		if indexedCategory.ID == cat.ID && strings.EqualFold(indexedCategory.LibraryType, "music") {
+			foundCategory = true
+			break
+		}
+	}
+	if !foundCategory {
+		return taterLocalLibraryIndex{}, false
+	}
+	return index, true
+}
+
+func taterIndexedMusicAlbums(cfg *config.Config, cat config.LocalMediaCategory, baseURL, playerToken string) ([]taterUsenetItem, bool) {
+	index, ok := taterCurrentMusicIndex(cfg, cat)
+	if !ok {
+		return nil, false
+	}
+	items := make([]taterUsenetItem, 0)
+	for _, album := range index.Albums {
+		if album.CategoryID != cat.ID {
+			continue
+		}
+		item := taterUsenetItem{
+			Title:        album.Title,
+			Key:          album.ID,
+			RatingKey:    album.ID,
+			Type:         "album",
+			MediaType:    "album",
+			Artist:       album.Artist,
+			AlbumArtist:  album.AlbumArtist,
+			Genre:        strings.Join(mergeTaterMusicGenres(album.Genres, album.Styles), ", "),
+			Genres:       mergeTaterMusicGenres(album.Genres, album.Styles),
+			CategoryID:   "local:" + album.CategoryID,
+			SourceIndex:  album.SourceIndex,
+			Path:         album.Path,
+			LeafCount:    album.TrackCount,
+			SizeBytes:    album.SizeBytes,
+			SizeText:     musicAlbumDetail(album.TrackCount),
+			ModifiedUnix: album.ModifiedUnix,
+			Date:         album.Year,
+			Description:  album.Description,
+			HasArtwork:   album.HasArtwork,
+		}
+		if album.HasArtwork {
+			item.Poster = taterLocalMusicIndexedArtworkURL(baseURL, album.ID, album.ArtworkUpdated, album.ModifiedUnix, playerToken)
+			item.HasArtwork = item.Poster != ""
+		}
+		items = append(items, item)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		left := strings.ToLower(items[i].Artist + " " + items[i].Title)
+		right := strings.ToLower(items[j].Artist + " " + items[j].Title)
+		return left < right
+	})
+	return items, true
+}
+
+func taterIndexedMusicTracks(cfg *config.Config, cat config.LocalMediaCategory, baseURL, playerToken, albumRel string, sourceIndex int) ([]taterUsenetItem, bool) {
+	index, ok := taterCurrentMusicIndex(cfg, cat)
+	if !ok {
+		return nil, false
+	}
+	albumTitle, artist := localMusicAlbumTitle(cat.Name, albumRel)
+	tracks := make([]taterUsenetItem, 0)
+	for _, file := range index.Files {
+		if file.CategoryID != cat.ID || file.SourceIndex != sourceIndex || file.LibraryType != "music" {
+			continue
+		}
+		rel := cleanLocalRelativePath(filepath.ToSlash(file.Path))
+		if albumRel != "" && rel != albumRel && !strings.HasPrefix(rel, albumRel+"/") {
+			continue
+		}
+		name := filepath.Base(rel)
+		parsedIndex, parsedTitle := cleanTrackTitleAndIndex(strings.TrimSuffix(name, filepath.Ext(name)))
+		title := file.Title
+		if title == "" {
+			title = parsedTitle
+		}
+		trackIndex := file.Track
+		if trackIndex == 0 {
+			trackIndex = parsedIndex
+		}
+		itemID := taterMusicTrackID(cat.ID, sourceIndex, rel)
+		item := taterUsenetItem{
+			Title: title, Key: itemID, RatingKey: itemID, PartKey: rel,
+			Type: "track", MediaType: "audio", Artist: artist, Album: albumTitle,
+			CategoryID: "local:" + cat.ID, SourceIndex: sourceIndex, Path: rel,
+			StreamURL: taterLocalStreamURL(baseURL, cat.ID, sourceIndex, rel, playerToken),
+			Index:     trackIndex, SizeBytes: file.SizeBytes, ModifiedUnix: file.ModifiedUnix,
+			AlbumArtist: file.AlbumArtist, Date: file.Year,
+			Genres: append([]string(nil), file.Genres...), Genre: strings.Join(file.Genres, ", "),
+		}
+		if file.Artist != "" {
+			item.Artist = file.Artist
+		}
+		if file.Album != "" {
+			item.Album = file.Album
+		}
+		attachTaterDuration(&item, file.DurationSeconds)
+		if file.HasEmbeddedArtwork {
+			item.Poster = taterLocalMusicArtworkURL(baseURL, cat.ID, sourceIndex, rel, playerToken)
+			item.HasArtwork = item.Poster != ""
+		}
+		if file.SizeBytes > 0 {
+			item.SizeText = formatTaterBytes(file.SizeBytes)
+		}
+		tracks = append(tracks, item)
+	}
+	sort.SliceStable(tracks, func(i, j int) bool {
+		if tracks[i].Index != tracks[j].Index {
+			if tracks[i].Index == 0 {
+				return false
+			}
+			if tracks[j].Index == 0 {
+				return true
+			}
+			return tracks[i].Index < tracks[j].Index
+		}
+		return strings.ToLower(tracks[i].Title) < strings.ToLower(tracks[j].Title)
+	})
+	return tracks, true
+}
+
 func taterLocalMusicAlbums(cfg *config.Config, baseURL, playerToken, categoryID string) ([]taterUsenetItem, error) {
 	cat, ok := taterLocalMediaCategory(cfg, categoryID)
 	if !ok {
@@ -2238,6 +2371,9 @@ func taterLocalMusicAlbums(cfg *config.Config, baseURL, playerToken, categoryID 
 	paths := taterLocalMediaCategoryPaths(cat)
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("music category has no folders")
+	}
+	if indexed, ok := taterIndexedMusicAlbums(cfg, cat, baseURL, playerToken); ok {
+		return indexed, nil
 	}
 
 	albums := map[string]*taterMusicAlbumScan{}
@@ -2378,6 +2514,9 @@ func taterLocalMusicTracks(cfg *config.Config, baseURL, playerToken, albumID str
 	albumPath, err := safeLocalPath(root, albumRel)
 	if err != nil {
 		return nil, err
+	}
+	if indexed, ok := taterIndexedMusicTracks(cfg, cat, baseURL, playerToken, albumRel, sourceIndex); ok {
+		return indexed, nil
 	}
 	albumTitle, artist := localMusicAlbumTitle(cat.Name, albumRel)
 	tracks := []taterUsenetItem{}

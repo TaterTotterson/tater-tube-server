@@ -1,5 +1,6 @@
 import {
 	Activity,
+	ArrowUpCircle,
 	ChevronsLeft,
 	ChevronsRight,
 	ClipboardList,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useGameLibrary, useLibraryCleanup, useLibraryTotals } from "../../hooks/useWorkspace";
+import { useUpdateStatus } from "../../hooks/useUpdate";
 import { workspaceBytes } from "../ui/WorkspacePanel";
 
 type Item = { name: string; href: string; icon: LucideIcon; admin?: boolean };
@@ -68,27 +70,44 @@ function CleanupReview() {
 	const { data } = useLibraryCleanup("review", "", 0, 1);
 	return <Count count={data?.review} />;
 }
-function Storage() {
-	const stats = useLibraryTotals().data?.stats;
-	if (!stats) return null;
+function ServerStatus({ version }: { version: string }) {
+	const media = useLibraryTotals().data?.stats;
+	const games = useGameLibrary().data;
+	const update = useUpdateStatus("latest", true).data;
+	const files = (media?.files ?? 0) + (games?.libraryFiles ?? 0);
+	const bytes = (media?.size_bytes ?? 0) + (games?.libraryBytes ?? 0);
+	const runningVersion = /^\d/.test(version) ? `v${version}` : version;
 	return (
-		<div className="tube-storage">
-			<div className="flex items-center gap-2">
-				<HardDrive size={16} /> Indexed media
-			</div>
-			<strong>{workspaceBytes(stats.size_bytes)}</strong>
-			<small>{stats.files.toLocaleString()} files</small>
+		<div className="tube-rail-status">
+			{media && games && (
+				<div className="tube-storage">
+					<div className="flex items-center gap-2">
+						<HardDrive size={16} /> Indexed library
+					</div>
+					<strong>{workspaceBytes(bytes)}</strong>
+					<small>{files.toLocaleString()} files · media + games</small>
+				</div>
+			)}
+			<div className="tube-server-version">Server {runningVersion}</div>
+			{update?.update_available && update.latest_version && (
+				<div className="tube-update-notice" role="status">
+					<ArrowUpCircle size={14} aria-hidden="true" />
+					<span>Update available: {update.latest_version}</span>
+				</div>
+			)}
 		</div>
 	);
 }
 export function Sidebar({
 	processor,
 	manage,
+	version,
 	collapsed,
 	onToggleCollapsed,
 }: {
 	processor: boolean;
 	manage: boolean;
+	version: string;
 	collapsed: boolean;
 	onToggleCollapsed: () => void;
 }) {
@@ -131,7 +150,7 @@ export function Sidebar({
 					))}
 				</nav>
 				<div className="mt-auto pt-5">
-					{manage && !processor && <Storage />}
+					{manage && !processor && <ServerStatus version={version} />}
 					<button
 						className="workspace-nav-link w-full"
 						type="button"
