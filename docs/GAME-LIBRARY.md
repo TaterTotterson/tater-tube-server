@@ -47,6 +47,12 @@ find a match. For matched games, the server saves the last play and time spent
 playing. Repeated reports for the same session do not add the time twice.
 This history helps Tater Core choose Play picks.
 
+On an original Xbox with Xbox Debug Monitor enabled and a compatible Retro
+build, turn on **Live Game Reporting** in Retro's Settings. After Retro launches
+a game, the server checks the console's current XBE and records its play time
+in **Now playing** and **Queue → Playback activity**. Reporting stops when the
+game exits.
+
 When a supported Retro app is open, **Overview → Player status** can show
 **Tater Tube Retro is running**. Returning to Retro also clears a game that
 still appears as playing. Xbox 360 sends this app heartbeat every thirty

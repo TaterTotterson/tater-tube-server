@@ -132,10 +132,16 @@ func (h *OverTheAirHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if q.Get("retro_output") == xboxRetroFormat {
 			format := xboxVideoFormat(q.Get("retro_quality"), q.Get("retro_display"), q.Get("retro_codec"))
 			h.tracker.SetTranscodingInfo(stream.ID, format, "Retro Xbox", "none", "", xboxVideoCodec(format), false)
+		} else if q.Get("retro_output") == "switch-mpegts-v1" {
+			h.tracker.SetTranscodingInfo(stream.ID, "hdmi_720p", "Switch Over The Air", "none", "", "h264", false)
 		}
 	}
 	if q.Get("retro_output") == xboxRetroFormat {
 		h.serveXbox(w, r.WithContext(ctx), effectiveFFmpegPath(cfg.Transcoding.FFmpegPath), source, cancel)
+		return
+	}
+	if q.Get("retro_output") == "switch-mpegts-v1" {
+		h.serveSwitch(w, r.WithContext(ctx), cfg.Transcoding, source, cancel)
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp2t")
@@ -210,6 +216,36 @@ func (h *OverTheAirHandler) serveXbox(w http.ResponseWriter, r *http.Request, ff
 	cancel()
 	if !clientGone {
 		slog.Warn("Over The Air console stream ended", "channel", q.Get("channel"),
+			"bytes", written, "stream_error", streamErr, "ffmpeg_error", waitErr,
+			"ffmpeg_stderr", stderr.String())
+	}
+}
+
+func (h *OverTheAirHandler) serveSwitch(w http.ResponseWriter, r *http.Request, cfg config.TranscodingConfig, source io.Reader, cancel context.CancelFunc) {
+	args := buildFFmpegTranscodeArgsWithOptions(cfg, transcodeProfiles["hdmi_720p"],
+		"none", transcodeCodecH264, transcodeOutputOptions{})
+	cmd := exec.CommandContext(r.Context(), effectiveFFmpegPath(cfg.FFmpegPath), args...)
+	cmd.Stdin = source
+	cmd.WaitDelay = 2 * time.Second
+	var stderr limitedBuffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		http.Error(w, "FFmpeg unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp2t")
+	w.Header().Set("X-Tater-Output", "switch-mpegts-v1")
+	w.Header().Set("X-Tater-Transcode-Profile", "hdmi_720p")
+	written, streamErr := io.Copy(w, out)
+	clientGone := r.Context().Err() != nil
+	if streamErr != nil {
+		cancel()
+	}
+	waitErr := cmd.Wait()
+	cancel()
+	if !clientGone {
+		slog.Warn("Over The Air Switch stream ended", "channel", r.URL.Query().Get("channel"),
 			"bytes", written, "stream_error", streamErr, "ffmpeg_error", waitErr,
 			"ffmpeg_stderr", stderr.String())
 	}

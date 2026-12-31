@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
@@ -96,6 +97,28 @@ func TestOverTheAirConsoleStreamProducesAVI(t *testing.T) {
 	require.True(t, bytes.HasPrefix(response.Body.Bytes(), []byte("RIFF")))
 	require.Contains(t, response.Body.String(), "movi")
 	require.Contains(t, response.Body.String(), "00dc")
+
+	switchRequest := httptest.NewRequest(http.MethodGet,
+		OverTheAirStreamPath+"?channel=3.1&retro_output=switch-mpegts-v1", nil)
+	switchRequest.Header.Set("Authorization", "Bearer "+overTheAirTestToken)
+	switchResponse := httptest.NewRecorder()
+	handler.ServeHTTP(switchResponse, switchRequest)
+	require.Equal(t, http.StatusOK, switchResponse.Code)
+	require.Equal(t, "switch-mpegts-v1", switchResponse.Header().Get("X-Tater-Output"))
+	require.Equal(t, "video/mp2t", switchResponse.Header().Get("Content-Type"))
+	require.Greater(t, switchResponse.Body.Len(), 188)
+	require.Equal(t, byte(0x47), switchResponse.Body.Bytes()[0])
+	switchFile := filepath.Join(t.TempDir(), "switch-channel.ts")
+	require.NoError(t, os.WriteFile(switchFile, switchResponse.Body.Bytes(), 0600))
+	ffprobe, probeErr := exec.LookPath("ffprobe")
+	if probeErr == nil {
+		probe := exec.Command(ffprobe, "-v", "error", "-show_entries", "stream=codec_name",
+			"-of", "default=noprint_wrappers=1", switchFile)
+		streams, err := probe.CombinedOutput()
+		require.NoError(t, err, string(streams))
+		require.Contains(t, string(streams), "codec_name=h264")
+		require.Contains(t, string(streams), "codec_name=aac")
+	}
 }
 
 func TestOverTheAirViewersShareOneTunerPerStation(t *testing.T) {

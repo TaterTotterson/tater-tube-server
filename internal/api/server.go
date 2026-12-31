@@ -51,6 +51,7 @@ type Server struct {
 	retroArt            retroArtState
 	games               gamelibrary.Library
 	gamePlayback        gamePlaybackTracker
+	xboxPresence        xboxPresenceTracker
 	appPresence         playerAppPresence
 	gameStorageErr      error
 	publicAccessMu      sync.Mutex
@@ -333,6 +334,7 @@ func (s *Server) SetupRoutes(app *fiber.App) {
 	api.Get("/tater/server", s.handleTaterServerInfo)
 	api.Post("/tater/players/pair", s.handleTaterPairPlayer)
 	api.Post("/v1/player/games/playback", s.handleGamePlaybackReport)
+	api.Post("/v1/player/games/xbox-presence", s.handleXboxPresence)
 	api.Post("/v1/player/presence", s.handlePlayerAppPresence)
 	s.setupGamePlayers(api)
 	s.setupPublicAccessPlayers(api)
@@ -658,6 +660,7 @@ func (s *Server) setupAuthRoutes(api fiber.Router) {
 
 // Shutdown shuts down the API server and its managed resources
 func (s *Server) Shutdown(ctx context.Context) {
+	s.xboxPresence.close()
 	s.stopTaterDisplayDiscovery()
 	if s.tvGuidePlannerCancel != nil {
 		s.tvGuidePlannerCancel()

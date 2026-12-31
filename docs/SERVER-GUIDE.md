@@ -79,7 +79,9 @@ and bumper groups, and a logo. Check **TV guide** for the lineup.
    server-provided channels.
 
 Players watching the same channel use one tuner. Watching a different channel
-uses another available tuner.
+uses another available tuner. Compatible Switch Retro builds request an
+H.264/AAC stream from the server; the Xbox and Xbox 360 request their own
+console formats. Each console output is converted from the shared tuner feed.
 
 ## YouTube
 
